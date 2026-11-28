@@ -102,7 +102,7 @@ namespace MyDefense.Battle.Presentation
             _launchOffset = emission - _shot.SimulationOrigin;
             _paint.sprite = _sprite; _paint.enabled = true; _initialized = true;
             for (int i = 0; i < _legacy.Length; i++) if (_legacy[i] != null) _legacy[i].enabled = false;
-            BattleArtImpact.Play(_shot.Catalog.Effects(_kind), _kind == BattleUnitVisual.Mecharon ? 0
+            BattleArtImpact.Play(_shot.Effects, _kind == BattleUnitVisual.Mecharon ? 0
                 : _kind == BattleUnitVisual.Diad ? 0 : 3, emission, .42f, .14f,
                 _kind == BattleUnitVisual.Mecharon ? target - emission : Vector3.zero);
             return true;

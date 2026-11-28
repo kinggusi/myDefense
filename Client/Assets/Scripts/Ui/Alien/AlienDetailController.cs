@@ -55,6 +55,7 @@ public Button backButton;
     private void OnEnable()
     {
         BindListeners();
+        if(MidnightLobbyTheme.Enabled)MidnightSecondaryPresentation.Detail(this);
     }
 
     private void OnDisable()
@@ -328,6 +329,7 @@ public void Open(long alienId)
             errorText.text = flow.ErrorMessage ?? string.Empty;
             errorText.gameObject.SetActive(!string.IsNullOrWhiteSpace(errorText.text));
         }
+        if (MidnightLobbyTheme.Enabled) UpgradeLabPresentation.Render(this, view);
     }
 
     private void ClearError()

@@ -19,6 +19,7 @@ namespace MyDefense.Battle.Presentation
         public bool Available => _original != null && _frames != null && _frames.Length == 3;
         public bool HasDarkBold => Available && _darkBold != null
             && _darkBold.width == _original.width && _darkBold.height == _original.height;
+        public bool HasValidBounds => Available && BattleEffectArt.ValidFrames(_original, _frames);
 
         public Sprite Create(BattleArtFacing facing, float height, bool darkBold)
         {
@@ -51,6 +52,10 @@ namespace MyDefense.Battle.Presentation
                 if (pose == null || !pose.Available || darkBold && !pose.HasDarkBold) return false;
             return true;
         }
+        public bool HasValidBounds
+        {
+            get { if (_poses == null || _poses.Length != 4) return false; foreach (var pose in _poses) if (pose?.HasValidBounds != true) return false; return true; }
+        }
 #if UNITY_EDITOR
         public BattleUnitPoseArt(BattleDirectionArt[] poses) => _poses = poses;
 #endif
@@ -62,6 +67,13 @@ namespace MyDefense.Battle.Presentation
         [SerializeField] private Texture2D _texture;
         [SerializeField] private RectInt[] _frames;
         public bool Available => _texture != null && _frames != null && _frames.Length == 6;
+        public bool HasValidBounds => Available && ValidFrames(_texture, _frames);
+        internal static bool ValidFrames(Texture2D texture, RectInt[] frames)
+        {
+            if (texture == null || frames == null) return false;
+            foreach (var r in frames) if (r.width <= 0 || r.height <= 0 || r.x < 0 || r.y < 0 || (long)r.x + r.width > texture.width || (long)r.y + r.height > texture.height) return false;
+            return true;
+        }
         public Sprite Create(int index)
         {
             if (!Available || index < 0 || index >= 6) return null;

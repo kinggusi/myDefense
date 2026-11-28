@@ -6,6 +6,39 @@ namespace AlienUpgrade.Core.Tests
     public sealed class AlienUpgradeFlowTests
     {
         [Test]
+        public void PreviewCopiesCanonicalValuesEvenWhenMaterialsInsufficient()
+        {
+            var flow=NewRequestingFlow();var dto=Status(false);
+            dto.currentLevel=9;dto.maxLevel=50;dto.nextStatsAvailable=true;dto.nextLevel=10;
+            dto.nextAtk=321.23;dto.nextMp=90.45;dto.nextAtkSpeed=1.0055;dto.nextRange=3.125;
+            flow.CompleteStatus(dto);
+            Assert.IsFalse(flow.View.CanUpgrade);Assert.IsTrue(flow.View.NextStatsAvailable);
+            Assert.AreEqual(10,flow.View.NextLevel);Assert.AreEqual(321.23,flow.View.NextAttack);
+            Assert.AreEqual(90.45,flow.View.NextMp);Assert.AreEqual(1.0055,flow.View.NextAttackSpeed);Assert.AreEqual(3.125,flow.View.NextRange);
+        }
+
+        [TestCase(0,50,true,1)][TestCase(50,50,true,51)][TestCase(10,50,false,11)][TestCase(10,50,true,15)]
+        public void MissingOrInvalidNextPreviewClearsPreviousValues(int level,int max,bool available,int next)
+        {
+            var flow=NewRequestingFlow();var dto=Status(true);
+            dto.currentLevel=1;dto.maxLevel=50;dto.nextStatsAvailable=true;dto.nextLevel=2;dto.nextAtk=200;
+            flow.CompleteStatus(dto);Assert.IsTrue(flow.View.NextStatsAvailable);
+            dto.currentLevel=level;dto.maxLevel=max;dto.nextStatsAvailable=available;dto.nextLevel=next;
+            flow.CompleteStatus(dto);
+            Assert.IsFalse(flow.View.NextStatsAvailable);Assert.AreEqual(0,flow.View.NextLevel);Assert.AreEqual(0,flow.View.NextAttack);
+        }
+
+        [Test]
+        public void UpgradePreviewUsesAfterLevelAndRetainsRequestLock()
+        {
+            var flow=ReadyFlow();Assert.IsTrue(flow.BeginUpgradeRequest());var dto=Upgrade();
+            dto.afterLevel=2;dto.maxLevel=50;dto.nextStatsAvailable=true;dto.nextLevel=3;dto.nextAtk=145.67;
+            flow.CompleteUpgrade(dto);
+            Assert.IsTrue(flow.View.NextStatsAvailable);Assert.AreEqual(3,flow.View.NextLevel);Assert.AreEqual(145.67,flow.View.NextAttack);
+            Assert.IsTrue(flow.IsRequesting);Assert.IsFalse(flow.CanClose);Assert.IsFalse(flow.CanStartUpgrade());
+        }
+
+        [Test]
         public void CardSelection_InvokesBoundAlienId()
         {
             long selected = 0;

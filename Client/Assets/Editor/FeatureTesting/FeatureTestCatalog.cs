@@ -100,6 +100,16 @@ namespace MyDefenseGame.Editor.FeatureTesting
         {
             return new FeatureTestCatalog(new[]
             {
+                Case("P0-11-SHOWROOM-BALANCE-LAB", "유닛 등록·DPS 밸런스 실험실", "jjangash", DevelopmentBalanceLab.ScenePath, FeatureTestType.FusionSolo,
+                    "Editor/Development 전용 Fusion Single, 실제 레벨 조회는 loopback local/dev 서버. 실제 계정·보상 사용 안 함", "중단/Reset 또는 Play 재시작. 반복별 새 Runner·새 표적 사용", "BalanceLabTests;BalanceLabPlaySmokeTests;DevelopmentBalanceLabControllerTest", "실제/임시 능력치, HP·속도·수·간격, 10/30/60초·반복·중단·결과 저장, 신규 외형 등록 후 표시, 두 담당자 최종 인수", "docs/test-reports/P0-11-SHOWROOM-BALANCE-LAB.md"),
+                Case("UI-MIDNIGHT", "Midnight 로비 표현·복귀 회귀", "jjangash", "Assets/Scenes/Tests/UserSystem/P2_06_01_Shop_Test.unity", FeatureTestType.EditMode,
+                    "LobbyMidnightUiTests는 임시 GameObject만 사용; 표시 Scene은 기존 격리 상점 fixture, 신규 Scene 미생성", "Play 종료 후 Theme/Legacy (next Play); 계정 데이터·씬 저장 금지", "LobbyMidnightUiTests;LobbyFinalUiTests;ShopCatalogTests", "후속 SampleScene에서 3개 화면비·프로필 동일·5탭·팝업·스크롤·Legacy 복귀 확인", "docs/test-reports/UI-MIDNIGHT-2026-11-11.md"),
+                Case("UI-UPGRADE-LAB", "SF 강화 연구실·서버 다음 스탯 표현", "jjangash", "Assets/Scenes/Tests/UserSystem/P2_06_01_Shop_Test.unity", FeatureTestType.EditMode,
+                    "production 강화 prefab 복제와 NO HTTP preview; 실제 강화 요청 없음", "Tools/MyDefense/Upgrade Lab/Close Preview, Play 종료; 계정·재화·Scene 저장 금지", "UpgradeLabUiTests;AlienUpgradeFlowTests;LobbyMidnightSecondaryUiTests", "3화면비·기존 그림/fallback·실제 비용/다음 스탯·버튼 정상/누름/비활성·닫기; 실제 강화 소비 및 사람 인수 별도", "docs/test-reports/UI-UPGRADE-LAB-2026-11-12.md"),
+                Case("UI-MIDNIGHT-SECONDARY", "Midnight 상세·교배·튜토리얼·인증 표현", "jjangash", "Assets/Scenes/Tests/AuthStartupUiTest.unity", FeatureTestType.EditMode,
+                    "기존 Auth fixture 및 production View 복제, NO HTTP preview; 신규 Scene 미생성", "Play 종료, Auth preview 닫기; 계정·재화·Scene 저장 금지", "LobbyMidnightSecondaryUiTests;LobbyMidnightUiTests;AuthClientTests;TutorialClientTests;MythicBreedingClientContractTests", "상세/강화 비용·교배/조합표·튜토리얼 닫기·NO HTTP 로그인/로딩 preview·3화면비; 실제 강화/교배/연동은 별도 승인", "docs/test-reports/UI-MIDNIGHT-2026-11-11.md"),
+                Case("UI-MIDNIGHT-SOCIAL", "Midnight 콘텐츠·클랜·퀘스트 표현", "jjangash", "Assets/Scenes/Tests/UserSystem/P3_01_03_Clan_Test.unity", FeatureTestType.EditMode,
+                    "기존 Clan 격리 fixture 및 임시 GameObject/Quest prefab 복제 검사; 신규 Scene 미생성", "Play 종료 후 재실행; 실제 재화·클랜 데이터 변경 금지", "LobbyMidnightSocialUiTests;LobbyMidnightUiTests;ClanClientTests;QuestClientContractTests", "SampleScene 콘텐츠 준비중·클랜 목록/팝업·Quest3탭/닫기/스크롤·버튼 상태·3화면비; 실제 구매/가입확정은 별도 승인", "docs/test-reports/UI-MIDNIGHT-2026-11-11.md"),
                 Case(BattleShowroomScenes.CharacterId, "Battle Showroom | Character", "kinggusi", BattleShowroomScenes.Character, FeatureTestType.Scene,
                     "Offline Editor or standalone Development build", "Reset or reopen the isolated scene", "BattleShowroomTests", "Alien ID, grade, level, Mutation appearance comparison, missing assets and camera", "docs/test-reports/BATTLE-SHOWROOM.md"),
                 Case(BattleShowroomScenes.CombatId, "Battle Showroom | Combat", "kinggusi", BattleShowroomScenes.Combat, FeatureTestType.FusionSolo,
@@ -114,6 +124,8 @@ namespace MyDefenseGame.Editor.FeatureTesting
                     "Editor UI-only fixture; NO HTTP/실제 보상, 연습 Adapter는 기본 미연결", "Play 종료 후 재실행; 계정 진행 초기화 금지", "TutorialClientTests;TutorialServiceTest;TutorialPersistenceTest", "선택 진입·닫기·재개·강화 비소비 안내·보상/교배 안내·미연결 표시, 실제 Battle 완료 E2E 별도", "docs/test-reports/P2-7-TUTORIAL.md"),
                 Case("P2-6-1-SHOP", "상점 상품·구매·광고 새로고침", "jjangash", "Assets/Scenes/Tests/UserSystem/P2_06_01_Shop_Test.unity", FeatureTestType.Scene,
                     "UI-only fixture; API E2E는 별도 local 서버와 격리 계정", "Play 종료 후 재실행; 실제 계정 재화 초기화 금지", "ShopCatalogTests", "가격 확인·매진·스크롤·광고 완료/취소/실패; 실제 구매/동일 요청/재시작 복구 별도", "docs/test-reports/P2-6-1-SHOP.md"),
+                Case("P2-6-1-SHOP-HTTP", "상점 격리 HTTP·JWT 재시도", "jjangash", "Assets/Scenes/Tests/UserSystem/P2_06_01_Shop_Http_Test.unity", FeatureTestType.Scene,
+                    "Editor + test-only ShopUiSmokeServer 18084; 임시 H2/메모리 인증", "Play 종료 시 fixture pending 삭제; 서버 종료 시 임시 DB 폐기; 실제 계정 접근 금지", "ShopCatalogTests;AuthClientTests;ShopPersistenceRestartTest", "실제 상품 구매·할인·재료/일일 한도·광고 리롤·JWT 거부 뒤 동일 요청 재시도; Gacha 연출은 SampleScene 별도", "docs/test-reports/CLAN-SHOP-JWT-FOLLOWUP-2026-11-02.md"),
                 Case("P1-5-7-AUTH", "계정 진입·로딩 UI", "jjangash", "Assets/Scenes/Tests/AuthStartupUiTest.unity", FeatureTestType.Scene,
                     "UI-only fixture; 실제 게스트 E2E는 SampleScene과 isolated local 서버", "Play 종료 후 재실행; 운영 credential 삭제 금지", "AuthClientTests", "시작·복구·실패 재시도·화면 비율; Google/Apple 실제 기기 연동 별도", "docs/test-reports/AUTH-STARTUP-2026-09-18.md"),
                 Case("P0-2-5", "Battle Session Adapter", "kinggusi", "Assets/Scenes/Battle.unity", FeatureTestType.FusionTwoClient,

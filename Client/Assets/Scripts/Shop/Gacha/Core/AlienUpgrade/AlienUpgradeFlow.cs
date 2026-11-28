@@ -93,6 +93,8 @@ namespace AlienUpgrade.Core
             View.Mp = response.currentMp;
             View.AttackSpeed = response.currentAtkSpeed;
             View.Range = response.currentRange;
+            CopyNextStats(response.nextStatsAvailable, response.nextLevel, response.nextAtk,
+                response.nextMp, response.nextAtkSpeed, response.nextRange, response.currentLevel, response.maxLevel);
             View.MaxLevelReached = response.maxLevelReached;
             View.CanUpgrade = response.canUpgrade;
             View.CannotUpgradeReason = response.cannotUpgradeReason;
@@ -123,6 +125,8 @@ namespace AlienUpgrade.Core
             View.Mp = response.currentMp;
             View.AttackSpeed = response.currentAtkSpeed;
             View.Range = response.currentRange;
+            CopyNextStats(response.nextStatsAvailable, response.nextLevel, response.nextAtk,
+                response.nextMp, response.nextAtkSpeed, response.nextRange, response.afterLevel, response.maxLevel);
             View.MaxLevelReached = response.maxLevelReached;
             View.CanUpgrade = response.canUpgrade;
             View.CannotUpgradeReason = response.cannotUpgradeReason;
@@ -137,6 +141,18 @@ namespace AlienUpgrade.Core
             {
                 ErrorMessage = errorMessage;
             }
+        }
+
+        private void CopyNextStats(bool available, int nextLevel, double atk, double mp, double speed,
+            double range, int currentLevel, int maxLevel)
+        {
+            // Additive wire fields default to false/zero with old servers. Never retain stale preview.
+            View.NextStatsAvailable = available && currentLevel > 0 && currentLevel < maxLevel && nextLevel == currentLevel + 1;
+            View.NextLevel = View.NextStatsAvailable ? nextLevel : 0;
+            View.NextAttack = View.NextStatsAvailable ? atk : 0;
+            View.NextMp = View.NextStatsAvailable ? mp : 0;
+            View.NextAttackSpeed = View.NextStatsAvailable ? speed : 0;
+            View.NextRange = View.NextStatsAvailable ? range : 0;
         }
 
         public bool RearmUpgrade()

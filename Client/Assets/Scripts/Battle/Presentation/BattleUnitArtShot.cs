@@ -13,25 +13,29 @@ namespace MyDefense.Battle.Presentation
         public Vector3 SimulationOrigin { get; }
         public int Ordinal { get; }
         public uint Generation { get; }
+        public UnitPresentationProfile Profile { get; }
+        public BattleEffectArt Effects => Profile != null ? Profile.Effects : Catalog?.Effects(Visual);
 
         public BattleUnitArtShot(BattleUnitArtCatalog catalog, BattleUnitVisual visual, bool darkBold,
-            long alienSpecId, Vector3 launchFoot, Vector3 simulationOrigin, int ordinal, uint generation)
+            long alienSpecId, Vector3 launchFoot, Vector3 simulationOrigin, int ordinal, uint generation, UnitPresentationProfile profile = null)
         {
             Catalog = catalog; Visual = visual; DarkBold = darkBold;
             AlienSpecId = alienSpecId; LaunchFoot = launchFoot; SimulationOrigin = simulationOrigin; Ordinal = ordinal;
             Generation = generation;
+            Profile = profile;
         }
 
         public bool Matches(BattleUnitArtView source) => source != null && source.enabled && source.IsArtworkActive
             && source.Catalog == Catalog && source.Visual == Visual && source.DarkBold == DarkBold
             && source.BoundSpecId == AlienSpecId && source.GetComponent<UnitData>()?.specId == AlienSpecId
-            && source.ShotGeneration == Generation;
+            && source.ShotGeneration == Generation && source.Profile == Profile;
 
         public Sprite CreateProjectileSprite() => Visual >= BattleUnitVisual.Puppeteer1
             ? Catalog?.Doll.Pose(BattleArtPose.Attack)?.Create(BattleArtFacing.Side, .455f, DarkBold)
-            : Catalog?.Effects(Visual)?.Create(Visual == BattleUnitVisual.Mecharon ? 1 : (Ordinal & 1) == 1 ? 1 : 2);
+            : Effects?.Create(Visual == BattleUnitVisual.Mecharon ? 1 : (Ordinal & 1) == 1 ? 1 : 2);
 
         public Vector3 ResolveEmissionPoint(Vector3 localTarget)
-            => BattleUnitArtView.ResolveEmissionPoint(Visual, LaunchFoot, localTarget);
+            => Profile != null ? Profile.Muzzle(LaunchFoot, localTarget)
+                : BattleUnitArtView.ResolveEmissionPoint(Visual, LaunchFoot, localTarget);
     }
 }
