@@ -90,6 +90,7 @@ namespace MyDefense.Battle
                 TargetRuntimeId = RuntimeMonsterId,
                 AttackerId = MutationDotAttackerId,
                 Amount = MutationDotDamage,
+                ObservationKind = DamageObservationKind.DamageOverTime,
                 ActiveMutationType = MutationDotType.ToString()
             });
 

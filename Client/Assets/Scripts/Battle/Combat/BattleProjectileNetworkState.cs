@@ -442,6 +442,7 @@ namespace MyDefense.Battle.Combat
                 DamagePayload splash = primaryPayload;
                 splash.TargetRuntimeId = nearby.RuntimeMonsterId;
                 splash.Amount = Damage * SplashDamageMultiplier;
+                splash.ObservationKind = DamageObservationKind.Splash;
                 nearbyDamageable.ApplyDamage(splash);
             }
         }

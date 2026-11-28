@@ -8,6 +8,7 @@ namespace MyDefense.Battle.Presentation
     {
         private BattleUnitArtCatalog _catalog;
         private BattleUnitVisual _kind;
+        private UnitPresentationProfile _profile;
         private bool _darkBold;
         private Transform _stage;
         private Material _material;
@@ -48,20 +49,29 @@ namespace MyDefense.Battle.Presentation
         public void SetPreviewDim(float value){_previewDim=Mathf.Clamp01(value);}
         public BattleUnitVisual Visual => _kind;
         public BattleUnitArtCatalog Catalog => _catalog;
+        public UnitPresentationProfile Profile => _profile;
         public bool DarkBold => _darkBold;
         public long BoundSpecId { get; private set; }
         public bool IsArtworkActive => !_released && _stage != null;
         public int ObservedShotOrdinal { get; private set; }
         public uint ShotGeneration { get; private set; }
-        public Vector3 Foot => transform.position - Vector3.up * .735f;
+        public Vector3 Foot => transform.position + (_profile != null ? _profile.footOffset : -Vector3.up * .735f);
         private static Quaternion ArtRotation => Quaternion.Euler(25f, 0f, 0f);
 
         public bool Configure(BattleUnitArtCatalog catalog, BattleUnitVisual kind, bool darkBold)
+            => ConfigureInternal(catalog, kind, darkBold, null);
+
+        public bool Configure(UnitPresentationProfile profile, bool darkBold)
+            => profile != null && profile.IsValid(darkBold, out _)
+                && ConfigureInternal(profile.fallbackCatalog, profile.animationArchetype, darkBold, profile);
+
+        private bool ConfigureInternal(BattleUnitArtCatalog catalog, BattleUnitVisual kind, bool darkBold, UnitPresentationProfile profile)
         {
-            if (catalog == null || !catalog.Available(kind, darkBold)) return false;
+            if (catalog == null || (profile == null && !catalog.Available(kind, darkBold))) return false;
             ReleaseArtwork();
             _released = false;
             _catalog = catalog; _kind = kind; _darkBold = darkBold;
+            _profile = profile;
             BoundSpecId = GetComponent<UnitData>()?.specId ?? 0L;
             _stage = new GameObject("Battle unit artwork").transform;
             _stage.SetParent(transform, false);
@@ -73,7 +83,7 @@ namespace MyDefense.Battle.Presentation
             if (kind >= BattleUnitVisual.Puppeteer1)
             {
                 _stringMaterial = new Material(Shader.Find("Sprites/Default"));
-                _handMagic = catalog.Effects(kind).Create(3);
+                _handMagic = (_profile != null ? _profile.Effects : catalog.Effects(kind)).Create(3);
                 _handGlow = CreateGlyph("Controller hand glow");
                 for (int i = 0; i < (_kind == BattleUnitVisual.Puppeteer1 ? 3 : 1); i++)
                 {
@@ -108,7 +118,7 @@ namespace MyDefense.Battle.Presentation
         }
 
         public BattleUnitArtShot CaptureShot(ulong projectileId)
-            => new(_catalog, _kind, _darkBold, BoundSpecId, Foot, transform.position + Vector3.up, ReserveShot(projectileId), ShotGeneration);
+            => new(_catalog, _kind, _darkBold, BoundSpecId, Foot, transform.position + Vector3.up, ReserveShot(projectileId), ShotGeneration, _profile);
 
         public void ResetShotHistory()
         {
@@ -135,6 +145,7 @@ namespace MyDefense.Battle.Presentation
         {
             get
             {
+                if (_profile != null) return _profile.Muzzle(Foot, _aim);
                 Vector3 local = _kind == BattleUnitVisual.Mecharon
                     ? new Vector3(_facing == BattleArtFacing.Side ? .30f : .23f, .55f, -.065f)
                     : _kind == BattleUnitVisual.Diad ? new Vector3(.05f, .54f, -.065f)
@@ -164,10 +175,13 @@ namespace MyDefense.Battle.Presentation
             Vector3 s = transform.lossyScale;
             _stage.localScale = new Vector3(Inverse(s.x), Inverse(s.y), Inverse(s.z));
             float age = Time.time - _shotTime;
-            BattleArtPose pose = age < .045f ? BattleArtPose.Windup : age < .14f ? BattleArtPose.Attack
-                : age < .32f ? BattleArtPose.Recover : BattleArtPose.Idle;
-            Show(_body, _catalog.Unit(_kind), pose, _facing, Foot,
-                (_kind == BattleUnitVisual.Mecharon ? .85f : .90f) * 1.6f, _mirror);
+            float windup = _profile != null ? _profile.windupSeconds : .045f;
+            float attackEnd = windup + (_profile != null ? _profile.attackSeconds : .095f);
+            float recoverEnd = attackEnd + (_profile != null ? _profile.recoverSeconds : .18f);
+            BattleArtPose pose = age < windup ? BattleArtPose.Windup : age < attackEnd ? BattleArtPose.Attack
+                : age < recoverEnd ? BattleArtPose.Recover : BattleArtPose.Idle;
+            Show(_body, _profile != null ? _profile.Body : _catalog.Unit(_kind), pose, _facing, Foot,
+                _profile != null ? _profile.worldHeight : (_kind == BattleUnitVisual.Mecharon ? .85f : .90f) * 1.6f, _mirror);
             for (int i = 0; i < _dolls.Length; i++)
             {
                 if (_dolls[i] == null) continue;

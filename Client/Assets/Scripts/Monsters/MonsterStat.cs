@@ -19,6 +19,9 @@ public class MonsterStat : MonoBehaviour, IDamageable
     public event System.Action<float, float> OnHpChanged;
     public event System.Action<float, float> OnHpInitialized;
     public event System.Action OnDied;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    public event System.Action<AppliedDamageObservation> DevelopmentDamageApplied;
+#endif
 
     public long monsterSpecId = 1;
 
@@ -57,7 +60,19 @@ public class MonsterStat : MonoBehaviour, IDamageable
             LastDamageAttackerId = payload.AttackerId;
             damageAttackerIds.Add(payload.AttackerId);
         }
+        float before = hp;
         TakeDamage(payload.Amount);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        float accepted = before - hp;
+        if (accepted > 0f && DevelopmentDamageApplied != null)
+        {
+            var observation = new AppliedDamageObservation(payload, accepted, isDead);
+            // A diagnostic subscriber must never interrupt combat or another observer.
+            foreach (System.Action<AppliedDamageObservation> observer in DevelopmentDamageApplied.GetInvocationList())
+                try { observer(observation); }
+                catch (System.Exception exception) { Debug.LogException(exception); }
+        }
+#endif
     }
 
     public void TakeDamage(float amount)

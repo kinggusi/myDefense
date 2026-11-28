@@ -26,6 +26,13 @@ namespace MyDefense.Battle.Combat
         private readonly System.Collections.Generic.HashSet<(string session, ulong projectile, NetworkId target, ulong runtime)> _presentedHits = new();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public event System.Action<BattleProjectileNetworkState> DevelopmentProjectileSpawned;
+        public bool SetDevelopmentSequenceSeed(int seed)
+        {
+            if (!HasStateAuthority || Runner == null || !Runner.IsRunning || Runner.GameMode != GameMode.Single
+                || _spawnedProjectileIds.Count != 0 || seed < 0 || seed > 999999) return false;
+            _nextRuntimeProjectileId = 1UL + (ulong)seed * 1000000UL;
+            return true;
+        }
 #endif
 
         internal void PublishAcceptedPrimaryHit(ulong projectileId, long attackerId, NetworkId targetId,string session,ulong targetRuntimeId)

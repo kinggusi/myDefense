@@ -6,6 +6,22 @@
 
 ## 0. 사용 방법
 
+> 로컬 누적 변경 반영 승인(2026-11-29): 사용자가 현재 로컬 기능 변경의 커밋·푸시·PR·dev 병합을 명시적으로 승인했다. UI·강화와 쇼룸 실험실을 구분해 반영하며 개인 Photon 설정, Unity ProjectSettings 자동 변경, 패키지 meta 삭제 2건, Captures는 제외한다. 최신 origin/dev 731c3b7이 작업 브랜치에 포함됨을 확인했다. 서버 **584/584**, BalanceTool **84/84**, canonical 재생성 diff 없음. 독립 UI/서버·쇼룸 리뷰 모두 **WARNING/Approve, 필수 수정 0**. Unity는 이번에 재실행하지 않았으며 과거 성공 증거와 구분한다. 사람 인수·쇼룸 가독성 개선·동료 최신 전투 통합 비교는 잔여이며 전체 완료로 승격하지 않는다. [반영 검증 기록](test-reports/LOCAL-INTEGRATION-2026-11-29.md). 아래 미커밋/미푸시 문구는 각 검증 당시 이력이다.
+
+> 실험실 가로 잘림 후속(2026-11-26): 사용자 승인 후 **Lab 전용 UI 수정·집중87/87·독립 코드 리뷰·PM native1006×659/640×480 PASS**. 고정 입력 열/좌우 선택 버튼·긴 경로 줄바꿈·세로 스크롤·resize 카메라 경계를 보완했다. 실제 입력/10초 실험/결과·내보내기/Hub 복귀 확인, Play=false/Character/FreeAspect 복원. 공통 쇼룸 base·전투/경제/측정/데이터 불변. UI 수정 승인 대기는 해소했으며 두 담당자 최종 사람 인수 전 전체 완료로 표시하지 않는다. MCP 임시 DLL 권한 오류1회는 게임 오류0과 구분해 기록. 커밋·푸시 없음. [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-LAB.md).
+
+> 사용자 지정 쇼룸 확장(2026-11-25): **P0-11-SHOWROOM-BALANCE-LAB — 기능 구현/집중82/82·서버16/16·실제3회 측정·독립 코드 리뷰 PASS, UI 가로 잘림 수정 승인/사람 인수 대기**. 유닛 외형 등록 프로필(정식 ID 수동 선택, 기존 그림 보존), 독립 Fusion Single 밸런스 실험실, canonical 서버 실제 레벨 스탯 조회, 임시 override, 몬스터 HP/속도/수/간격, 고정시간 DPS·유효피해·초과피해·TTK·반복·비교·저장을 추가했다. PM 실제 조회→실험→기준 고정→JSON/CSV저장→Hub 복귀 확인. Battle/Shared 관측 연동은 사용자 승인 범위이며 기존 피해 공식·운영 밸런스·맵/아트 및 BattleWaveStateAuthority 생체변이 정책은 변경하지 않는다. 정식 Battle 프로필 바인딩은 후속. 기존 UI/Photon 미커밋 보존, 커밋·푸시 없음. [사용법/경계](BALANCE_LAB_GUIDE.md) · [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-LAB.md).
+
+> 강화 보유 아이콘·문구 간소화(2026-11-12): **Unity 1007/1007·강화 UI 34/34 및 독립 표시 리뷰 PASS, 필수수정0**. 보유 요약 조각/DNA 아이콘 추가, 필요 재료는 `17 / 5`처럼 숫자만 표시하고 하단 사용 예정 설명 제거. 기존 합계·비용·Flow·성장세포/MAX 유지. NO HTTP 9:16/3:4 표시 확인, 실제 클릭/소비/사람 인수 잔여. 커밋/푸시 없음. [검증 기록](test-reports/UI-UPGRADE-LAB-2026-11-12.md).
+
+> 강화 보유량·합산 표시 후속(2026-11-12): **Unity 1007/1007·강화 UI 34/34 PASS, 독립 표시 범위 PASS/Approve·필수수정0**. 필요 재료 위에 해당 유닛 조각·공용 왹져DNA 보유량 분리, 필요 조각 칸에 합산/필요량 및 실제 사용 예정 조각+DNA 표시. 서버 요구 DNA·성장세포 구간·MAX·비용·Flow·버튼 가용성 유지. NO HTTP 9:16/3:4 캡처 확인. 실제 클릭·소비·실기기·사람 인수 잔여, 커밋/푸시 없음. [검증 기록](test-reports/UI-UPGRADE-LAB-2026-11-12.md).
+
+> 강화 재료 표시 후속(2026-11-12): **Unity 1003/1003·강화 UI 30/30 PASS, 독립 표시 범위 PASS/Approve·필수수정0**. 조각 충분 시 조각+골드, 부족 시 같은 칸에 서버 요구 DNA 대체량, 0조각 시 DNA 아이콘/명칭으로 전환. 성장세포는 required>0만, MAX는 재료 없음 안내. 서버·비용·Flow·버튼 가용성 불변. NO HTTP 9:16/3:4 화면 및 캡처 확인, 실제 클릭 성공·소비·실기기·사람 인수는 잔여. Play=false·원래 비율 복원, 커밋/푸시 없음. [검증 기록](test-reports/UI-UPGRADE-LAB-2026-11-12.md).
+
+> 강화 연구실 UI 후속(2026-11-12, 기준7824ef2): **Unity 최종988/988·서버572/572 PASS, 독립 최종 PASS/Approve·필수수정0**. 승인 시안에 맞춰 전용 연구실 Hero/기존 유닛 그림/4행 현재→다음 스탯/4재료/입체 cyan CTA와 비활성 라벨 대비 적용. 사용자 승인으로 기존 계산기 기반 next-stats 표시용 응답만 추가, 공식·비용·차감·요청잠금 보존. 실제 격리HTTP9:16·3:4·19.5:9 상세 및 뒤로가기, NOHTTP부족 비활성 확인. 실제 강화 소비·짧은click누락 원인·기기터치·최종사람인수는 잔여. Playfalse/원래Galaxy비율/선행Scene별표 보존, 자체서버종료. v9 포함 미커밋·미푸시. [변경·최종XML·캡처](test-reports/UI-UPGRADE-LAB-2026-11-12.md).
+
+> v9 상세·강화·교배·튜토리얼·인증 UI 후속(2026-11-12, 기준7824ef2): **컴파일·전체966/966·전용19/19 PASS, 독립 리뷰 PASS/Approve(native5장·XML 확인)**. 기존 Midnight 표현 재사용, 데이터/콜백/활성조건·비용·요청 정책 보존, 서버/Shared/Battle/ScenePrefab 무변경. PM9:16 상세·교배·튜토리얼 열기/닫기·조합표 휠 및3:4 교배 비겹침 확인. 로그인/로딩은 NO HTTP preview만 검증, 실제 인증 성공 증거 아님. 실제 강화/교배/계정연동·터치드래그·반복터치 원인확정·사람 인수 잔여. Hub 등록, v9 미커밋/미푸시. Playfalse·원래9:16·선행Scene별표미저장보존, 작업용서버PID34644종료. **직전v8는7824ef2로커밋/원격feature푸시완료**, 아래v8의 미커밋 표기는 당시 이력. [최신 범위·증거](test-reports/UI-MIDNIGHT-2026-11-11.md).
+
 > 최신 v8 콘텐츠·클랜·퀘스트 후속(2026-11-12, baa482d): **social-v8-final.xml 전체947/947·Social19/19 PASS, 독립 최종 리뷰 PASS/Approve(XML·native3장 직접확인).** 콘텐츠2개 준비중 카드/disabled CTA, 클랜 공통 버튼/목록·팝업, Quest 정보분리/3탭/닫기/활동도·보상/scroll 및 후속 불투명배경 보정.9:16 콘텐츠·클랜미가입/생성팝업·Quest3탭/닫기,3:4 배치·휠스크롤·닫기/콘텐츠비겹침 PASS. 짧은click 누락으로1px held 이동 검사 사례가 있어 사람반복터치·긴drag 미확인 잔여. 가입후클랜전수/실제보상수령 미실행. 서버/경제/Shared/Battle/ScenePrefab/수기meta 변경 없음, 기존Hub fixture재사용·신규Scene없음. sourcefreeze·diff--checkPASS·미커밋/미푸시, 최종사람인수잔여. PM Play=false/Galaxy1080×1920복원/Scene저장명령없음 확인, 자체server session30451 Ctrl+C종료·PID23172부재확인·사용자8080불변. 아래928PASS는 직전v7 이력. [최종XML·캡처·검증경계](test-reports/UI-MIDNIGHT-2026-11-11.md).
 
 > 최신 v7 보급 표시 후속(2026-11-12): **reference-v7-supply-label.xml 전체928/928·전용101/101 PASS, 독립 최종 PASS.** SUPPLY 미구매 카드의 `남은 N회`만 숨김. 실제 한도3/2/3·데이터·가격·callback 및 구매완료/한도0차단, LUCKY·주간할인·광고리롤 잔여 유지. 실제9:16 상점 휠 스크롤로 보급7카드 문구제거/가격유지 확인, 실제구매없음. Playfalse/원래9:16/Scene선행별표미저장보존, 작업용서버41716만종료·8080불변. 소스freeze·diff--checkPASS·커밋푸시없음. 구매/광고소모·터치드래그·사람인수잔여 유지, 전체UI완료아님. 아래927/100은 직전v6 기준선. [최종XML·실화면·검증경계](test-reports/UI-MIDNIGHT-2026-11-11.md).
