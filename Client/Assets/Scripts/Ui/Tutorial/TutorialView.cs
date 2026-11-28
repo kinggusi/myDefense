@@ -23,7 +23,25 @@ namespace MyDefense.Tutorial
             view.verifyButton=ShopCatalogView.Button(panel,"Verify","연습 완료 확인",.08f,.035f,.48f,.115f);
             view.refreshButton=ShopCatalogView.Button(panel,"Refresh","다시 조회",.52f,.035f,.92f,.115f);
             view.closeButton=ShopCatalogView.Button(root,"Close","나중에 하기 / 닫기",.24f,.135f,.76f,.19f);
+            if(MidnightLobbyTheme.Enabled)view.ApplyMidnightPresentation();
             return view;
+        }
+        public void ApplyMidnightPresentation()
+        {
+            var panel=titleText.transform.parent;
+            MidnightSecondaryPresentation.Panel(panel.gameObject,true);
+            MidnightSecondaryPresentation.Place(panel,.055f,.19f,.945f,.85f);
+            MidnightSecondaryPresentation.Place(titleText,.06f,.80f,.94f,.96f);
+            MidnightSecondaryPresentation.Text(titleText,64,true);
+            MidnightSecondaryPresentation.Place(bodyText,.07f,.37f,.93f,.77f);
+            MidnightSecondaryPresentation.Text(bodyText,32);
+            MidnightSecondaryPresentation.Place(statusText,.07f,.255f,.93f,.36f);
+            MidnightSecondaryPresentation.Text(statusText,26);
+            MidnightSecondaryPresentation.Place(primaryButton,.07f,.135f,.93f,.235f);
+            MidnightSecondaryPresentation.Button(primaryButton,true);
+            MidnightSecondaryPresentation.Button(verifyButton);
+            MidnightSecondaryPresentation.Button(refreshButton);
+            MidnightSecondaryPresentation.Button(closeButton);
         }
         public void Render(TutorialStatus status,bool busy,bool clientAvailable,bool pending)
         {

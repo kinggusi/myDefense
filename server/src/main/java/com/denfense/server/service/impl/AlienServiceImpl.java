@@ -57,6 +57,7 @@ public class AlienServiceImpl implements AlienService {
 
         UpgradeAvailability next = availability(user, userAlien);
         AlienCurrentStat currentStat = alienStatCalculator.calculate(spec, userAlien.getLevel());
+        AlienCurrentStat nextStat = nextStat(spec, userAlien);
 
         return AlienUpgradeResponseDto.builder()
                 .alienId(spec.getId())
@@ -84,6 +85,12 @@ public class AlienServiceImpl implements AlienService {
                 .currentMp(currentStat.currentMp())
                 .currentAtkSpeed(currentStat.currentAtkSpeed())
                 .currentRange(currentStat.currentRange())
+                .nextStatsAvailable(nextStat != null)
+                .nextLevel(nextStat == null ? 0 : userAlien.getLevel() + 1)
+                .nextAtk(statValue(nextStat, StatField.ATK))
+                .nextMp(statValue(nextStat, StatField.MP))
+                .nextAtkSpeed(statValue(nextStat, StatField.ATK_SPEED))
+                .nextRange(statValue(nextStat, StatField.RANGE))
                 .build();
     }
 
@@ -96,6 +103,7 @@ public class AlienServiceImpl implements AlienService {
         UserAlien userAlien = userAlienRepository.findByUserAndAlienSpec(user, spec).orElse(null);
         UpgradeAvailability availability = availability(user, userAlien);
         AlienCurrentStat currentStat = userAlien == null ? null : alienStatCalculator.calculate(spec, userAlien.getLevel());
+        AlienCurrentStat nextStat = nextStat(spec, userAlien);
 
         return AlienUpgradeStatusResponseDto.builder()
                 .alienId(spec.getId())
@@ -124,7 +132,19 @@ public class AlienServiceImpl implements AlienService {
                 .currentMp(statValue(currentStat, StatField.MP))
                 .currentAtkSpeed(statValue(currentStat, StatField.ATK_SPEED))
                 .currentRange(statValue(currentStat, StatField.RANGE))
+                .nextStatsAvailable(nextStat != null)
+                .nextLevel(nextStat == null ? 0 : userAlien.getLevel() + 1)
+                .nextAtk(statValue(nextStat, StatField.ATK))
+                .nextMp(statValue(nextStat, StatField.MP))
+                .nextAtkSpeed(statValue(nextStat, StatField.ATK_SPEED))
+                .nextRange(statValue(nextStat, StatField.RANGE))
                 .build();
+    }
+
+    private AlienCurrentStat nextStat(AlienSpec spec, UserAlien userAlien) {
+        // Availability of preview is independent of the account's material balance.
+        if (userAlien == null || userAlien.getLevel() >= upgradeCostPolicy.getMaxLevel()) return null;
+        return alienStatCalculator.calculate(spec, userAlien.getLevel() + 1);
     }
 
     private AlienSpec findSpec(int alienId) {

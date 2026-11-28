@@ -41,4 +41,11 @@ public class AlienUpgradeResponseDto {
     private BigDecimal currentMp;
     private BigDecimal currentAtkSpeed;
     private BigDecimal currentRange;
+    /** Preview for afterLevel + 1, not the already-applied upgrade. */
+    private boolean nextStatsAvailable;
+    private int nextLevel;
+    private BigDecimal nextAtk;
+    private BigDecimal nextMp;
+    private BigDecimal nextAtkSpeed;
+    private BigDecimal nextRange;
 }

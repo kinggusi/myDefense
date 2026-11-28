@@ -235,6 +235,7 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
     }
     public static void StyleAuth(MyDefense.Auth.AuthStartupView auth)
     {
+        auth.ApplyMidnightPresentation();
         var texture=Resources.Load<Texture2D>(MidnightLobbyTheme.BackgroundResource);
         if(auth.background!=null&&texture!=null)
         {

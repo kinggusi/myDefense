@@ -31,6 +31,12 @@ namespace AlienUpgrade.Core
         public double currentMp;
         public double currentAtkSpeed;
         public double currentRange;
+        public bool nextStatsAvailable;
+        public int nextLevel;
+        public double nextAtk;
+        public double nextMp;
+        public double nextAtkSpeed;
+        public double nextRange;
     }
 
     [Serializable]
@@ -61,6 +67,12 @@ namespace AlienUpgrade.Core
         public double currentMp;
         public double currentAtkSpeed;
         public double currentRange;
+        public bool nextStatsAvailable;
+        public int nextLevel;
+        public double nextAtk;
+        public double nextMp;
+        public double nextAtkSpeed;
+        public double nextRange;
     }
 
     public sealed class AlienUpgradeViewModel
@@ -82,6 +94,12 @@ namespace AlienUpgrade.Core
         public double Mp { get; internal set; }
         public double AttackSpeed { get; internal set; }
         public double Range { get; internal set; }
+        public bool NextStatsAvailable { get; internal set; }
+        public int NextLevel { get; internal set; }
+        public double NextAttack { get; internal set; }
+        public double NextMp { get; internal set; }
+        public double NextAttackSpeed { get; internal set; }
+        public double NextRange { get; internal set; }
         public bool MaxLevelReached { get; internal set; }
         public bool CanUpgrade { get; internal set; }
         public string CannotUpgradeReason { get; internal set; }

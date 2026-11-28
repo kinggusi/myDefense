@@ -34,4 +34,11 @@ public class AlienUpgradeStatusResponseDto {
     private BigDecimal currentMp;
     private BigDecimal currentAtkSpeed;
     private BigDecimal currentRange;
+    /** Display-only canonical next-level preview; false for unowned or max-level Aliens. */
+    private boolean nextStatsAvailable;
+    private int nextLevel;
+    private BigDecimal nextAtk;
+    private BigDecimal nextMp;
+    private BigDecimal nextAtkSpeed;
+    private BigDecimal nextRange;
 }

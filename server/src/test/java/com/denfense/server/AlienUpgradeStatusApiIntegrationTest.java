@@ -8,6 +8,7 @@ import com.denfense.server.domain.UserAlien;
 import com.denfense.server.repository.AlienSpecRepository;
 import com.denfense.server.repository.UserAlienRepository;
 import com.denfense.server.repository.UserRepository;
+import com.denfense.server.service.AlienStatCalculator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,7 @@ class AlienUpgradeStatusApiIntegrationTest {
     @Autowired UserRepository userRepository;
     @Autowired AlienSpecRepository alienSpecRepository;
     @Autowired UserAlienRepository userAlienRepository;
+    @Autowired AlienStatCalculator statCalculator;
 
     private User user;
     private AlienSpec unlockedSpec;
@@ -203,6 +205,77 @@ class AlienUpgradeStatusApiIntegrationTest {
         mockMvc.perform(post("/api/aliens/999/upgrade").param("username", user.getUsername()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ALIEN_SPEC_NOT_FOUND"));
+    }
+
+    @Test
+    void nextPreviewReusesCanonicalCalculatorAndDoesNotSpendResources() throws Exception {
+        userAlien.setLevel(9);
+        userAlienRepository.save(userAlien);
+        var expected = statCalculator.calculate(unlockedSpec, 10);
+        mockMvc.perform(get("/api/aliens/100/upgrade-status").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextStatsAvailable").value(true))
+                .andExpect(jsonPath("$.nextLevel").value(10))
+                .andExpect(jsonPath("$.nextAtk").value(expected.currentAtk().doubleValue()))
+                .andExpect(jsonPath("$.nextMp").value(expected.currentMp().doubleValue()))
+                .andExpect(jsonPath("$.nextAtkSpeed").value(expected.currentAtkSpeed().doubleValue()))
+                .andExpect(jsonPath("$.nextRange").value(expected.currentRange().doubleValue()));
+        assertThat(userRepository.findById(user.getId()).orElseThrow().getGold()).isEqualTo(100_000);
+        assertThat(userAlienRepository.findById(userAlien.getId()).orElseThrow().getLevel()).isEqualTo(9);
+        assertThat(userAlienRepository.findById(userAlien.getId()).orElseThrow().getPieces()).isEqualTo(5);
+    }
+
+    @Test
+    void insufficientResourcesStillHaveNextPreview() throws Exception {
+        user.setGold(0);user.setUniversalPiece(0);userRepository.save(user);
+        userAlien.setPieces(0);userAlienRepository.save(userAlien);
+        mockMvc.perform(get("/api/aliens/100/upgrade-status").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.canUpgrade").value(false))
+                .andExpect(jsonPath("$.nextStatsAvailable").value(true))
+                .andExpect(jsonPath("$.nextLevel").value(2))
+                .andExpect(jsonPath("$.nextAtk").value(statCalculator.calculate(unlockedSpec,2).currentAtk().doubleValue()));
+    }
+
+    @Test
+    void unownedAndMaxLevelHaveNoNextPreview() throws Exception {
+        mockMvc.perform(get("/api/aliens/101/upgrade-status").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextStatsAvailable").value(false))
+                .andExpect(jsonPath("$.nextLevel").value(0))
+                .andExpect(jsonPath("$.nextAtk").isEmpty());
+        userAlien.setLevel(50);userAlienRepository.save(userAlien);
+        mockMvc.perform(get("/api/aliens/100/upgrade-status").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextStatsAvailable").value(false))
+                .andExpect(jsonPath("$.nextLevel").value(0))
+                .andExpect(jsonPath("$.nextAtkSpeed").isEmpty());
+    }
+
+    @Test
+    void upgradePreviewTargetsLevelAfterAppliedUpgrade() throws Exception {
+        var expected=statCalculator.calculate(unlockedSpec,3);
+        mockMvc.perform(post("/api/aliens/100/upgrade").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.afterLevel").value(2))
+                .andExpect(jsonPath("$.nextStatsAvailable").value(true))
+                .andExpect(jsonPath("$.nextLevel").value(3))
+                .andExpect(jsonPath("$.nextAtk").value(expected.currentAtk().doubleValue()))
+                .andExpect(jsonPath("$.nextMp").value(expected.currentMp().doubleValue()))
+                .andExpect(jsonPath("$.nextAtkSpeed").value(expected.currentAtkSpeed().doubleValue()))
+                .andExpect(jsonPath("$.nextRange").value(expected.currentRange().doubleValue()));
+    }
+
+    @Test
+    void finalUpgradeClearsNextPreview() throws Exception {
+        userAlien.setLevel(49);userAlien.setPieces(245);userAlienRepository.save(userAlien);
+        user.setGold(200_000);userRepository.save(user);
+        mockMvc.perform(post("/api/aliens/100/upgrade").param("username", user.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.afterLevel").value(50))
+                .andExpect(jsonPath("$.nextStatsAvailable").value(false))
+                .andExpect(jsonPath("$.nextLevel").value(0))
+                .andExpect(jsonPath("$.nextAtk").isEmpty());
     }
 
     private AlienSpec spec(long id, boolean locked) {

@@ -5,7 +5,7 @@ using UnityEngine;
 /// <summary>Only the Midnight illustrations and six-icon atlas. Never edits .meta text.</summary>
 public sealed class MidnightArtworkImporter : AssetPostprocessor
 {
-    public const int ImportVersion=3;
+    public const int ImportVersion=4;
     public override uint GetVersion() => ImportVersion;
     private static readonly string[] paths={
         "Assets/Resources/Lobby/Midnight/observatory-background.png",
@@ -14,7 +14,8 @@ public sealed class MidnightArtworkImporter : AssetPostprocessor
         "Assets/Resources/Lobby/Midnight/status-material-icons-v3.png",
         "Assets/Resources/Lobby/Midnight/shop-item-icons-v4.png",
         "Assets/Resources/Lobby/Midnight/main-observatory-v4.png",
-        "Assets/Resources/Lobby/Midnight/gacha-prism-cutout-v5.png"};
+        "Assets/Resources/Lobby/Midnight/gacha-prism-cutout-v5.png",
+        "Assets/Resources/Lobby/Midnight/upgrade-lab-background-v1.png"};
     public static System.Collections.Generic.IEnumerable<string> ArtworkPaths
     {get{foreach(string path in paths)yield return path;}}
     public static bool IsMidnightArtwork(string path)=>System.Array.IndexOf(paths,path)>=0;

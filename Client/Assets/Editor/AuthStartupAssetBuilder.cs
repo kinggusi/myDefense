@@ -10,6 +10,39 @@ using UnityEngine.UI;
 
 public static class AuthStartupAssetBuilder
 {
+    private static GameObject midnightPreview;
+    [MenuItem("Tools/MyDefense/Auth/Preview Midnight Login (NO HTTP)")]
+    private static void PreviewLogin(){ShowMidnightPreview(false);}
+    [MenuItem("Tools/MyDefense/Auth/Preview Midnight Loading (NO HTTP)")]
+    private static void PreviewLoading(){ShowMidnightPreview(true);}
+    [MenuItem("Tools/MyDefense/Auth/Close Midnight Preview")]
+    private static void ClosePreview(){if(midnightPreview!=null)Object.Destroy(midnightPreview);midnightPreview=null;}
+    [MenuItem("Tools/MyDefense/Auth/Preview Midnight Login (NO HTTP)",true)]
+    [MenuItem("Tools/MyDefense/Auth/Preview Midnight Loading (NO HTTP)",true)]
+    private static bool CanPreview()=>EditorApplication.isPlaying;
+    private static void ShowMidnightPreview(bool loading)
+    {
+        ClosePreview();
+        var canvas=Object.FindFirstObjectByType<Canvas>();
+        if(canvas==null){Debug.LogWarning("[Auth Preview] Canvas missing; no account requests were made.");return;}
+        var view=CreateMidnightPreview(canvas.transform,loading);
+        if(view!=null)midnightPreview=view.gameObject;
+    }
+    /// <summary>Visual-only instance of the production View. No controller/session/store or HTTP access.</summary>
+    public static AuthStartupView CreateMidnightPreview(Transform parent,bool loading)
+    {
+        var prefab=AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+        if(prefab==null)return null;
+        var view=Object.Instantiate(prefab,parent,false).GetComponent<AuthStartupView>();
+        view.name="AuthPreview_NO_HTTP";view.transform.SetAsLastSibling();
+        MidnightLobbyPresentation.StyleAuth(view);
+        view.SetState(loading?"로딩 화면 미리보기 · 실제 접속 아님":"로그인 화면 미리보기 · 실제 접속 아님",loading,loading?1:-1);
+        view.SetProviderAvailability(false,false);
+        foreach(var button in view.GetComponentsInChildren<Button>(true))button.onClick=new Button.ButtonClickedEvent();
+        view.startButton.interactable=false;
+        view.notice.text="UI 검증 전용 · 인증 요청 및 계정 변경 없음";
+        return view;
+    }
     public const string ThemePath = "Assets/Resources/Auth/StartupTheme.asset";
     public const string PrefabPath = "Assets/Resources/Auth/AuthStartupView.prefab";
     public const string FixturePath = "Assets/Scenes/Tests/AuthStartupUiTest.unity";

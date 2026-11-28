@@ -52,6 +52,36 @@ namespace MyDefense.Auth
             googleLabel.text = google ? "Google 계정" : "Google · 준비 중";
             appleLabel.text = apple ? "Apple 계정" : "Apple · 준비 중";
         }
+        public void ApplyMidnightPresentation()
+        {
+            var panel=startButton.transform.parent;
+            MidnightSecondaryPresentation.Panel(panel.gameObject,true);
+            MidnightSecondaryPresentation.Place(panel,.065f,.15f,.935f,.47f);
+            MidnightSecondaryPresentation.Text(title,92,true);
+            MidnightSecondaryPresentation.Place(title,.06f,.75f,.94f,.86f);
+            MidnightSecondaryPresentation.Place(logo,.12f,.765f,.88f,.89f);
+            MidnightSecondaryPresentation.Place(mascot,.30f,.56f,.70f,.74f);
+            MidnightSecondaryPresentation.Text(subtitle,30);
+            MidnightSecondaryPresentation.Place(subtitle,.07f,.485f,.93f,.545f);
+            var statusColor=status.color;
+            MidnightSecondaryPresentation.Text(status,31);status.color=statusColor;
+            MidnightSecondaryPresentation.Place(status,.06f,.73f,.94f,.97f);
+            for(int i=0;i<stages.Length;i++)
+            {
+                var stageColor=stages[i].color;
+                MidnightSecondaryPresentation.Text(stages[i],25);stages[i].color=stageColor;
+                MidnightSecondaryPresentation.Place(stages[i],.035f+i*.32f,.61f,.325f+i*.32f,.71f);
+            }
+            MidnightSecondaryPresentation.Place(startButton,.065f,.32f,.935f,.56f);
+            MidnightSecondaryPresentation.Place(googleButton,.065f,.07f,.485f,.26f);
+            MidnightSecondaryPresentation.Place(appleButton,.515f,.07f,.935f,.26f);
+            MidnightSecondaryPresentation.Button(startButton,true);
+            MidnightSecondaryPresentation.Button(googleButton);
+            MidnightSecondaryPresentation.Button(appleButton);
+            MidnightSecondaryPresentation.Text(notice,26);
+            MidnightSecondaryPresentation.Place(notice,.08f,.04f,.92f,.13f);
+            var ship=safeArea.Find("ShipLabel");if(ship!=null)ship.gameObject.SetActive(false);
+        }
         private void ApplySafeArea()
         {
             previousSafe = Screen.safeArea; previousSize = new Vector2(Screen.width, Screen.height);

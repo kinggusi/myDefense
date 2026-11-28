@@ -112,6 +112,7 @@ public sealed class LobbyMidnightUiTests
     [TestCase("shop-item-icons-v4")]
     [TestCase("main-observatory-v4")]
     [TestCase("gacha-prism-cutout-v5")]
+    [TestCase("upgrade-lab-background-v1")]
     public void ArtworkImporterPreservesRawPngDimensionsAndAspect(string name)
     {
         string path="Assets/Resources/Lobby/Midnight/"+name+".png";

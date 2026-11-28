@@ -1,5 +1,19 @@
 # UI-MIDNIGHT — 미드나잇 관측소 로비
 
+## 최신 v9 — 상세·교배·튜토리얼·인증 표현 / 자동·제한적 화면·독립 리뷰 PASS
+
+- 기준7824ef2. 사용자 승인으로 상세·강화, 신화 교배/조합표, 튜토리얼, 로그인/로딩/계정연동 공용 View를 기존 Midnight 남색 panel/청록·보라 강조/soft bevel 버튼/BlackHanSans 제목으로 통일한다. 기존 공통 mesh와 이미지/폰트만 재사용하며 새 이미지·게임 데이터는 없다.
+- 상세 원본 Image/Sprite·능력치/비용 Text·Button을 보존하고 구획만 재배치한다. 교배 슬롯/후보 template와 최초 label, 활성/선택/가격/요청 조건을 유지한다. 튜토리얼 서버 진행 및 인증 제공자/요청중/오류 상태는 Controller 소유로 유지한다. 스타일 함수는 listener와 interactable을 바꾸지 않는다.
+- AuthStartupAssetBuilder 메뉴 `Tools/MyDefense/Auth/Preview Midnight Login (NO HTTP)`, `Preview Midnight Loading (NO HTTP)`, `Close Midnight Preview` 추가. Play에서 같은 production AuthStartupView prefab만 복제하며 Controller/AuthSession/credential/store/HTTP를 사용하지 않는다. preview 문구 명시, 모든 callback 제거 및 시작 disabled, 실제 계정 생성/변경 없음. 실제 로그인 자동조작은 금지한다.
+- 변경: MidnightSecondaryPresentation 신규 helper, AlienDetailController의 표현 hook, MythicBreedingUiView/Controller 표현 호출, TutorialView, AuthStartupView, 기존 StyleAuth 위임, Editor preview, LobbyMidnightSecondaryUiTests14건, FeatureTestCatalog 등록. 신규 Scene/Prefab 없이 기존 AuthStartupUiTest fixture를 Hub에 재사용한다. 수기meta 없음; Unity가 신규cs meta를 생성한다.
+- 사전 리뷰 보완: opaque 배경은 기존 Graphic에 Image를 중복 추가하지 않고 별도 최하단 child Image로 생성해 NRE 방지 및 입력 차단 유지. production Auth prefab/Tutorial Build 회귀2건 추가(전용 총16건). 교배 조합표 scroll을 제목·닫기 아래로 분리하고3개 화면비 geometry 검사 추가.
+- 추가 보완: 비활성 조합표에도 ScrollRect 배치가 적용되도록 includeInactive 검색. PM 로그인 미리보기에서 발견한 마스코트/안내문구 겹침을 분리하고 1440/1920/2340 높이의 bounds 회귀3건 추가했다. 최종 전용 검사는19건이다.
+- 최종 [popup-v9-auth-final.xml](../../Client/_localbuild/MidnightValidation/popup-v9-auth-final.xml) **전체966/966·전용19/19 PASS**, Unity 컴파일 PASS. 독립 리뷰가 XML과 아래 native5장을 직접 확인하여 **PASS/Approve·필수수정0** 판정했다. 최초 popup-v9-initial.xml의960/963은 비활성 조합표 검색 실패 이력이며 최종 결과가 아니다.
+- PM 실제 화면:9:16 상세 실제 능력치/비용·뒤로가기, 교배 진입·조합표 열기/닫기·휠스크롤·뒤로가기, 튜토리얼 안내/닫기 확인. 교배/조합표는3:4에서도 비겹침 확인. 로그인/로딩은 같은 production View의 NO HTTP preview이며 실제 접속 성공 증거가 아니다. 일부 짧은 클릭이 누락되어 재클릭/1px held 입력으로 확인했으므로 원인 확정 및 사람 반복터치는 잔여다. 실제 터치 드래그는 미검증이다.
+- 최신 native 캡처: [상세·강화](../../Client/_localbuild/MidnightValidation/screenshots-v2/collection-20261112-105112-263.png), [신화 교배](../../Client/_localbuild/MidnightValidation/screenshots-v2/collection-20261112-105343-760.png), [튜토리얼](../../Client/_localbuild/MidnightValidation/screenshots-v2/main-20261112-105525-402.png), [로그인 미리보기](../../Client/_localbuild/MidnightValidation/screenshots-v2/main-20261112-110109-535.png), [로딩 미리보기](../../Client/_localbuild/MidnightValidation/screenshots-v2/main-20261112-110235-162.png). 상세의 단색 초상 placeholder는 기존 상태를 유지했으며 신규 그림 연결/초상 전수검증이 아니다.
+- 실제 강화·교배 비용 소비/보상·외부계정 연동·최종 사람 인수는 미실행/잔여. 기존 Photon/ProjectSettings/삭제meta/Captures dirty는 제외한다. 신규cs meta2개는 Unity import로 생성됐다. v9 소스는 미커밋/미푸시. PM 종료 시 Play=false/Galaxy1080×1920, SampleScene 선행별표 미저장 보존. 작업용 서버 session14099 Ctrl+C 종료 후 PID34644 부재 확인, 사용자8080 변경 없음.
+- v8 콘텐츠·클랜·퀘스트는 사용자 승인에 따라 **7824ef2**로 커밋하고 origin/feature/user-clan-shop-jwt-validation에 푸시했다. 이번 턴 dev 병합은 하지 않았다.
+
 > 커밋 범위(2026-11-12): 이번 UI 커밋은 누적 로비/상점 표현 변경과 v7 보급 문구 제거만 포함한다. 별도의 Auth/JWT·서버 검증 fixture·Battle canonical hash 기대값 수정·Photon/ProjectSettings는 제외했다. 아래 전체928/928 결과는 이 별도 미커밋 변경도 존재하는 누적 작업 트리에서 실행한 결과이며, UI-only 커밋의 깨끗한 checkout 전체 검사 결과가 아니다. UI 전용101/101 및 실제 화면·독립 리뷰 결과와 구분한다. 기존 Battle hash 기대값 수정은 별도 반영 전까지 깨끗한 checkout의 알려진 테스트 잔여다.
 
 ## 최신 v8 — 자동·실화면·독립 최종 리뷰 PASS / 사람 인수 대기
