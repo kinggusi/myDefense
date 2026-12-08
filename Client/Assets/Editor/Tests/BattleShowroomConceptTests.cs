@@ -525,20 +525,22 @@ namespace MyDefenseGame.Editor.Tests
                     }), Is.True);
                     BattleShowroomConceptPreview puppet = owner.GetPlacedUnit(slot);
                     puppet.Play(BattleShowroomConceptAction.Deploy);
-                    PreviewField<BattleShowroomConceptPlayback>(puppet, "_playback").Advance(0.75f, false, false);
-                    AdvancePreviewFrame(puppet);
+                    AdvancePreviewFrame(puppet, 0.45f);
                     Assert.That(puppet.ActiveDollCount, Is.EqualTo(6));
                     LineRenderer[] lines = puppet.GetComponentsInChildren<LineRenderer>(true);
-                    Assert.That(lines.Length, Is.EqualTo(18));
+                    Assert.That(lines.Length, Is.InRange(1, 9), "Only deploying dolls need ribbon geometry.");
+                    Assert.That(lines.Count(line => line.enabled), Is.EqualTo(9));
                     lineCount += lines.Length;
                     ownedMaterials.Add(PreviewField<Material>(puppet, "_reliefMaterial"));
                     for (int frame = 0; frame < 3; frame++)
-                        AdvancePreviewFrame(puppet);
+                        AdvancePreviewFrame(puppet, 1f / 60f);
                     ownedMeshes.AddRange(PreviewField<System.Collections.Generic.Dictionary<Sprite, Mesh>>(puppet, "_meshes").Values);
-                    Assert.That(puppet.GetComponentsInChildren<LineRenderer>(true).Length, Is.EqualTo(18));
+                    puppet.Play(BattleShowroomConceptAction.Idle);
+                    AdvancePreviewFrame(puppet, 0f);
+                    Assert.That(puppet.GetComponentsInChildren<LineRenderer>(true).Length, Is.EqualTo(lines.Length));
                 }
-                Assert.That(lineCount, Is.EqualTo(432));
-                Assert.That(owner.GetComponentsInChildren<LineRenderer>(true).Count(line => line.enabled), Is.EqualTo(432));
+                Assert.That(lineCount, Is.InRange(24, 216));
+                Assert.That(owner.GetComponentsInChildren<LineRenderer>(true).Count(line => line.enabled), Is.Zero);
                 owner.ClearPlacedUnits();
                 Assert.That(ownedMeshes.All(mesh => mesh == null), Is.True);
                 Assert.That(ownedMaterials.All(material => material == null), Is.True);
@@ -598,19 +600,25 @@ namespace MyDefenseGame.Editor.Tests
                     }
                 }
                 actor.Play(BattleShowroomConceptAction.Deploy);
-                playback.Advance(0.71f, true, false);
-                AdvancePreviewFrame(actor);
+                AdvancePreviewFrame(actor, 0.45f);
                 LineRenderer[] ribbons = actor.GetComponentsInChildren<LineRenderer>(true);
-                Assert.That(ribbons.Length, Is.EqualTo(18));
+                Assert.That(ribbons.Length, Is.InRange(1, 9));
+                Assert.That(ribbons.Count(line => line.enabled), Is.EqualTo(9));
                 Assert.That(ribbons.All(line => Mathf.Approximately(line.startWidth, line.endWidth)), Is.True);
                 foreach (LineRenderer core in ribbons.Where(line => line.sortingOrder == 4))
                 {
                     float pixels = core.startWidth * Mathf.Max(1, camera.pixelHeight) / (2f * camera.orthographicSize);
-                    Assert.That(pixels, Is.EqualTo(1.6f).Within(0.001f));
+                    Assert.That(pixels, Is.EqualTo(1f).Within(0.001f));
                 }
-                for (int frame = 0; frame < 12; frame++)
-                    AdvancePreviewFrame(actor);
-                Assert.That(actor.GetComponentsInChildren<LineRenderer>(true).Length, Is.EqualTo(18));
+                AdvancePreviewFrame(actor, 0.5f);
+                Assert.That(ribbons.Any(line => line.enabled), Is.False);
+                actor.Play(BattleShowroomConceptAction.Skill);
+                AdvancePreviewFrame(actor, BattleShowroomConceptPlayback.SynchronizedBurstTime + 0.01f);
+                Assert.That(actor.ActiveDollCount, Is.Zero);
+                actor.Play(BattleShowroomConceptAction.Deploy);
+                AdvancePreviewFrame(actor, 0.45f);
+                Assert.That(ribbons.Count(line => line.enabled), Is.EqualTo(9));
+                Assert.That(actor.GetComponentsInChildren<LineRenderer>(true).Length, Is.EqualTo(ribbons.Length));
             }
             finally
             {
@@ -621,6 +629,10 @@ namespace MyDefenseGame.Editor.Tests
         private static T PreviewField<T>(BattleShowroomConceptPreview preview, string name)
             => (T)typeof(BattleShowroomConceptPreview).GetField(name,
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(preview);
+
+        private static void AdvancePreviewFrame(BattleShowroomConceptPreview preview, float seconds)
+            => typeof(BattleShowroomConceptPreview).GetMethod("AdvanceFrame",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(preview, new object[] { seconds });
 
         private static void AdvancePreviewFrame(BattleShowroomConceptPreview preview)
             => typeof(BattleShowroomConceptPreview).GetMethod("Update",

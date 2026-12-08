@@ -29,6 +29,7 @@ namespace MyDefense.Battle.Presentation
         private GUIStyle _choiceButtonStyle;
         private BattleHudPresentation _presentation;
         private BattleMonsterPresentationCoordinator _monsterPresentation;
+        private BattleSoundscape _soundscape;
         private readonly BattlePresentationValueCache<int,(int free,int paid,int cost)> _rerollDisplay = new();
         private readonly BattlePresentationValueCache<(int player,int slot,long alien,byte grade,byte state,int rerolls,string mutation),(bool available,bool initial,int cost)> _mutationDisplay = new();
         private float _nextDisplayRefresh;
@@ -69,6 +70,9 @@ namespace MyDefense.Battle.Presentation
             _presentation = GetComponent<BattleHudPresentation>();
             if (_presentation == null) _presentation = gameObject.AddComponent<BattleHudPresentation>();
             _presentation.Initialize(this);
+            var framing = GetComponent<BattleFieldFraming>() ?? gameObject.AddComponent<BattleFieldFraming>();
+            framing.Initialize(_presentation);
+            _soundscape = GetComponent<BattleSoundscape>() ?? gameObject.AddComponent<BattleSoundscape>();
             _monsterPresentation=GetComponent<BattleMonsterPresentationCoordinator>();
             if(_monsterPresentation==null)_monsterPresentation=gameObject.AddComponent<BattleMonsterPresentationCoordinator>();
             _monsterPresentation.Initialize(_runnerLifecycle,_boardView);
@@ -78,6 +82,7 @@ namespace MyDefense.Battle.Presentation
         {
             _rerollDisplay.Clear(); _mutationDisplay.Clear(); _nextDisplayRefresh=0;
             if (_presentation != null) _presentation.Show();
+            _soundscape?.Bind(_stateAuthority);
             _monsterPresentation?.Resume();
             if (_stateAuthority != null)
             {
@@ -94,6 +99,7 @@ namespace MyDefense.Battle.Presentation
         private void OnDisable()
         {
             if (_presentation != null) _presentation.Hide();
+            _soundscape?.Bind(null);
             _monsterPresentation?.Suspend();
             if (_stateAuthority != null)
                 _stateAuthority.KidnapApplied -= HandleKidnapApplied;
@@ -140,19 +146,13 @@ namespace MyDefense.Battle.Presentation
                 _costText.text = $"왹져 소환 ({cost:N0} G)";
 
             if (_kidnapButton != null)
-                _kidnapButton.interactable = running && !mythicChoiceActive && Time.unscaledTime >= _nextAllowedClickTime;
+                _kidnapButton.interactable = TryGetActivePlayer(out _) && !mythicChoiceActive && Time.unscaledTime >= _nextAllowedClickTime;
         }
 
         private void OnGUI()
         {
             if (_presentation != null && _presentation.IsVisible) return;
-            if (_stateAuthority == null || _runnerLifecycle?.Runner == null
-                || !_stateAuthority.IsSpawnedForAccess)
-                return;
-
-            int playerSlot = _stateAuthority.GetNetworkedPlayerSlot(_runnerLifecycle.Runner.LocalPlayer);
-            if (playerSlot == 0)
-                return;
+            if (!TryGetActivePlayer(out int playerSlot)) return;
 
             _choiceTitleStyle ??= new GUIStyle(GUI.skin.label)
             {
@@ -294,12 +294,8 @@ namespace MyDefense.Battle.Presentation
 
         public void OnClickKidnap()
         {
-            if (_stateAuthority == null
-                || !_stateAuthority.IsSpawnedForAccess
-                || _runnerLifecycle?.Runner == null)
-                return;
-            int slot = _stateAuthority.GetNetworkedPlayerSlot(_runnerLifecycle.Runner.LocalPlayer);
-            if (slot == 0 || Time.unscaledTime < _nextAllowedClickTime)
+            if (!TryGetActivePlayer(out int slot) || _stateAuthority.IsMythicChoiceActive(slot) ||
+                Time.unscaledTime < _nextAllowedClickTime)
                 return;
 
             _nextAllowedClickTime = Time.unscaledTime + 0.25f;
@@ -377,14 +373,15 @@ namespace MyDefense.Battle.Presentation
                 BattleHudPresentation.PlayerDisplay.FromReplicatedCount(_stateAuthority.Player2UserId.ToString(),_stateAuthority.Player2AliveMonsterCount,
                     _stateAuthority.Player2BattleState,warningThreshold,dangerThreshold));
             PlayerBattleState playerState = local == 1 ? _stateAuthority.Player1BattleState : _stateAuthority.Player2BattleState;
+            display.IsSpectating = playerState == PlayerBattleState.ELIMINATED || playerState == PlayerBattleState.SPECTATING;
             display.Status = _stateAuthority.MatchState == MatchState.CLEARED ? "전투 클리어"
                 : _stateAuthority.MatchState == MatchState.FAILED ? "전투 종료 · 실패"
                 : playerState != PlayerBattleState.ACTIVE ? "탈락 · 동료 필드 관전 중"
                 : _stateAuthority.BossTimer.IsRunning ? $"BOSS · 남은 시간 {_stateAuthority.GetBossRemainingSeconds()}초"
                 : display.Map.StartsWith("DAILY_",System.StringComparison.Ordinal) ? "솔로 전투 진행 중" : "협동 전투 진행 중";
             bool canAct = TryGetActivePlayer(out _);
-            display.ChoiceActive = _stateAuthority.IsMythicChoiceActive(local);
-            display.CanChoose = display.ChoiceActive && canAct;
+            display.ChoiceActive = canAct && _stateAuthority.IsMythicChoiceActive(local);
+            display.CanChoose = display.ChoiceActive;
             if(display.ChoiceActive)display.ChoiceHint=$"후보 3종 중 하나를 선택하세요 · {_stateAuthority.GetMythicChoiceRemainingSeconds(local)}초";
             bool hasEmpty = false;
             for (int i = 0; i < 24; i++) if (!_stateAuthority.IsBoardOccupied(local,i)) { hasEmpty = true; break; }
@@ -433,7 +430,7 @@ namespace MyDefense.Battle.Presentation
             int level = _stateAuthority.GetResonanceLevel(player,track);
             bool nextExists = false; CanonicalResonanceLevel next = default;
             if (_stateAuthority.Executor != null) nextExists = _stateAuthority.Executor.TryGetCanonicalResonanceLevel(track,level+1,out next);
-            string name = track == CanonicalResonanceTrack.NORMAL ? "일반 공명" : "신화 공명";
+            string name = track == CanonicalResonanceTrack.NORMAL ? "일반 강화" : "신화 강화";
             string text = nextExists ? $"{name} Lv.{level} → {level+1}\n{next.RequiredGold:N0} G" : $"{name} Lv.{level} · MAX";
             bool enabled = canAct && nextExists && display.Gold >= next.RequiredGold && Time.unscaledTime >= _nextAllowedResonanceClickTime;
             if (track == CanonicalResonanceTrack.NORMAL) { display.NormalResonance = text; display.CanNormalResonance = enabled; }

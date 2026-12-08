@@ -4,6 +4,7 @@ using MyDefense.Battle;
 using MyDefense.Battle.Balance;
 using MyDefense.Battle.Combat;
 using Fusion;
+using System.Collections.Generic;
 
 public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
 {
@@ -22,14 +23,43 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
     private AlienAttackSnapshot attackSnapshot;
     private bool hasAttackSnapshot;
     private BattleWaveStateAuthority battleAuthority;
+    // Unity treats a destroyed authority as null. Retain that binding so a network unit
+    // cannot switch to local projectile simulation while its runner is shutting down.
+    private bool HasFusionBinding => !ReferenceEquals(battleAuthority, null);
+    private bool HasLiveBattleAuthority => battleAuthority != null && battleAuthority.IsSpawnedForAccess
+        && battleAuthority.Object != null && battleAuthority.Object.IsValid
+        && battleAuthority.Runner != null && battleAuthority.Runner.IsRunning;
     private BattleProjectileSpawner projectileSpawner;
     private bool missingProjectilePipelineLogged;
+    private BattleUnitSkillCast basicSkill;
+    private BattleUnitSkillCast activeSkill;
+    private long casterSpecies;
+    private string casterSession;
+    private TickTimer specialCooldown;
+    private byte nextBasicPattern;
+    private float nextSpecialSearch;
+    private readonly List<BattleMonsterNetworkState> castTargets = new();
 
     private void Awake()
     {
         cachedUnitData = GetComponent<UnitData>();
         battleAuthority = FindFirstObjectByType<BattleWaveStateAuthority>();
-        projectileSpawner = FindFirstObjectByType<BattleProjectileSpawner>();
+    }
+
+    // The owning board calls this when it creates or reconciles an occupied slot.
+    internal bool BindBoardAuthority(BattleWaveStateAuthority authority)
+    {
+        if (authority == null || ReferenceEquals(battleAuthority, authority)) return false;
+        battleAuthority = authority;
+        projectileSpawner = null;
+        hasAttackSnapshot = false;
+        target = null;
+        casterSession = null;
+        basicSkill = null;
+        activeSkill = null;
+        fireCountdown = 0f;
+        nextTargetSearchTime = 0f;
+        return true;
     }
 
     private void OnDisable()
@@ -87,27 +117,25 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
             return;
         }
 
-        if (battleAuthority != null && battleAuthority.IsSpawnedForAccess && !battleAuthority.IsAuthoritative)
+        if (!HasFusionBinding)
+            battleAuthority = FindFirstObjectByType<BattleWaveStateAuthority>();
+        if (HasFusionBinding)
         {
-            target = null;
-            return;
-        }
-
-        // Fusion combat must never fall back to prefab/legacy values. The
-        // User/System server calculates these stats and the Battle entry
-        // snapshot provider applies them before this unit may attack.
-        if (battleAuthority != null && battleAuthority.IsSpawnedForAccess && !IsSnapshotValid())
-        {
-            target = null;
-            return;
-        }
-
-        // A Legendary material waiting for Mythic choice remains on the board,
-        // but cannot attack until the authoritative choice is resolved.
-        if (IsAttackSuppressedByMythicChoice())
-        {
-            target = null;
-            return;
+            if (!HasLiveBattleAuthority || !battleAuthority.IsAuthoritative ||
+                battleAuthority.MatchState != MatchState.RUNNING || !IsSnapshotValid() ||
+                IsAttackSuppressedByMythicChoice())
+            {
+                target = null;
+                return;
+            }
+            PrepareCanonicalSkills();
+            if (activeSkill != null && specialCooldown.Expired(battleAuthority.Runner)
+                && Time.time >= nextSpecialSearch)
+            {
+                if (FireSkill(activeSkill, null))
+                    specialCooldown = TickTimer.CreateFromSeconds(battleAuthority.Runner, activeSkill.Skill.CooldownSeconds);
+                nextSpecialSearch = Time.time + Mathf.Max(.05f, targetSearchInterval);
+            }
         }
 
         // Drop inactive, dead, destroyed, or out-of-range targets. A dead
@@ -145,11 +173,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
 
     internal bool IsAttackSuppressedByMythicChoice()
     {
-        if (cachedUnitData == null)
-            return false;
-        if (battleAuthority == null)
-            battleAuthority = FindFirstObjectByType<BattleWaveStateAuthority>();
-        if (battleAuthority == null)
+        if (cachedUnitData == null || !HasLiveBattleAuthority)
             return false;
 
         int playerSlot = (int)(cachedUnitData.serverId >> 32);
@@ -171,6 +195,13 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         foreach (GameObject enemy in enemies)
         {
             if (enemy == null || !IsTargetAlive(enemy.transform)) continue;
+            if (battleAuthority != null && battleAuthority.IsSpawnedForAccess)
+            {
+                var monster = enemy.GetComponentInParent<BattleMonsterNetworkState>();
+                if (monster == null || monster.Object == null || !monster.Object.IsValid
+                    || monster.Runner != battleAuthority.Runner || !monster.IsInitialized
+                    || monster.BattleSessionId.ToString() != casterSession) continue;
+            }
 
             float distanceToEnemy = Vector3.Distance(transform.position, enemy.transform.position);
             if (distanceToEnemy < shortestDistance)
@@ -194,12 +225,12 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         }
 
         Vector3 spawnPos = transform.position + Vector3.up * 1.0f;
-        if (TryShootAuthoritativeProjectile(spawnPos))
+        if (HasFusionBinding)
+        {
+            ShootAuthoritativeProjectile();
             return;
-
+        }
         // Non-Fusion/offline fixtures retain the legacy local projectile path.
-        if (battleAuthority != null && battleAuthority.IsSpawnedForAccess)
-            return;
         if (bulletPrefab == null)
             return;
         GameObject bulletGO = Instantiate(bulletPrefab, spawnPos, Quaternion.identity);
@@ -219,51 +250,97 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         }
     }
 
-    private bool TryShootAuthoritativeProjectile(Vector3 spawnPosition)
+    private void ShootAuthoritativeProjectile()
     {
-        // Revalidate immediately before resolving the NetworkObject. Another
-        // authoritative hit may have killed this target since target search.
-        if (!IsTargetAlive(target))
-        {
-            target = null;
-            return false;
-        }
+        if (!HasLiveBattleAuthority || !battleAuthority.IsAuthoritative || !IsSnapshotValid())
+            return;
 
-        if (battleAuthority == null)
-            battleAuthority = FindFirstObjectByType<BattleWaveStateAuthority>();
-        if (battleAuthority == null || !battleAuthority.IsSpawnedForAccess || !battleAuthority.IsAuthoritative)
-            return false;
-
-        projectileSpawner ??= FindFirstObjectByType<BattleProjectileSpawner>();
-        BattleWaveExecutor executor = battleAuthority.Executor;
-        NetworkObject targetObject = target == null ? null : target.GetComponentInParent<NetworkObject>();
-        if (projectileSpawner == null || targetObject == null || !targetObject.IsValid || executor == null
-            || !executor.TryGetCanonicalBasicProjectile(cachedUnitData.specId, out ProjectileSpecData projectileSpec))
+        if (basicSkill == null || projectileSpawner == null)
         {
             if (!missingProjectilePipelineLogged)
             {
                 missingProjectilePipelineLogged = true;
                 Debug.LogError("[UnitAttack] Canonical Fusion projectile pipeline is unavailable.");
             }
-            return false;
+            return;
         }
 
-        if (!IsSnapshotValid())
-            return false;
-        AlienAttackSnapshot snapshot = attackSnapshot;
-        string sessionId = executor.RuntimeSession?.BattleSessionId;
-        Vector3 direction = (target.position - spawnPosition).normalized;
-        bool spawned = projectileSpawner.TrySpawnFromAttackSnapshot(
-            projectileSpec,
-            snapshot,
-            sessionId,
-            spawnPosition,
-            direction,
-            targetObject.Id,
-            out _);
-        if (spawned)
+        if (FireSkill(basicSkill, target))
             missingProjectilePipelineLogged = false;
-        return spawned;
+    }
+
+    private void PrepareCanonicalSkills()
+    {
+        BattleWaveExecutor executor = battleAuthority.Executor;
+        string session = executor?.RuntimeSession?.BattleSessionId;
+        if (string.IsNullOrEmpty(session)) return;
+        projectileSpawner ??= battleAuthority.GetComponent<BattleProjectileSpawner>();
+        if (cachedUnitData.specId == casterSpecies && session == casterSession && basicSkill != null) return;
+        casterSpecies = cachedUnitData.specId;
+        casterSession = session;
+        nextBasicPattern = 0;
+        executor.TryGetCanonicalUnitSkill(casterSpecies, 0, out basicSkill);
+        executor.TryGetCanonicalUnitSkill(casterSpecies, 1, out activeSkill);
+        specialCooldown = activeSkill == null ? default
+            : TickTimer.CreateFromSeconds(battleAuthority.Runner, activeSkill.Skill.CooldownSeconds);
+        nextSpecialSearch = 0;
+    }
+
+    private bool FireSkill(BattleUnitSkillCast cast, Transform lockedPrimary)
+    {
+        if (projectileSpawner == null || !IsSnapshotValid()) return false;
+        bool special = cast.Skill.SkillType == BattleSkillType.ACTIVE;
+        float radius = cast.TargetRange(attackSnapshot);
+        var shot = cast.ForProjectile(attackSnapshot);
+        Vector3 origin = transform.position + Vector3.up;
+        int fired = 0;
+        if (lockedPrimary != null && cast.Skill.MaxTargetCount == 1)
+            return SpawnAt(lockedPrimary.GetComponentInParent<BattleMonsterNetworkState>());
+
+        castTargets.Clear();
+        foreach (GameObject enemy in GameObject.FindGameObjectsWithTag("Monster"))
+        {
+            var monster = enemy.GetComponentInParent<BattleMonsterNetworkState>();
+            if (IsCandidate(monster) && !castTargets.Contains(monster))
+                castTargets.Add(monster);
+        }
+        castTargets.Sort((left, right) =>
+        {
+            if (cast.Skill.TargetPolicy == BattleTargetPolicy.BOSS_FIRST && (bool)left.IsBoss != (bool)right.IsBoss)
+                return left.IsBoss ? -1 : 1;
+            if (lockedPrimary != null)
+            {
+                if (left.transform == lockedPrimary && right.transform != lockedPrimary) return -1;
+                if (right.transform == lockedPrimary && left.transform != lockedPrimary) return 1;
+            }
+            int distance = (left.transform.position - transform.position).sqrMagnitude.CompareTo(
+                (right.transform.position - transform.position).sqrMagnitude);
+            return distance != 0 ? distance : left.RuntimeMonsterId.CompareTo(right.RuntimeMonsterId);
+        });
+        foreach (BattleMonsterNetworkState monster in castTargets)
+        {
+            if (fired >= cast.Skill.MaxTargetCount) break;
+            if (SpawnAt(monster)) fired++;
+        }
+        return fired > 0;
+
+        bool IsCandidate(BattleMonsterNetworkState monster)
+            => monster != null && monster.Object != null && monster.Object.IsValid && monster.Runner == battleAuthority.Runner
+                && monster.IsInitialized && monster.BattleSessionId.ToString() == casterSession
+                && !monster.IsDead && IsTargetAlive(monster.transform)
+                && (monster.transform.position - transform.position).sqrMagnitude <= radius * radius;
+
+        bool SpawnAt(BattleMonsterNetworkState monster)
+        {
+            // Six phases cover both alternating Diad and the three dolls. Only an accepted basic
+            // shot advances its caster's sequence; a special, another unit, or a late join cannot shift it.
+            byte pattern = special ? (byte)(fired % 3) : nextBasicPattern;
+            if (!IsCandidate(monster) || !projectileSpawner.TrySpawnFromAttackSnapshot(
+                    cast.Projectile, shot, casterSession, origin, (monster.transform.position - origin).normalized,
+                    monster.Object.Id, out _, casterSpecies, special, pattern)) return false;
+            if (!special) nextBasicPattern = (byte)((nextBasicPattern + 1) % 6);
+            return true;
+        }
     }
 
     private static bool IsTargetAlive(Transform candidate)

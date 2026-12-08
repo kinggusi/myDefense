@@ -40,11 +40,11 @@ namespace MyDefense.Tests.EditMode
         }
 
         [Test]
-        public void LockedMythic_IsRejected()
+        public void LockedCanonicalMythic_CanExerciseItsOnBoardMutation()
         {
             Assert.That(DevelopmentMythicFixtureRules.TryNormalize(
-                33, "TOXIC", out _, out string reason), Is.False);
-            StringAssert.Contains("locked", reason);
+                33, "TOXIC", out string mutation, out string reason), Is.True, reason);
+            Assert.That(mutation, Is.EqualTo("TOXIC"));
         }
 
         [Test]

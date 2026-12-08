@@ -11,6 +11,9 @@ namespace MyDefense.Battle.Combat
         public string BattleSessionId;
         public ulong RuntimeProjectileId;
         public long AttackerServerId;
+        public long AttackerAlienSpecId;
+        public bool IsUnitSpecial;
+        public byte UnitShotPattern;
         public float Damage;
         public string ActiveMutationType;
         public float SplashRadius;

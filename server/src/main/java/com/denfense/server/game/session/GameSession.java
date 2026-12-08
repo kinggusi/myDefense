@@ -453,9 +453,7 @@ public class GameSession {
             throw new BusinessException(ErrorCode.INVALID_INJECTOR, "사용 불가능한 인젝터입니다.");
         }
 
-        // 6. 기존 activeMutationType 값 보존 및 7. pendingMutationType 변경
-        // (setPendingMutationType 호출은 기존 activeMutationType 값을 그대로 보존 및 유지합니다.)
-        alien.setPendingMutationType(mutationType);
+        alien.setActiveMutationType(mutationType);
 
         // 8. boardObjects와 grid에서 Injector 제거 (공통 removeBoardObject 재사용)
         removeBoardObject(injectorId);

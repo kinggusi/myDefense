@@ -59,6 +59,9 @@ namespace MyDefenseGame.Editor.Tests
         [TestCase(800,960,0,28,800,900)]
         [TestCase(960,540,28,10,904,510)]
         [TestCase(1080,1920,0,60,1080,1800)]
+        [TestCase(390,844,0,47,390,763)]
+        [TestCase(320,640,0,20,320,600)]
+        [TestCase(844,390,44,15,756,365)]
         public void SupportedSafeAreasKeepWorldPanelsAndThreeChoicesInsideVisibleScreen(int w,int h,int x,int y,int sw,int sh)
         {
             var safe=new Rect(x,y,sw,sh); BattleHudLayout layout=BattleHudLayout.Calculate(w,h,safe);
@@ -74,11 +77,8 @@ namespace MyDefenseGame.Editor.Tests
             RectTransform status=header.Find("BattleStatus") as RectTransform;
             RectTransform card=header.Find("LocalPlayer") as RectTransform;
             RectTransform wave=header.Find("Wave") as RectTransform;
-            if(!layout.Landscape)
-            {
-                Assert.That(status.anchoredPosition.y,Is.GreaterThan(card.anchoredPosition.y+card.sizeDelta.y));
-                Assert.That(wave.anchoredPosition.y,Is.GreaterThan(status.anchoredPosition.y+status.sizeDelta.y));
-            }
+            Assert.That(status.anchoredPosition.x,Is.GreaterThan(card.anchoredPosition.x+card.sizeDelta.x));
+            Assert.That(wave.anchoredPosition.y,Is.GreaterThan(status.anchoredPosition.y+status.sizeDelta.y));
             RectTransform previous=null;
             for(int i=0;i<3;i++)
             {
@@ -107,7 +107,7 @@ namespace MyDefenseGame.Editor.Tests
             int canvases=0; foreach(GameObject root in _scene.GetRootGameObjects())if(root.name=="BattleHudCanvas")canvases++;
             Assert.That(canvases,Is.EqualTo(1));
             hud.ApplyLayoutForScreen(800,960,new Rect(0,28,800,900),camera);
-            Assert.That(camera.rect,Is.EqualTo(hud.Layout.NormalizedWorld(800,960)));
+            Assert.That(camera.rect,Is.EqualTo(new Rect(0,0,1,1)));
             Assert.That(camera.transform.position,Is.EqualTo(position)); Assert.That(camera.transform.rotation,Is.EqualTo(rotation));
             hud.Hide(); hud.Hide();
             Assert.That(image.enabled,Is.True); Assert.That(button.enabled,Is.True); Assert.That(disabled.GetComponent<Image>().enabled,Is.False);
@@ -180,7 +180,7 @@ namespace MyDefenseGame.Editor.Tests
             var camera=Create("Main Camera",typeof(Camera)).GetComponent<Camera>();camera.tag="MainCamera";camera.orthographic=true;camera.orthographicSize=8;
             var spectator=Create("Spectator").AddComponent<BattleSpectatorCameraController>();
             var hud=CreateHud();
-            Set(spectator,"_isSpectating",true);Set(hud,"_spectator",spectator);
+            Set(spectator,"_isSpectating",true);
             camera.orthographicSize=5;camera.transform.SetPositionAndRotation(new Vector3(0,12,-10),Quaternion.Euler(48,0,0));
             Vector3 position=camera.transform.position;Quaternion rotation=camera.transform.rotation;
             hud.ApplyLayoutForScreen(960,540,new Rect(0,0,960,540),camera);
@@ -188,6 +188,25 @@ namespace MyDefenseGame.Editor.Tests
             Set(spectator,"_isSpectating",false);
             hud.ApplyLayoutForScreen(800,960,new Rect(0,0,800,960),camera);
             Assert.That(camera.transform.position,Is.EqualTo(position));Assert.That(camera.transform.rotation,Is.EqualTo(rotation));
+        }
+
+        [Test]
+        public void SpectatorCanWatchTheFieldEvenWithAnOpenDrawerAndPendingChoice()
+        {
+            var hud = CreateHud();
+            Invoke(hud, "ToggleDrawer", true);
+            var state = new BattleHudPresentation.DisplayState { ChoiceActive = true };
+            var observing = typeof(BattleHudPresentation.DisplayState).GetField("IsSpectating");
+            Assert.That(observing, Is.Not.Null);
+            observing.SetValue(state, true);
+            hud.Render(state);
+            Assert.That(hud.IsModalOpen, Is.False);
+            Assert.That(GetFlag(hud, "_drawerOpen"), Is.False);
+            foreach (string name in new[] { "_mutationTab", "_resonanceTab", "_kidnap" })
+            {
+                var button = (Button)typeof(BattleHudPresentation).GetField(name, Hidden).GetValue(hud);
+                Assert.That(button.interactable, Is.False, name);
+            }
         }
 
         [Test]
@@ -203,7 +222,7 @@ namespace MyDefenseGame.Editor.Tests
             Rect original=new Rect(.05f,.04f,.90f,.92f);next.rect=original;
             Vector3 position=new Vector3(1,12,-4);next.transform.position=position;
             Assert.DoesNotThrow(()=>hud.ApplyLayoutForScreen(800,960,new Rect(0,0,800,960),next));
-            Assert.That(next.rect,Is.EqualTo(hud.Layout.NormalizedWorld(800,960)));
+            Assert.That(next.rect,Is.EqualTo(new Rect(0,0,1,1)));
             Assert.That(next.transform.position,Is.EqualTo(position));
             hud.Hide();Assert.That(next.rect,Is.EqualTo(original));Assert.That(next.orthographicSize,Is.EqualTo(6));
         }
@@ -258,7 +277,7 @@ namespace MyDefenseGame.Editor.Tests
             BattleHudPresentation.AssignPlayerDisplays(display,1,false,500,
                 BattleHudPresentation.PlayerDisplay.FromReplicatedCount("actual-user",249,PlayerBattleState.ACTIVE,300,400),default);
             hud.Render(display);Assert.That(count.color,Is.EqualTo(BattleHudGraphic.Cyan));
-            Assert.That(count.text,Does.StartWith("MONSTER"),"Use supplied canonical thresholds instead of a fixed count or limit percentage.");
+            Assert.That(count.text,Does.StartWith("몬스터"),"Use supplied canonical thresholds instead of a fixed count or limit percentage.");
         }
 
         [Test]
@@ -288,7 +307,7 @@ namespace MyDefenseGame.Editor.Tests
                 Color expected=current==93?new Color(1f,.54f,.24f):current==85?new Color(1f,.84f,.31f):BattleHudGraphic.Cyan;
                 Assert.That(count.color,Is.EqualTo(expected));
             }
-            Assert.That(count.text,Is.EqualTo("MONSTER · 79 / 100"));
+            Assert.That(count.text,Is.EqualTo("몬스터 · 79 / 100"));
         }
 
         [Test]
@@ -323,15 +342,18 @@ namespace MyDefenseGame.Editor.Tests
         [TestCase(800,960,0,28,800,900)]
         [TestCase(960,540,28,10,904,510)]
         [TestCase(1080,1920,0,60,1080,1800)]
+        [TestCase(390,844,0,47,390,763)]
+        [TestCase(320,640,0,20,320,600)]
+        [TestCase(844,390,44,15,756,365)]
         public void AuthoredHudSkinBuildsOnItsOwnGraphicAndKeepsRealIdentityCountAndIconTextSeparated(int width,int height,int x,int y,int safeWidth,int safeHeight)
         {
             var style=Resources.Load<BattleHudStyleCatalog>(BattleHudStyleCatalog.ResourcePath);
             Assert.That(style!=null&&style.Available,Is.True,"Generate the authored HUD catalog before this asset-available regression.");
             var hud=CreateHud();hud.ApplyLayoutForScreen(width,height,new Rect(x,y,safeWidth,safeHeight),null);
-            var display=new BattleHudPresentation.DisplayState{CanKidnap=true,KidnapCost=60,LocalIdentity="actual-roster-player-one",OtherIdentity="actual-roster-player-two",LocalCount="MONSTER · 11 / 100",OtherCount="MONSTER · 23 / 100",Status="BOSS · 18s"};
+            var display=new BattleHudPresentation.DisplayState{Map="NEPTUNE",Gold=123456,CanKidnap=true,KidnapCost=1280,LocalIdentity="actual-roster-player-one",OtherIdentity="actual-roster-player-two",LocalCount="몬스터 · 11 / 100",OtherCount="몬스터 · 23 / 100",Status="BOSS · 18s"};
             hud.Render(display);Transform canvas=CanvasRoot(),header=canvas.Find("MissionHeader");
             RectTransform card=(RectTransform)header.Find("LocalPlayer"),status=(RectTransform)header.Find("BattleStatus"),wave=(RectTransform)header.Find("Wave");
-            Assert.That(status.anchoredPosition.y,Is.GreaterThan(card.anchoredPosition.y+card.sizeDelta.y));
+            Assert.That(status.anchoredPosition.x,Is.GreaterThan(card.anchoredPosition.x+card.sizeDelta.x));
             Assert.That(wave.anchoredPosition.y,Is.GreaterThan(status.anchoredPosition.y+status.sizeDelta.y));
             Text statusText=status.GetComponent<Text>();
             foreach(string caption in new[]{"협동 전투 진행 중","BOSS · 남은 시간 18초"})
@@ -360,10 +382,30 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(rect.sizeDelta.x/rect.sizeDelta.y,Is.EqualTo(3).Within(.001));
             Assert.That(skin.rectTransform.anchorMin,Is.EqualTo(Vector2.zero));Assert.That(skin.rectTransform.anchorMax,Is.EqualTo(Vector2.one));
             Text label=button.transform.Find("Label").GetComponent<Text>(),price=button.transform.Find("Price").GetComponent<Text>();
-            Assert.That(label.text,Is.EqualTo("왹져 납치"));Assert.That(price.text,Is.EqualTo("60 G"));Assert.That(price.font,Is.SameAs(style.Numbers));
+            Assert.That(label.text,Is.EqualTo("왹져 납치"));Assert.That(price.text,Is.EqualTo((1280).ToString("N0")+" G"));Assert.That(price.font,Is.SameAs(style.Numbers));
             Assert.That(label.rectTransform.anchorMin.x,Is.GreaterThanOrEqualTo(.28f));Assert.That(price.rectTransform.anchorMin.x,Is.GreaterThanOrEqualTo(.28f));
-            Assert.That(price.rectTransform.anchorMax.y,Is.LessThanOrEqualTo(label.rectTransform.anchorMin.y));
-            Assert.That(header.GetComponent<BattleHudGraphic>().Flat,Is.True);
+            Assert.That(label.rectTransform.anchorMax.x,Is.LessThanOrEqualTo(price.rectTransform.anchorMin.x));
+            Assert.That(header.GetComponent<Graphic>(),Is.Null);
+            Assert.That(canvas.Find("BattleControls").GetComponent<Graphic>(),Is.Null);
+            Assert.That(header.Find("Planet").GetComponent<Text>().text,Is.EqualTo("해왕성"));
+            foreach(Text run in new[]{label,price})
+            {
+                Assert.That(run.rectTransform.anchorMin.y,Is.GreaterThanOrEqualTo(.29f),"Inside the painted lower bevel");
+                Assert.That(run.rectTransform.anchorMax.y,Is.LessThanOrEqualTo(.75f),"Inside the painted upper bevel");
+                using var glyphs=new VertexHelper();
+                typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null).Invoke(run,new object[]{glyphs});
+                Assert.That(glyphs.currentVertCount,Is.GreaterThan(0),run.name+" did not draw at "+width+"×"+height);
+                Assert.That(run.cachedTextGenerator.lineCount,Is.EqualTo(1),run.name+" must fit on one line");
+            }
+            var left=(RectTransform)canvas.Find("BattleControls/MutationTab");
+            var right=(RectTransform)canvas.Find("BattleControls/ResonanceTab");
+            var purse=(RectTransform)canvas.Find("BattleControls/BattleGold");
+            Assert.That(left.anchoredPosition.x+left.sizeDelta.x,Is.LessThan(rect.anchoredPosition.x));
+            Assert.That(right.anchoredPosition.x,Is.GreaterThan(rect.anchoredPosition.x+rect.sizeDelta.x));
+            foreach(var action in new[]{left,rect,right}) Assert.That(action.rect.height,Is.GreaterThanOrEqualTo(44));
+            Assert.That(purse.anchoredPosition.y,Is.GreaterThan(rect.anchoredPosition.y+rect.sizeDelta.y));
+            Assert.That(purse.anchoredPosition.x+purse.rect.width/2,Is.EqualTo(rect.anchoredPosition.x+rect.rect.width/2).Within(.1f));
+            Assert.That(purse.GetComponent<Text>().text,Is.EqualTo("보유 골드  "+display.Gold.ToString("N0")));
         }
 
         [Test]

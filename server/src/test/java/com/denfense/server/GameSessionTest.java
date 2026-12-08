@@ -10,6 +10,8 @@ import com.denfense.server.game.session.GameSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,10 +29,12 @@ class GameSessionTest {
         dummySpec.setGrade(AlienSpec.Grade.NORMAL);
     }
 
-    @Test
-    @DisplayName("인젝터 정상 사용 시 pending 변이가 갱신되고 인젝터는 보드에서 삭제된다")
-    void applyInjector_success() {
+    @ParameterizedTest
+    @EnumSource(AlienSpec.Grade.class)
+    @DisplayName("전 등급에서 인젝터가 즉시 활성화되고 보드 스냅샷에 한 번 반영된다")
+    void applyInjector_success(AlienSpec.Grade grade) {
         // Given
+        dummySpec.setGrade(grade);
         InGameAlien alien = session.spawnAlien(dummySpec, MutationType.NONE, MutationType.NONE, 0, 1, 1);
         InGameInjector injector = session.spawnInjector(MutationType.BERSERK, 2, 2);
 
@@ -43,8 +47,12 @@ class GameSessionTest {
         // Then
         assertNotNull(result);
         assertEquals(alienId, result.getId());
-        assertEquals(MutationType.BERSERK, result.getPendingMutationType());
-        assertEquals(MutationType.NONE, result.getActiveMutationType()); // activeMutationType 보존 확인
+        assertEquals(MutationType.NONE, result.getPendingMutationType());
+        assertEquals(MutationType.BERSERK, result.getActiveMutationType());
+        var snapshot = session.createBoardStateSnapshot();
+        assertEquals(1, snapshot.size());
+        assertEquals(MutationType.BERSERK, snapshot.get(0).getActiveMutationType());
+        assertEquals(MutationType.NONE, snapshot.get(0).getPendingMutationType());
 
         // Injector 삭제 검증
         assertFalse(session.getBoardObjects().containsKey(injectorId));
@@ -57,17 +65,23 @@ class GameSessionTest {
     }
 
     @Test
-    @DisplayName("이미 pending 변이가 적용되어 있어도 새로운 인젝터 변이로 정상 덮어쓴다")
+    @DisplayName("기존 DNA가 있는 신화에 인젝터를 쓰면 비용 없이 교체하고 재변이 횟수를 보존한다")
     void applyInjector_overwrite() {
         // Given
-        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.SWIFT, MutationType.NONE, 0, 1, 1);
+        dummySpec.setGrade(AlienSpec.Grade.MYTHIC);
+        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.SWIFT, MutationType.NONE, 2, 1, 1);
+        assertEquals(MutationType.SWIFT, alien.getActiveMutationType());
+        int gold = session.getInGameGold();
         InGameInjector injector = session.spawnInjector(MutationType.TOXIC, 2, 2);
 
         // When
         InGameAlien result = session.applyInjector(injector.getId(), alien.getId());
 
         // Then
-        assertEquals(MutationType.TOXIC, result.getPendingMutationType());
+        assertEquals(MutationType.TOXIC, result.getActiveMutationType());
+        assertEquals(MutationType.NONE, result.getPendingMutationType());
+        assertEquals(2, result.getMutationRerollCount());
+        assertEquals(gold, session.getInGameGold());
     }
 
     @Test
@@ -132,7 +146,7 @@ class GameSessionTest {
         });
 
         // Then (상태 롤백 상태 보존 검증)
-        assertEquals(MutationType.SWIFT, alien.getPendingMutationType()); // 변경되지 않고 원래의 SWIFT 유지
+        assertEquals(MutationType.SWIFT, alien.getActiveMutationType());
         assertTrue(session.getBoardObjects().containsKey(injector.getId())); // 인젝터 미삭제
         assertSame(injector, session.getGrid()[2][2]); // 그리드 유지
     }

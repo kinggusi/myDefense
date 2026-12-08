@@ -165,6 +165,44 @@ namespace MyDefense.Battle.Editor
         [MenuItem("MyDefense/Battle/Apply Detailed SF Planet Battlefield Themes")]
         public static void GenerateDetailedBattlefieldContent()=>GenerateBattlefieldContentInternal(true,true);
 
+        [MenuItem("MyDefense/Battle/Connect Planet Orbital Backgrounds")]
+        public static void ConnectOrbitalBackgrounds()
+        {
+            foreach (PlanetVisualRecipe recipe in Recipes)
+            {
+                var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialsFolder + "/" + recipe.MapId + "_Battlefield.mat");
+                if (material == null) throw new InvalidOperationException("Missing battlefield material for " + recipe.MapId);
+                BindOrbitalBackground(material, recipe.MapId);
+            }
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void BindOrbitalBackground(Material material, string mapId)
+        {
+            string path = "Assets/Art/Battle/Planets/" + mapId + "_Background.png";
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null) throw new InvalidOperationException("Missing orbital image at " + path);
+            bool androidChanged = SetOrbitalPlatform(importer, "Android", TextureImporterFormat.ETC2_RGB4);
+            bool iosChanged = SetOrbitalPlatform(importer, "iPhone", TextureImporterFormat.ASTC_6x6);
+            if (androidChanged || iosChanged) importer.SaveAndReimport();
+            var sky = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (sky == null || !material.HasProperty("_OrbitalSky"))
+                throw new InvalidOperationException("Missing orbital texture or shader slot for " + mapId);
+            material.SetTexture("_OrbitalSky", sky);
+            EditorUtility.SetDirty(material);
+        }
+
+        private static bool SetOrbitalPlatform(TextureImporter importer, string platform, TextureImporterFormat format)
+        {
+            var settings = importer.GetPlatformTextureSettings(platform);
+            if (settings.overridden && settings.maxTextureSize == 1024 && settings.format == format) return false;
+            settings.overridden = true;
+            settings.maxTextureSize = 1024;
+            settings.format = format;
+            importer.SetPlatformTextureSettings(settings);
+            return true;
+        }
+
         private static void GenerateBattlefieldContentInternal(bool matte,bool detailed=false)
         {
             string art = detailed?"Assets/Art/Battle/Planets/SFDetailBattlefields/":matte?"Assets/Art/Battle/Planets/MatteBattlefields/":"Assets/Art/Battle/Planets/Battlefields/";
@@ -198,6 +236,7 @@ namespace MyDefense.Battle.Editor
                 Material material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 if (material == null) { material = new Material(shader); AssetDatabase.CreateAsset(material, materialPath); }
                 material.shader = shader; material.mainTexture = terrain[recipe.MapId]; EditorUtility.SetDirty(material);
+                BindOrbitalBackground(material, recipe.MapId);
                 string prefabPath = PrefabsFolder + "/" + recipe.MapId + "_Environment.prefab";
                 var root = new GameObject(recipe.MapId + "_Environment");
                 GameObject environment;

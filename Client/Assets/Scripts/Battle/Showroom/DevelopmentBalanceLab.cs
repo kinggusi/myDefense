@@ -45,6 +45,8 @@ namespace MyDefense.Battle.Showroom
         private readonly Dictionary<long, BattleUnitArtView> _art = new();
         private readonly List<BalanceLabResult> _results = new();
         private readonly Dictionary<ulong, BattleUnitArtShot> _shots = new();
+        private readonly List<ulong> _expiredShots = new();
+        private float _nextShotCleanup;
         private BalanceLabResult[] _baseline;
         private BalanceLabMeasurement _measurement;
         private readonly Dictionary<string, string> _textInputs = new();
@@ -114,7 +116,17 @@ namespace MyDefense.Battle.Showroom
         public static float InputWidthFor(float contentWidth) => Mathf.Min(contentWidth * .42f, 110f);
         public static float ArrowWidthFor(float contentWidth) => Mathf.Min(30f, contentWidth * .2f);
 
-        private void Update() => UpdatePreviewRect();
+        private void Update()
+        {
+            UpdatePreviewRect();
+            float now = Time.unscaledTime;
+            if (_shots.Count == 0 || now < _nextShotCleanup) return;
+            _nextShotCleanup = now + .15f;
+            foreach (var shot in _shots)
+                if (shot.Value.HasExpired(now)) _expiredShots.Add(shot.Key);
+            foreach (ulong id in _expiredShots) _shots.Remove(id);
+            _expiredShots.Clear();
+        }
         private void UpdatePreviewRect()
         {
             Camera camera = Camera.main;
@@ -247,7 +259,7 @@ namespace MyDefense.Battle.Showroom
             int mutationIndex = Selector(Array.IndexOf(mutations, _settings.mutation), mutations);
             if (mutationIndex >= 0) _settings.mutation = mutations[mutationIndex];
             UiLabel("변이 Snapshot 직접 측정입니다. 인젝터/합성 정책 검증을 대신하지 않습니다.");
-            string[] looks = { "등록 외형 / 없으면 기존 Prefab", "개발 예시: Diad", "개발 예시: Mecharon", "개발 예시: Puppeteer 1", "개발 예시: Puppeteer 2" };
+            string[] looks = { "등록 외형 / 기본 전투 외형", "개발 예시: Diad", "개발 예시: Mecharon", "개발 예시: Puppeteer 1", "개발 예시: Puppeteer 2" };
             _settings.previewVisual = Selector(_settings.previewVisual + 1, looks) - 1;
             _settings.darkBold = UiToggle(_settings.darkBold, "DarkBold 외형");
             UiLabel("2 · 몬스터", true);
@@ -278,7 +290,7 @@ namespace MyDefense.Battle.Showroom
             UiLabel("DPS = 실제 HP 감소 / 전체 측정 시간. 전멸 뒤 대기 시간 포함. TTK = 개별 생성→처치. 같은 시드라도 프레임에 따라 결과가 달라질 수 있습니다.");
             if (_measurement != null)
             {
-                UiLabel($"적용 피해 {_applied.Damage:0.###} / 초당 {_applied.AttackRate:0.###} / 사거리 {_applied.Range:0.###}\n이론 기본 DPS {_applied.Damage * _applied.AttackRate * (_runningSettings?.unitCount ?? 1):0.###} (광역·지속·보스 보정 제외)");
+                UiLabel($"적용 피해 {_applied.Damage:0.###} / 초당 {_applied.AttackRate:0.###} / 사거리 {_applied.Range:0.###}\n스냅샷 참고 DPS {_applied.Damage * _applied.AttackRate * (_runningSettings?.unitCount ?? 1):0.###} (스킬 계수·표적 수·광역·지속·보스 보정 제외)");
                 DrawResult(_measurement.Result, "현재 " + _currentRun);
             }
             UiLabel("결과 · 반복별 비교", true);
@@ -436,8 +448,9 @@ namespace MyDefense.Battle.Showroom
             while (_spawned < _runningSettings.monsterCount && Elapsed >= _spawned * _runningSettings.spawnInterval)
             {
                 ulong id = (ulong)++_spawned;
-                var definition = _monsters.monsters.First(m => m.monsterId == _runningSettings.monsterId);
-                bool boss = string.Equals(definition.monsterType, "BOSS", StringComparison.OrdinalIgnoreCase);
+                if (!_canonical.Monsters.TryGet(_runningSettings.monsterId, out var definition) || !definition.Enabled)
+                    throw new InvalidOperationException("활성 몬스터 정의를 찾을 수 없습니다: " + _runningSettings.monsterId);
+                bool boss = !definition.CountsTowardLaneLimit;
                 LaneType lane = boss ? LaneType.BossSharedLane : LaneType.Player1Lane;
                 var path = PathManager.Instance?.GetPath(lane);
                 if (path == null || path.Count < 2) throw new InvalidOperationException("몬스터 이동 경로가 없습니다.");
@@ -450,7 +463,6 @@ namespace MyDefense.Battle.Showroom
                 var identity = new BattleMonsterRuntimeIdentity(_executor.RuntimeSession, id, _runningSettings.monsterId,
                     boss ? BattleMonsterLanePolicy.BOSS_SHARED : BattleMonsterLanePolicy.EACH_FIELD, boss ? null : "lab-player", 1, id, boss);
                 spawned.GetComponent<BattleMonsterRuntimeContext>().Initialize(identity);
-                spawned.GetComponent<BattleMonsterNetworkState>().InitializeRuntimeIdentity(identity);
                 var movement = spawned.GetComponent<BattleMonsterMovement>();
                 if (_runningSettings.monsterSpeed == 0f)
                 {
@@ -459,22 +471,25 @@ namespace MyDefense.Battle.Showroom
                 }
                 else { movement.Lane = lane; movement.Speed = _runningSettings.monsterSpeed; }
                 var stat = spawned.GetComponent<MonsterStat>(); stat.InitializeHp(_runningSettings.monsterHp); stat.InitializeBattleContext(lane, false);
+                spawned.GetComponent<BattleMonsterNetworkState>().InitializeRuntimeIdentity(identity);
                 _measurement.RegisterTarget(id, Elapsed); stat.DevelopmentDamageApplied += ObserveDamage; _observed.Add(stat);
             }
         }
         private void ConfigureArt(GameObject unit, long attacker)
         {
             BattleUnitArtView view = null;
-            if (_runningSettings.previewVisual >= 0)
-            {
-                var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
-                view = unit.AddComponent<BattleUnitArtView>();
-                if (!view.Configure(catalog, (BattleUnitVisual)_runningSettings.previewVisual, _runningSettings.darkBold)) throw new InvalidOperationException("선택한 개발 예시 외형이 없습니다.");
-            }
-            else if (_profiles.TryGet(_runningSettings.alienId, out UnitPresentationProfile profile))
+            if (_runningSettings.previewVisual < 0 && _profiles.TryGet(_runningSettings.alienId, out UnitPresentationProfile profile))
             {
                 view = unit.AddComponent<BattleUnitArtView>();
                 if (!view.Configure(profile, _runningSettings.darkBold)) throw new InvalidOperationException("등록 외형의 포즈/DarkBold를 확인하세요.");
+            }
+            else
+            {
+                var visual = (BattleUnitVisual)_runningSettings.previewVisual;
+                if (_runningSettings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(_runningSettings.alienId, out visual)) return;
+                var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+                view = unit.AddComponent<BattleUnitArtView>();
+                if (!view.Configure(catalog, visual, _runningSettings.darkBold)) throw new InvalidOperationException("선택한 유닛 외형이 없습니다.");
             }
             if (view != null) _art.Add(attacker, view);
         }
@@ -485,7 +500,7 @@ namespace MyDefense.Battle.Showroom
             if (_art.TryGetValue(projectile.AttackerServerId, out BattleUnitArtView view) && view != null)
             {
                 var painted = projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
-                var shot = view.CaptureShot(projectile.RuntimeProjectileId);
+                var shot = view.CaptureShot(projectile);
                 _shots[projectile.RuntimeProjectileId] = shot;
                 painted.Configure(projectile, view, shot);
             }
@@ -494,7 +509,8 @@ namespace MyDefense.Battle.Showroom
         {
             if (sender != _spawner || !_shots.TryGetValue(projectileId, out var shot)) return;
             _shots.Remove(projectileId);
-            BattleArtImpact.Play(shot.Effects, shot.Visual >= BattleUnitVisual.Puppeteer1 ? 2 : 4, position + Vector3.up * .1f, .72f, .30f);
+            _art.TryGetValue(attacker, out var source);
+            shot.PlayImpact(position, source);
         }
         private void ObserveDamage(AppliedDamageObservation hit) => _measurement?.Record(hit, Elapsed);
 

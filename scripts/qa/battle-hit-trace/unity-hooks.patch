@@ -1,0 +1,165 @@
+--- a/Assets/Scripts/Units/UnitAttack.cs
++++ b/Assets/Scripts/Units/UnitAttack.cs
+@@ -109,0 +110 @@
++        if(global::PressureTrace.HoldFire)return;
+--- a/Assets/Scripts/Battle/Combat/BattleProjectileSpawner.cs
++++ b/Assets/Scripts/Battle/Combat/BattleProjectileSpawner.cs
+@@ -104 +104,4 @@
+-                RPC_PresentationPrimaryHit(projectileId, attackerId, targetId, session, targetRuntimeId,
++            {
++                global::PressureTrace.Log("accepted",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,isUnitSpecial?"special":"basic",room:session);
++                global::PressureTrace.Log("stamp_send",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,System.FormattableString.Invariant($"{stamp.LaneCode}/{stamp.BodyHeight:R}"),stamp.CanonicalRoot,session);
++                var delivered=RPC_PresentationPrimaryHit(projectileId, attackerId, targetId, session, targetRuntimeId,
+@@ -105,0 +109,2 @@
++                global::PressureTrace.Log("wire_send",Runner,projectileId,details:"1/"+delivered.SendResult.MessageSize+"/"+Runner.Tick.Raw+"/"+projectileId,room:session);
++            }
+@@ -121,0 +127 @@
++                global::PressureTrace.Log("cast_send",Runner,shot.RuntimeProjectileId,shot.AttackerServerId,species:shot.AttackerAlienSpecId,details:tick.ToString(),room:shot.BattleSessionId);
+@@ -130,0 +137 @@
++            global::PressureTrace.Log("cast_receive",Runner,projectile,attacker,species:species,details:tick.ToString(),room:session);
+@@ -136 +143 @@
+-        private void RPC_PresentationPrimaryHit(ulong projectileId, long attackerId, NetworkId targetId,
++        private RpcInvokeInfo RPC_PresentationPrimaryHit(ulong projectileId, long attackerId, NetworkId targetId,
+@@ -138 +145,7 @@
+-            => QueuePrimaryHit(projectileId, attackerId, targetId, session, targetRuntimeId, attackerAlienSpecId, isUnitSpecial, stamp, info.Tick.Raw);
++        {
++            global::PressureTrace.Log("receive",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,isUnitSpecial?"special":"basic",room:session);
++            global::PressureTrace.Log("stamp_receive",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,System.FormattableString.Invariant($"{stamp.LaneCode}/{stamp.BodyHeight:R}/{info.Tick.Raw}"),stamp.CanonicalRoot,session);
++            global::PressureTrace.Log("wire_receive",Runner,projectileId,details:"1/"+info.Tick.Raw,room:session);
++            QueuePrimaryHit(projectileId,attackerId,targetId,session,targetRuntimeId,attackerAlienSpecId,isUnitSpecial,stamp,info.Tick.Raw);
++            return default;
++        }
+@@ -144,0 +158 @@
++            {
+@@ -148,0 +163,2 @@
++                global::PressureTrace.Log("enqueue",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,isUnitSpecial?"special":"basic",room:session);
++            }else global::PressureTrace.Log("invalid_payload",Runner,projectileId,attackerId,targetId.Raw,targetRuntimeId,attackerAlienSpecId,room:session);
+@@ -156,2 +172,4 @@
+-                if (session == hit.Session && unchecked(hit.Tick - _generationTick) >= 0 &&
+-                    _presentedHits.Add((hit.Session, hit.Projectile, hit.Target, hit.Runtime))) return true;
++                string reason;
++                if(session!=hit.Session)reason="wrong_session";else if(unchecked(hit.Tick-_generationTick)<0)reason="prior_generation";
++                else if(!_presentedHits.Add((hit.Session,hit.Projectile,hit.Target,hit.Runtime)))reason="duplicate";else return true;
++                global::PressureTrace.Log(reason,Runner,hit.Projectile,hit.Attacker,hit.Target.Raw,hit.Runtime,hit.Species,room:hit.Session);
+@@ -169 +187,2 @@
+-            if (_presentationHits.Count == 0 || !_hasGenerationTick || Runner == null || !Runner.IsRunning) return;
++            if (_presentationHits.Count==0)return;
++            if(!_hasGenerationTick||Runner==null||!Runner.IsRunning){global::PressureTrace.Log("queue_wait_generation",Runner,details:_presentationHits.Count.ToString());return;}
+@@ -171 +190,2 @@
+-            if (string.IsNullOrEmpty(currentSession)) return;
++            if(string.IsNullOrEmpty(currentSession)){global::PressureTrace.Log("queue_wait_session",Runner,details:_presentationHits.Count.ToString());return;}
++            global::PressureTrace.Log("late_begin",Runner,details:_presentationHits.Count.ToString());
+@@ -173,0 +194 @@
++                void Trace(string evt,string detail="",Vector3 pos=default)=>global::PressureTrace.Log(evt,Runner,hit.Projectile,hit.Attacker,hit.Target.Raw,hit.Runtime,hit.Species,detail,pos,hit.Session);
+@@ -178 +199 @@
+-                        !MatchesPresentationHitIdentity(hit.Session, hit.Runtime, monster.BattleSessionId.ToString(), monster.RuntimeMonsterId)) continue;
++                        !MatchesPresentationHitIdentity(hit.Session, hit.Runtime, monster.BattleSessionId.ToString(), monster.RuntimeMonsterId)){Trace("identity_mismatch");continue;}
+@@ -180 +201,3 @@
+-                    DispatchImpact(hit.Projectile, hit.Attacker, hit.Species, hit.Special, BattleMonsterArtView.ResolveHitPoint(target.transform, local), false);
++                    var liveSocket=BattleMonsterArtView.ResolveHitPoint(target.transform,local);
++                    Trace("display",monster.FieldOwnerPlayerId.ToString(),liveSocket);
++                    DispatchImpact(hit.Projectile,hit.Attacker,hit.Species,hit.Special,liveSocket,false);
+@@ -183,5 +206,13 @@
+-                if (!_recentRemovals.TryGetValue((hit.Session, hit.Target, hit.Runtime), out double removedAt) ||
+-                    !IsRecentRemovedHit(_generationTick, hit.Tick, ConfirmedTick(), Runner.DeltaTime, now - removedAt)) continue;
+-                if (TryProjectRemovedImpact(hit.Stamp, out Vector3 socket))
+-                    DispatchImpact(hit.Projectile, hit.Attacker, hit.Species, hit.Special, socket, true);
+-            }
++                if(!_recentRemovals.TryGetValue((hit.Session,hit.Target,hit.Runtime),out double removedAt)){Trace("cache_miss");continue;}
++                int serverTick=ConfirmedTick();
++                float tickDelta=Runner.DeltaTime;
++                double age=now-removedAt;
++                string meta=System.FormattableString.Invariant($"{_generationTick}/{hit.Tick}/{serverTick}/{tickDelta:R}/{age:R}");
++                if(!IsRecentRemovedHit(_generationTick,hit.Tick,serverTick,tickDelta,age)){
++                    Trace(age>RemovalGrace?"stale_wall":unchecked(hit.Tick-_generationTick)<0?"prior_generation":"stale_tick",meta);continue;
++                }
++                if(TryProjectRemovedImpact(hit.Stamp,out Vector3 socket)){
++                    Trace("display_verified_fallback",meta,socket);DispatchImpact(hit.Projectile,hit.Attacker,hit.Species,hit.Special,socket,true);
++                }else Trace("projection_rejected",meta);
++            }
++            global::PressureTrace.Log("late_end",Runner);
+@@ -251,0 +283 @@
++            global::PressureTrace.Log("cache_record",Runner,net:network.Raw,runtime:runtime,room:session);
+@@ -262,0 +295,2 @@
++                {
++                    global::PressureTrace.Log(now-expired.time>RemovalGrace?"prune_expired":"prune_capacity",Runner,net:expired.key.network.Raw,runtime:expired.key.runtime,room:expired.key.session);
+@@ -263,0 +298 @@
++                }
+@@ -291,0 +327 @@
++            global::PressureTrace.Log("reset",Runner,details:_recentRemovals.Count+"/"+_presentationHits.Count+"/"+_presentedHits.Count);
+--- a/Assets/Scripts/Battle/Presentation/BattleDevelopmentArtOverride.cs
++++ b/Assets/Scripts/Battle/Presentation/BattleDevelopmentArtOverride.cs
+@@ -222 +222,2 @@
+-            if (sender == null || sender.gameObject.scene != gameObject.scene || projectileId == 0) return;
++            void Mark(string evt)=>global::PressureTrace.Log(evt,sender!=null?sender.Runner:null,projectileId,attackerId,species:species,details:removed?"removed":"live",pos:position);
++            if (sender == null || sender.gameObject.scene != gameObject.scene || projectileId == 0){Mark("art_wrong_scene");return;}
+@@ -224 +225 @@
+-                || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)) return;
++                || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)){Mark("art_wrong_runner");return;}
+@@ -232,0 +234 @@
++                    Mark("art_unstamped");
+@@ -249,0 +252 @@
++                Mark("art_stamp_mismatch");
+@@ -252,0 +256 @@
++            Mark("art_start");
+@@ -256 +260 @@
+-            ObservedImpacts++;
++            ObservedImpacts++;Mark(shot.impactOnly?"art_impact_only":"art_impact");
+--- a/Assets/Scripts/Battle/Presentation/BattleMonsterArtView.cs
++++ b/Assets/Scripts/Battle/Presentation/BattleMonsterArtView.cs
+@@ -66 +66,2 @@
+-        public void RevealLiveSpawn(float age=0){if(!_released&&!IsDying)_revealAt=Time.unscaledTime-Mathf.Clamp(age,0,.12f);}
++        public void RevealLiveSpawn(float age=0){if(!_released&&!IsDying){_revealAt=Time.unscaledTime-Mathf.Clamp(age,0,.12f);
++        if(_state!=null&&_state.IsInitialized)global::PressureTrace.Log("qa_reveal",_state.Runner,net:_state.Object.Id.Raw,runtime:_state.RuntimeMonsterId,details:age.ToString("R",System.Globalization.CultureInfo.InvariantCulture));}}
+--- a/Assets/Scripts/Battle/Presentation/BattleMonsterPresentationCoordinator.cs
++++ b/Assets/Scripts/Battle/Presentation/BattleMonsterPresentationCoordinator.cs
+@@ -19,0 +20,17 @@
++        // Only the isolated Client delays availability of selected artwork. The
++        // real spawn, RPC issue tick, object simulation and authority remain live.
++        private readonly HashSet<ulong> _qaShown = new();
++        private readonly Dictionary<ulong,double> _qaHeld = new();
++        private bool QaHoldArtwork(BattleMonsterNetworkState m)
++        {
++            ulong id=m.RuntimeMonsterId;
++            if(m.Runner.IsServer || id<121 || id>194 || ((id-121)/2)%4!=0)return false;
++            if (!_qaHeld.TryGetValue(id,out double since)) {
++                _qaHeld[id]=since=Time.realtimeSinceStartupAsDouble;
++                global::PressureTrace.Log("qa_hold",m.Runner,net:m.Object.Id.Raw,runtime:id);
++            }
++            if(!_qaShown.Contains(id+2) && Time.realtimeSinceStartupAsDouble-since<.32)return true;
++            global::PressureTrace.Log("qa_release",m.Runner,net:m.Object.Id.Raw,runtime:id,
++                actor:_qaShown.Contains(id+2)?1:0,details:(Time.realtimeSinceStartupAsDouble-since).ToString("R",System.Globalization.CultureInfo.InvariantCulture));
++            return false;
++        }
+@@ -94,0 +112 @@
++                if(QaHoldArtwork(state))continue;
+@@ -99 +117,2 @@
+-                else _views.Add(state,view);
++                else { _views.Add(state,view);
++                    global::PressureTrace.Log("qa_body",state.Runner,net:state.Object.Id.Raw,runtime:state.RuntimeMonsterId,room:state.BattleSessionId.ToString()); }
+@@ -115 +134,7 @@
+-                if(decision==BattleVisualReadiness.Skip){_spawns.RemoveAt(i);continue;}
++                if(decision==BattleVisualReadiness.Skip){global::PressureTrace.Log("qa_skip",pending.Sender.Runner,shot:pending.Sequence,net:pending.ObjectId.Raw,runtime:pending.RuntimeId,
++                    actor:fresh?1:0,species:(hasView?1:0),details:age.ToString("R",System.Globalization.CultureInfo.InvariantCulture),room:pending.Session);_spawns.RemoveAt(i);continue;}
++                _portals.TryGetValue(lane,out var priorSlot);
++                ulong beforeSeq=priorSlot?.LatestSpawnSequence??0UL;
++                float beforeBurst=priorSlot?.BurstAt??-100f;
++                Vector3 oldPos=priorSlot?.Position??Vector3.zero;
++                int countBefore=SpawnEffectCount;
+@@ -116,0 +142,5 @@
++                _qaShown.Add(pending.RuntimeId);
++                var current=_portals[lane];
++                global::PressureTrace.Log("qa_present",pending.Sender.Runner,shot:pending.Sequence,net:pending.ObjectId.Raw,runtime:pending.RuntimeId,
++                    actor:(int)lane,species:current.LatestSpawnSequence>beforeSeq?1:0,room:pending.Session,pos:current.Position,
++                    details:System.FormattableString.Invariant($"{beforeSeq}|{current.LatestSpawnSequence}|{beforeBurst:R}|{current.BurstAt:R}|{Time.unscaledTime:R}|{age:R}|{countBefore}|{SpawnEffectCount}|{oldPos.x:R}|{oldPos.y:R}|{oldPos.z:R}|{anchor.x:R}|{anchor.y:R}|{anchor.z:R}"));
+@@ -190 +220 @@
+-            _gate.Clear();_ready.Clear();_spawns.Clear();_merges.Clear();
++            _qaHeld.Clear();_qaShown.Clear();_gate.Clear();_ready.Clear();_spawns.Clear();_merges.Clear();
+--- a/Assets/Scripts/Battle/Wave/BattleWaveStateAuthority.Presentation.cs
++++ b/Assets/Scripts/Battle/Wave/BattleWaveStateAuthority.Presentation.cs
+@@ -24 +24 @@
+-            try{RPC_PresentationSpawn(session,++_presentationSequence,monster.Id,runtimeId,Runner.Tick.Raw);}catch(Exception error){UnityEngine.Debug.LogException(error);}
++            try{ulong seq=++_presentationSequence;int issueTick=Runner.Tick.Raw;global::PressureTrace.Log("portal_send",Runner,shot:seq,net:monster.Id.Raw,runtime:runtimeId,room:session,actor:issueTick);RPC_PresentationSpawn(session,seq,monster.Id,runtimeId,issueTick);}catch(Exception error){UnityEngine.Debug.LogException(error);}
+@@ -31 +31 @@
+-        {try{PresentationSpawnAccepted?.Invoke(this,session,sequence,objectId,runtimeId,spawnedAtTick);}catch(Exception error){UnityEngine.Debug.LogException(error);}}
++        {global::PressureTrace.Log("portal_rx",Runner,shot:sequence,net:objectId.Raw,runtime:runtimeId,room:session,actor:spawnedAtTick);try{PresentationSpawnAccepted?.Invoke(this,session,sequence,objectId,runtimeId,spawnedAtTick);}catch(Exception error){UnityEngine.Debug.LogException(error);}}

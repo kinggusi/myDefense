@@ -26,8 +26,8 @@ namespace MyDefense.Battle.Tests
 
             Assert.That(result.IsValid, Is.True, JoinErrors(result.Errors));
             Assert.That(result.Bundle.Manifest.SchemaVersion, Is.EqualTo(1));
-            Assert.That(result.Bundle.Manifest.BalanceVersion, Is.EqualTo("1-e37af4a5ff9b7204"));
-            Assert.That(result.Bundle.Manifest.ContentHash, Is.EqualTo("e37af4a5ff9b72048fc59868a9ed3068781c96829bb2cbf3bafe346aede2ecda"));
+            Assert.That(result.Bundle.Manifest.BalanceVersion, Is.EqualTo("1-5301f04ed4e8faf7"));
+            Assert.That(result.Bundle.Manifest.ContentHash, Is.EqualTo("5301f04ed4e8faf789e1b03fc4692c68f97d1ba3733af39cf657664c02a501d3"));
 
             AssertMonster(result.Bundle.MonsterDefinitions, "NORMAL_MONSTER", "NORMAL", 30f, 5f, 20, true);
             AssertMonster(result.Bundle.MonsterDefinitions, "ELITE_MONSTER", "ELITE", 60f, 4f, 40, true);

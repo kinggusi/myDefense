@@ -264,6 +264,7 @@ namespace MyDefense.Battle.Tests
                 UnitData data = unitObject.AddComponent<UnitData>();
                 data.serverId = ((long)1 << 32) | 1u;
                 UnitAttack attack = unitObject.AddComponent<UnitAttack>();
+                typeof(UnitAttack).GetMethod("Awake", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(attack, null);
                 typeof(UnitAttack).GetField("battleAuthority", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?.SetValue(attack, authority);
                 MethodInfo method = typeof(UnitAttack).GetMethod(
@@ -279,6 +280,56 @@ namespace MyDefense.Battle.Tests
             {
                 Object.DestroyImmediate(unitObject);
                 Object.DestroyImmediate(authorityObject);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UnitAttackWithUnavailableFusionBindingDropsTargetWithoutLocalFire(bool destroyAuthority)
+        {
+            var authorityObject = new GameObject("retiring battle authority");
+            var unitObject = new GameObject("retiring network unit");
+            var monsterObject = new GameObject("live former target");
+            var nextAuthorityObject = new GameObject("another battle authority");
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            try
+            {
+                var authority = authorityObject.AddComponent<BattleWaveStateAuthority>();
+                var nextAuthority = nextAuthorityObject.AddComponent<BattleWaveStateAuthority>();
+                var data = unitObject.AddComponent<UnitData>();
+                data.serverId = (2L << 32) | 1;
+                var attack = unitObject.AddComponent<UnitAttack>();
+                var monster = monsterObject.AddComponent<MonsterStat>();
+                monster.ApplyNetworkState(10f, 10f, false);
+                typeof(UnitAttack).GetMethod("Awake", fields).Invoke(attack, null);
+                var binding = typeof(UnitAttack).GetField("battleAuthority", fields);
+                binding.SetValue(attack, authority);
+                var target = typeof(UnitAttack).GetField("target", fields);
+                target.SetValue(attack, monster.transform);
+                if (destroyAuthority) Object.DestroyImmediate(authorityObject);
+
+                typeof(UnitAttack).GetMethod("Update", fields).Invoke(attack, null);
+
+                Assert.That(target.GetValue(attack), Is.Null);
+                Assert.That(typeof(UnitAttack).GetField("fireCountdown", fields).GetValue(attack), Is.EqualTo(0f));
+                Assert.That(ReferenceEquals(binding.GetValue(attack), authority), Is.True);
+
+                var snapshot = typeof(UnitAttack).GetField("hasAttackSnapshot", fields);
+                snapshot.SetValue(attack, true);
+                var bind = typeof(UnitAttack).GetMethod("BindBoardAuthority", fields);
+                Assert.That(bind.Invoke(attack, new object[] { nextAuthority }), Is.EqualTo(true));
+                Assert.That(binding.GetValue(attack), Is.SameAs(nextAuthority));
+                Assert.That(snapshot.GetValue(attack), Is.EqualTo(false));
+                snapshot.SetValue(attack, true);
+                Assert.That(bind.Invoke(attack, new object[] { nextAuthority }), Is.EqualTo(false));
+                Assert.That(snapshot.GetValue(attack), Is.EqualTo(true));
+            }
+            finally
+            {
+                Object.DestroyImmediate(nextAuthorityObject);
+                Object.DestroyImmediate(monsterObject);
+                Object.DestroyImmediate(unitObject);
+                if (authorityObject != null) Object.DestroyImmediate(authorityObject);
             }
         }
 
@@ -312,19 +363,16 @@ namespace MyDefense.Battle.Tests
             Assert.That(timeoutSeconds, Is.EqualTo(10));
         }
 
-        [Test]
-        public void LockedMythicKeepsInheritedDnaSealedAndBlocksDirectInjector()
+        [TestCase(null, "NONE", "NONE")]
+        [TestCase("NONE", "TOXIC", "TOXIC")]
+        [TestCase("FROZEN", null, "FROZEN")]
+        [TestCase("BLANK", "BLANK", "BLANK")]
+        public void MergeResultsImmediatelyExpressOneInheritedDna(string source, string target, string expected)
         {
-            Assert.That(BattleMergeResultResolver.TryGetMythicMutationEligibility(29, out bool unlocked), Is.True);
-            Assert.That(unlocked, Is.True);
-            Assert.That(BattleMergeResultResolver.TryGetMythicMutationEligibility(33, out bool locked), Is.True);
-            Assert.That(locked, Is.False);
-            Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(29, "DNA_A"),
-                Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.ACTIVE));
-            Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(33, "DNA_A"),
-                Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.SEALED));
-            Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(33, null),
-                Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.NONE));
+            string dna = BattleWaveStateAuthority.ResolveInheritedMutation(source, target, 1);
+            Assert.That(dna, Is.EqualTo(expected == "NONE" ? string.Empty : expected));
+            Assert.That(BattleWaveStateAuthority.ResolveAlienMutationState(dna),
+                Is.EqualTo(expected == "NONE" ? BattleMutationState.NONE : BattleMutationState.ACTIVE));
         }
 
         [Test]
@@ -372,14 +420,17 @@ namespace MyDefense.Battle.Tests
             }
         }
 
-        [Test]
-        public void InjectorCanReplaceActiveUnlockedMythicButNeverSealedMythic()
+        [TestCase((byte)0)]
+        [TestCase((byte)1)]
+        [TestCase((byte)2)]
+        [TestCase((byte)3)]
+        [TestCase((byte)4)]
+        public void InjectorAcceptsOnlyAlienTargetsAtEveryGrade(byte grade)
         {
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.ACTIVE, true), Is.True);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.NONE, true), Is.True);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.SEALED, false), Is.False);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.ACTIVE, false), Is.False);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(3, BattleMutationState.PENDING, true), Is.False);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.NONE), Is.True);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.ACTIVE), Is.True);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.INJECTOR), Is.False);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(5, BattleMutationState.NONE), Is.False);
         }
 
         [Test]

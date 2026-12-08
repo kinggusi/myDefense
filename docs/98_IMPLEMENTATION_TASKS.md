@@ -6,7 +6,17 @@
 
 ## 0. 사용 방법
 
+> 2026-12-08 Battle 개인 브랜치에서 제거 직후 명중 위치와 같은 Lane의 포탈 역순 재생을 수정했다. 해왕성 W080을 두 번 완주했고 몬스터 HP와 서버 정산 재시도가 일치했다. 저프레임 조건의 목표 FPS 미달과 몬스터 일괄 제거 중 Client 명중 연출 지연은 남아 있다. 다음은 Fusion 적용·외형 정리·검증 로그 비용을 같은 프레임에서 나눠 측정하는 작업이다. [야간 결과와 후속 작업](test-reports/BATTLE-NIGHT-20261208.md) · [명중·재접속 재현 절차](test-reports/BATTLE-HIT-DELIVERY-20261208.md)
+
+> 2026-12-06 Battle 개인 브랜치에서 P0-4-6 관전 카메라·입력과 P0-8 근거리 투사체의 Client 타격 표시를 수정했다. P0-7-8 신화 선택 중 재료의 공격 잠금과 P0-6·P0-9 보스 도중 재접속도 실제 두 프로세스로 확인했다. 자동 검증 조건과 남은 인수 항목은 [관전·공격 연출과 전투 종료 검증](test-reports/BATTLE-SPECTATOR-COMBAT-20261206.md)에 기록한다.
+
+> 2026-12-03 개인 Battle 브랜치에서 최신 `dev`의 외형 등록·밸런스 실험실과 실제 전투를 대조했다. 9행성 W009, 전 등급 변이, 실제 Client 재접속, FAILED 후 조작 차단을 검증했다. W079 대량 복제 장애의 재현 조건과 조치, 나머지 인수 항목은 [전투·밸런스 실험실 통합 검증](test-reports/BATTLE-LAB-INTEGRATION-20261203.md)에 기록한다.
+
 > 로컬 누적 변경 반영 승인(2026-11-29): 사용자가 현재 로컬 기능 변경의 커밋·푸시·PR·dev 병합을 명시적으로 승인했다. UI·강화와 쇼룸 실험실을 구분해 반영하며 개인 Photon 설정, Unity ProjectSettings 자동 변경, 패키지 meta 삭제 2건, Captures는 제외한다. 최신 origin/dev 731c3b7이 작업 브랜치에 포함됨을 확인했다. 서버 **584/584**, BalanceTool **84/84**, canonical 재생성 diff 없음. 독립 UI/서버·쇼룸 리뷰 모두 **WARNING/Approve, 필수 수정 0**. Unity는 이번에 재실행하지 않았으며 과거 성공 증거와 구분한다. 사람 인수·쇼룸 가독성 개선·동료 최신 전투 통합 비교는 잔여이며 전체 완료로 승격하지 않는다. [반영 검증 기록](test-reports/LOCAL-INTEGRATION-2026-11-29.md). 아래 미커밋/미푸시 문구는 각 검증 당시 이력이다.
+
+> 2026-11-25 개인 Battle 브랜치에서 전투 종료 후 조작 차단, 전 등급 변이 계승, 정식 신화 4종과 로컬 튜토리얼 보드 연습을 통합 검증했다. 9행성 사람 인수와 운영 튜토리얼·Daily 결과 연동은 남아 있다. 항목별 실행 결과는 [쇼룸 후속 Battle 통합 검증](test-reports/BATTLE-POST-SHOWROOM-INTEGRATION-20261125.md)에 기록했다.
+
+> Battle 표현 디테일 후속(2026-11-24): 실제 Battle에 9행성 상세 Terrain, 중앙 ID/Monster 수·한글 상태/Boss 행·UFO Kidnap, 밝은 합성짝 이중선/한글 라벨·권위 승인 효과, 3종 Monster 보행/포탈/피격/사망 표현을 연결했다. 집중143/143, 전체950/951(기존 Balance hash fixture1 FAIL), 최종 Development/production compile build 성공·C#/Shader0, 독립 리뷰 필수0. 동일PC 실제 두 Standalone W009/W010 및 Boss 처치·소멸/최종 한글 표시를 확인했고 kinggusi가 효과·이동을 PASS로 회신했다. 최종 양쪽 사람 비주얼 인수·Elite 다수/장시간·실제2PC는 별도이며 **부분 완료/검증 대기**를 유지한다. [검증 기록](test-reports/BATTLE-PRESENTATION-POLISH-20261124.md). commit/push 없음.
 
 > 실험실 가로 잘림 후속(2026-11-26): 사용자 승인 후 **Lab 전용 UI 수정·집중87/87·독립 코드 리뷰·PM native1006×659/640×480 PASS**. 고정 입력 열/좌우 선택 버튼·긴 경로 줄바꿈·세로 스크롤·resize 카메라 경계를 보완했다. 실제 입력/10초 실험/결과·내보내기/Hub 복귀 확인, Play=false/Character/FreeAspect 복원. 공통 쇼룸 base·전투/경제/측정/데이터 불변. UI 수정 승인 대기는 해소했으며 두 담당자 최종 사람 인수 전 전체 완료로 표시하지 않는다. MCP 임시 DLL 권한 오류1회는 게임 오류0과 구분해 기록. 커밋·푸시 없음. [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-LAB.md).
 
@@ -306,7 +316,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P0-4-3 | jjangash | 완료 | 탈락 이벤트를 받아 Networked PlayerBattleState 변경 | P0-4-2 |
 | P0-4-4 | jjangash | 완료 | 탈락 플레이어의 Kidnap·Merge·Mutation·강화 차단 | P0-4-3 |
 | P0-4-5 | kinggusi | 완료 | 탈락 필드 신규 Monster Spawn 중단 | P0-4-3 |
-| P0-4-6 | kinggusi | 검증 대기 | 탈락 플레이어 관전 카메라·UI 전환 | P0-4-3 |
+| P0-4-6 | kinggusi | 실제 2창·솔로 회귀 통과, 사람 인수 대기 | 탈락 플레이어 관전 카메라·UI 전환 | P0-4-3 |
 | P0-4-7 | jjangash | 검증 대기 | 두 플레이어 탈락 시 MatchState를 `FAILED`로 변경 | P0-4-3 |
 | P0-4-8 | jjangash | 검증 대기 | 80 Wave 완료 시 MatchState를 `CLEARED`로 변경 | P0-3-7 |
 
@@ -345,7 +355,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P0-7-5 | jjangash | 검증 대기 | 최종 Mythic 선택 RPC 구현 | P0-7-3 |
 | P0-7-6 | jjangash | 부분 완료 | 선택된 Mythic에 계승 변이를 비용·활성화 입력 없이 즉시 이어 적용. 보드 위 유닛은 계정 해금 여부와 무관 | P0-7-5 |
 | P0-7-7 | jjangash | 검증 대기 | Legendary 후보 선택 Unity UI 구현 | P0-7-3 |
-| P0-7-8 | kinggusi | 검증 대기 | 선택 대기 중 잠긴 재료 Alien의 공격·이동 중단 | P0-7-1 |
+| P0-7-8 | kinggusi | 실제 2창 잠금·해제 통과, 사람 인수 대기 | 선택 대기 중 잠긴 재료 Alien의 공격·이동 중단 | P0-7-1 |
 
 ### P0-8 Damage·Projectile·Hit
 

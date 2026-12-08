@@ -1,4 +1,3 @@
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Collections.Generic;
 using MyDefense.Battle.Combat;
@@ -7,14 +6,18 @@ using UnityEngine;
 namespace MyDefense.Battle.Presentation
 {
     /// <summary>
-    /// Explicit local visual substitution on existing real battle units. Does
-    /// not create units, set canonical IDs, issue commands, or alter snapshots.
-    /// Both peers must select the same option to compare their presentation.
+    /// Presents authoritative species and projectiles. Local preview overrides are development-only.
     /// </summary>
     [DefaultExecutionOrder(900)]
     public sealed class BattleDevelopmentArtOverride : MonoBehaviour
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         public enum Selection { Off, Mixed, Diad, Mecharon, Puppeteer1, Puppeteer2 }
+        private Selection _selection;
+        private bool _expanded;
+        private Vector2 _panelScroll;
+        public Selection CurrentSelection => _selection;
+#endif
         private readonly Dictionary<UnitData, BattleUnitArtView> _views = new();
         private readonly Dictionary<ulong, ShotArt> _shots = new();
         private readonly List<BattleProjectileNetworkState> _pendingProjectiles = new();
@@ -22,10 +25,7 @@ namespace MyDefense.Battle.Presentation
         private readonly List<ulong> _expiredShots=new();
         private FusionKidnapBoardView _board;
         private BattleUnitArtCatalog _catalog;
-        private Selection _selection;
         private bool _darkBold = true;
-        private bool _expanded;
-        private Vector2 _panelScroll;
         private float _nextRefresh;
         private Camera _camera;
         private Vector3 _previousCameraPosition;
@@ -36,8 +36,8 @@ namespace MyDefense.Battle.Presentation
         private string _error;
         public int ObservedShots { get; private set; }
         public int ObservedImpacts { get; private set; }
+        public int ImpactOnlyCount { get; private set; }
         public int SkippedUnstampedImpacts { get; private set; }
-        public Selection CurrentSelection => _selection;
 
         private void OnEnable()
         {
@@ -45,8 +45,9 @@ namespace MyDefense.Battle.Presentation
             _board=GetComponent<FusionKidnapBoardView>();
             if(_board!=null){_board.UnitViewChanged-=UnitChanged;_board.UnitViewChanged+=UnitChanged;}
             BattleProjectileNetworkState.PresentationSpawned += ObserveSpawn;
-            BattleProjectileSpawner.PresentationPrimaryHit += ObserveHit;
+            BattleProjectileSpawner.PresentationPrimaryArtHit += ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset += ResetForSession;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             foreach (string argument in Environment.GetCommandLineArgs())
             {
                 if (!argument.StartsWith("-battleArt=", StringComparison.OrdinalIgnoreCase)) continue;
@@ -54,8 +55,10 @@ namespace MyDefense.Battle.Presentation
                 if (TryParseSelection(value, out Selection selection)) SetSelection(selection);
                 else _error = "Unknown -battleArt value: " + value;
             }
+#endif
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         public static bool TryParseSelection(string value, out Selection selection)
         {
             if (Enum.TryParse(value, true, out selection) && Enum.IsDefined(typeof(Selection), selection)) return true;
@@ -81,17 +84,32 @@ namespace MyDefense.Battle.Presentation
             Debug.Log("[BattleArt] Development local visual override=" + selection
                 + "; canonical IDs/statistics/commands are unchanged.");
         }
+#endif
+
+        private bool TryGetVisual(long species, out BattleUnitVisual visual)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_selection != Selection.Off)
+            {
+                visual = VisualFor(_selection, species);
+                return true;
+            }
+#endif
+            return BattleUnitArtCatalog.TryGetCanonicalVisual(species, out visual);
+        }
 
         private void Update()
         {
-            if (_selection == Selection.Off || Time.unscaledTime < _nextRefresh) return;
+            if (Time.unscaledTime < _nextRefresh) return;
             _nextRefresh = Time.unscaledTime + .15f;
-            if (_catalog == null) { _error = "Battle art catalog missing. Run Generate Battle Presentation Assets."; return; }
-            if (!_cameraFramed) FrameBattleCamera();
+            if (_catalog == null) _error = "Battle art catalog missing. Run Generate Battle Presentation Assets.";
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_selection != Selection.Off && !_cameraFramed) FrameBattleCamera();
+#endif
             _staleUnits.Clear();_expiredShots.Clear();
             foreach (var pair in _views) if (pair.Key == null || pair.Value == null) _staleUnits.Add(pair.Key);
             foreach (UnitData unit in _staleUnits) _views.Remove(unit);
-            foreach (var shot in _shots) if (Time.unscaledTime - shot.Value.started > 12f) _expiredShots.Add(shot.Key);
+            foreach (var shot in _shots) if (shot.Value.artwork.HasExpired(Time.unscaledTime)) _expiredShots.Add(shot.Key);
             foreach (ulong id in _expiredShots) _shots.Remove(id);
             if(_board!=null)foreach(GameObject unit in _board.VisibleUnits)UnitChanged(unit);
         }
@@ -99,7 +117,6 @@ namespace MyDefense.Battle.Presentation
 
         private void LateUpdate()
         {
-            if (_selection == Selection.Off) return;
             for (int i = _pendingProjectiles.Count - 1; i >= 0; i--)
             {
                 BattleProjectileNetworkState pending = _pendingProjectiles[i];
@@ -110,9 +127,37 @@ namespace MyDefense.Battle.Presentation
 
         private BattleUnitArtView EnsureView(UnitData unit)
         {
-            if (_selection == Selection.Off || _catalog == null || unit == null || unit.gameObject.scene != gameObject.scene
+            if (unit == null || unit.gameObject.scene != gameObject.scene
                 || unit.name != "FusionKidnapUnit" || unit.specId <= 0) return null;
-            BattleUnitVisual kind = VisualFor(_selection, unit.specId);
+            var shell = unit.GetComponent<BattleMutationShellView>();
+            if (!TryGetVisual(unit.specId, out BattleUnitVisual kind))
+            {
+                if (_views.Remove(unit, out BattleUnitArtView old) && old != null)
+                {
+                    old.ReleaseArtwork();
+                    old.enabled = false;
+                    BattleSpriteGeometry.Release(old);
+                }
+                var registered = unit.GetComponent<BattleUnitArtView>();
+                if (registered != null && registered.enabled && registered.IsArtworkActive && registered.BoundSpecId == unit.specId)
+                {
+                    // A registered profile can provide its own body without using a built-in species alias.
+                    if (shell != null) shell.Hide();
+                    return registered;
+                }
+                if (string.IsNullOrEmpty(MutationAuraView.ResolveMarker(unit.activeMutationType)))
+                {
+                    if (shell != null) shell.Hide();
+                }
+                else
+                {
+                    if (shell == null) shell = unit.gameObject.AddComponent<BattleMutationShellView>();
+                    shell.Show(unit.activeMutationType);
+                }
+                return null;
+            }
+            if (shell != null) shell.Hide();
+            if (_catalog == null) return null;
             if (_views.TryGetValue(unit, out BattleUnitArtView current) && current != null && current.enabled)
             {
                 if ((current.Visual != kind || current.BoundSpecId != unit.specId || current.DarkBold != _darkBold)
@@ -132,7 +177,8 @@ namespace MyDefense.Battle.Presentation
 
         private void ObserveSpawn(BattleProjectileNetworkState projectile)
         {
-            if (_selection == Selection.Off || projectile == null || FusionKidnapBoardView.Active == null) return;
+            if (projectile == null || FusionKidnapBoardView.Active == null) return;
+            if (projectile.AttackerAlienSpecId > 0 && !TryGetVisual(projectile.AttackerAlienSpecId, out _)) return;
             if (projectile.gameObject.scene != gameObject.scene) return;
             if (!TryObserveSpawn(projectile) && !_pendingProjectiles.Contains(projectile))
                 _pendingProjectiles.Add(projectile);
@@ -141,6 +187,11 @@ namespace MyDefense.Battle.Presentation
         private bool TryObserveSpawn(BattleProjectileNetworkState projectile)
         {
             if (FusionKidnapBoardView.Active == null) return false;
+            if (_board != null)
+            {
+                if (_board.Authority == null || !_board.Authority.IsSpawnedForAccess) return false;
+                if (projectile.Runner != _board.Authority.Runner) return true;
+            }
             if (_shots.ContainsKey(projectile.RuntimeProjectileId)) return true;
             if (!projectile.HasStateAuthority)
             {
@@ -150,43 +201,70 @@ namespace MyDefense.Battle.Presentation
             }
             if (!FusionKidnapBoardView.Active.TryGetUnitTransform(projectile.AttackerServerId, out Transform unit)) return false;
             // The first real shot can precede the periodic board scan.
-            BattleUnitArtView art = EnsureView(unit.GetComponent<UnitData>());
+            var data = unit.GetComponent<UnitData>();
+            if (data == null || (projectile.AttackerAlienSpecId > 0 && projectile.AttackerAlienSpecId != data.specId)
+                || !TryGetVisual(data.specId, out _)) return true;
+            BattleUnitArtView art = EnsureView(data);
             if (art == null || !art.enabled) return false;
-            BattleUnitArtShot shot = art.CaptureShot(projectile.RuntimeProjectileId);
+            BattleUnitArtShot shot = art.CaptureShot(projectile);
             var painted = projectile.GetComponent<BattlePaintedProjectileView>()
                 ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
             painted.Configure(projectile, art, shot);
             _shots[projectile.RuntimeProjectileId] = new ShotArt
-                { artwork = shot, source = art, started = Time.unscaledTime };
+                { artwork = shot, source = art, attackerId = projectile.AttackerServerId };
             ObservedShots++;
             return true;
         }
 
-        private void ObserveHit(BattleProjectileSpawner sender, ulong projectileId, long attackerId, Vector3 position)
+        private void ObserveHit(BattleProjectileSpawner sender, ulong projectileId, long attackerId,
+            long species, bool special, Vector3 position, bool removed)
         {
-            if (_selection == Selection.Off || sender.gameObject.scene != gameObject.scene) return;
+            if (sender == null || sender.gameObject.scene != gameObject.scene || projectileId == 0) return;
+            if (_board != null && (_board.Authority == null || !_board.Authority.IsSpawnedForAccess
+                || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)) return;
             if (!_shots.TryGetValue(projectileId, out ShotArt shot))
             {
-                // The old slot might now contain a merge result or another
-                // species. Without a launch stamp, no cosmetic identity is known.
+                // A short-lived shot may never spawn on this peer. Its authority stamp can identify
+                // the impact without binding to a slot that has since been emptied or swapped.
+                if (!FusionKidnapBoardView.TryDecodeUnitServerId(attackerId, out _, out _)
+                    || species <= 0 || !TryGetVisual(species, out BattleUnitVisual kind)
+                    || _catalog?.Effects(kind)?.HasValidBounds != true)
+                {
+                    SkippedUnstampedImpacts++;
+                    return;
+                }
+                shot = new ShotArt
+                {
+                    artwork = new BattleUnitArtShot(_catalog, kind, _darkBold, species, default, default,
+                        0, 0, isSpecial: special, projectileId: projectileId),
+                    attackerId = attackerId,
+                    impactOnly = true
+                };
+                // Keep this entry for the same lifetime as a captured shot. A late projection of
+                // this projectile must not start a flight after its authoritative hit was shown.
+                _shots.Add(projectileId, shot);
+            }
+            if (shot.attackerId != attackerId || (species > 0 &&
+                (shot.artwork.AlienSpecId != species || shot.artwork.IsSpecial != special)))
+            {
                 SkippedUnstampedImpacts++;
                 return;
             }
-            int effect = shot.artwork.Visual >= BattleUnitVisual.Puppeteer1 ? 2 : 4;
-            BattleArtImpact.Play(shot.artwork.Catalog.Effects(shot.artwork.Visual), effect, position + Vector3.up * .1f, .72f, .30f);
-            if (shot.artwork.Matches(shot.source))
-            { shot.source.ObserveShot(projectileId, position); shot.source.EndFlight(projectileId); }
-            _shots.Remove(projectileId);
+            shot.artwork.PlayImpact(position, shot.source, removed);
+            if (shot.impactOnly) ImpactOnlyCount++;
+            else _shots.Remove(projectileId);
             ObservedImpacts++;
         }
 
         private void ResetForSession(BattleProjectileSpawner sender)
         {
             if (sender == null || sender.gameObject.scene != gameObject.scene) return;
+            if (_board != null && _board.Authority != null && _board.Authority.IsSpawnedForAccess
+                && sender.Runner != _board.Authority.Runner) return;
             _shots.Clear(); _pendingProjectiles.Clear();
             foreach (BattleUnitArtView view in _views.Values)
                 if (view != null) view.ResetShotHistory();
-            ObservedShots = 0; ObservedImpacts = 0; SkippedUnstampedImpacts = 0;
+            ObservedShots = 0; ObservedImpacts = 0; ImpactOnlyCount = 0; SkippedUnstampedImpacts = 0;
             _nextRefresh = 0f; _fieldPerspective = null;
         }
 
@@ -230,6 +308,7 @@ namespace MyDefense.Battle.Presentation
             _cameraFramed = false;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private void OnGUI()
         {
             if(BattleHudPresentation.HasActiveModal)return;
@@ -248,21 +327,22 @@ namespace MyDefense.Battle.Presentation
             if (_expanded)
             {
                 _panelScroll=GUILayout.BeginScrollView(_panelScroll);
-                GUILayout.Label("LOCAL visuals / existing real units\nNo canonical character mapping");
+                GUILayout.Label("Off shows each species' battle art. Other options preview local artwork.");
                 Selection[] options = { Selection.Off, Selection.Mixed, Selection.Diad, Selection.Mecharon, Selection.Puppeteer1, Selection.Puppeteer2 };
                 int selected = GUILayout.SelectionGrid((int)_selection,
                     new[] { "Off", "Mixed dev aliases", "Diad", "Mecharon", "Puppet 1", "Puppet 2" }, 2);
                 if (selected != (int)_selection) SetSelection(options[selected]);
                 bool look = GUILayout.Toggle(_darkBold, "Dark + Bold (clean edge candidate)");
                 if (look != _darkBold) { _darkBold = look; SetSelection(_selection); }
-                GUILayout.Label("Both peers: select same local option.\nReal basic attack only; no new skills.");
+                GUILayout.Label("Preview overrides affect visuals on this device.");
                 GUILayout.Label("Shots " + ObservedShots + " / accepted impacts " + ObservedImpacts);
-                GUILayout.Label("Unstamped instant FX skipped: " + SkippedUnstampedImpacts);
+                GUILayout.Label("Impact only: " + ImpactOnlyCount + "  Unidentified: " + SkippedUnstampedImpacts);
                 if (!string.IsNullOrEmpty(_error)) GUILayout.Label(_error);
                 GUILayout.EndScrollView();
             }
             GUILayout.EndArea();
         }
+#endif
 
         private void ReleaseViews()
         {
@@ -278,16 +358,16 @@ namespace MyDefense.Battle.Presentation
         {
             public BattleUnitArtShot artwork;
             public BattleUnitArtView source;
-            public float started;
+            public long attackerId;
+            public bool impactOnly;
         }
         private void OnDisable()
         {
             if(_board!=null)_board.UnitViewChanged-=UnitChanged;
             BattleProjectileNetworkState.PresentationSpawned -= ObserveSpawn;
-            BattleProjectileSpawner.PresentationPrimaryHit -= ObserveHit;
+            BattleProjectileSpawner.PresentationPrimaryArtHit -= ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset -= ResetForSession;
             ReleaseViews(); RestoreCamera();
         }
     }
 }
-#endif

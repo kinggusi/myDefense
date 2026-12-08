@@ -71,14 +71,10 @@ namespace MyDefense.Battle
         }
 
         /// <summary>
-        /// Returns the canonical mutation gate for a Mythic result. The current
-        /// battle contract uses AlienSpec.isLocked as the release/unlock marker;
-        /// per-player unlock snapshots can replace this lookup when entry
-        /// snapshots become authoritative.
+        /// Checks the canonical grade of a requested development fixture.
         /// </summary>
-        public static bool TryGetMythicMutationEligibility(long alienId, out bool eligible)
+        public static bool IsCanonicalMythic(long alienId)
         {
-            eligible = false;
             if (alienId <= 0) return false;
             var source = new StreamingAssetsCanonicalBalanceFileSource();
             if (!source.TryReadAllBytes("alien-spec.json", out byte[] bytes)) return false;
@@ -94,9 +90,7 @@ namespace MyDefense.Battle
 
             AlienSpec spec = (document?.items ?? Array.Empty<AlienSpec>())
                 .FirstOrDefault(item => item != null && item.alienId == alienId);
-            if (spec == null || !string.Equals(spec.grade, "MYTHIC", StringComparison.Ordinal)) return false;
-            eligible = !spec.isLocked;
-            return true;
+            return spec != null && string.Equals(spec.grade, "MYTHIC", StringComparison.Ordinal);
         }
 
         public static bool TryGetMythicRerollPolicy(out int freeCount, out int paidLimit, out int paidCost, out int timeoutSeconds)
@@ -123,7 +117,7 @@ namespace MyDefense.Battle
         }
 
         [Serializable] private sealed class AlienSpecArray { public AlienSpec[] items; }
-        [Serializable] private sealed class AlienSpec { public long alienId; public string grade; public bool isLocked; }
+        [Serializable] private sealed class AlienSpec { public long alienId; public string grade; }
         [Serializable] private sealed class MythicChoiceDocument { public long[] excludedAlienIds; public MythicChoicePolicy[] mythicChoices; }
         [Serializable] private sealed class MythicChoicePolicy
         {

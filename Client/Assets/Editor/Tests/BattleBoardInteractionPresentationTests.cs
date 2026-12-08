@@ -234,6 +234,19 @@ namespace MyDefenseGame.Editor.Tests
                     Assert.That(textMesh.currentVertCount,Is.GreaterThanOrEqualTo(8),"Text overflow settings alone do not prove a visible label mesh.");
                 }
                 Assert.That(hint.color.g,Is.EqualTo(1));Assert.That(pill.GetComponent<BattleHudGraphic>().Flat,Is.True);
+                Text gradeText=grade.GetComponentInChildren<Text>();
+                Vector2 originalSize=grade.sizeDelta;
+                grade.sizeDelta=new Vector2(22,12);
+                foreach(string value in new[]{"N","M","DNA"})
+                {
+                    gradeText.text=value;
+                    gradeText.font.RequestCharactersInTexture(value,gradeText.fontSize,gradeText.fontStyle);
+                    using var glyphs=new VertexHelper();
+                    typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null)
+                        .Invoke(gradeText,new object[]{glyphs});
+                    Assert.That(glyphs.currentVertCount,Is.GreaterThanOrEqualTo(4*value.Length),value+" at the compact tile size");
+                }
+                grade.sizeDelta=originalSize;
                 var pillCorners=new Vector3[4];var gradeCorners=new Vector3[4];pill.GetWorldCorners(pillCorners);grade.GetWorldCorners(gradeCorners);
                 Assert.That(pillCorners[1].y,Is.LessThan(gradeCorners[0].y),"The partner label belongs below the tile, separate from the grade badge and unit footprint.");
                 type.GetMethod("Draw").Invoke(badge,new object[]{_camera,visibleRoot,(byte)0,true,false});

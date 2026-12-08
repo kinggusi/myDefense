@@ -20,7 +20,7 @@ Task: `P0-11-SHOWROOM-BALANCE-LAB` · 담당 User/System, Battle/Shared 최소 �
 6. 포즈를 모두 비우면 선택한 기존 외형으로 **명시적 테스트용** 프로필을 만든다. 별도 그림 승인이나 출시 ID 매핑이 완료됐다는 뜻이 아니다.
 7. 선택 효과 PNG는 기존 유형의 가로 3칸 × 세로 2칸(총 6칸) 규약을 따른다. 모든 칸에 실제 그림이 있어야 한다. 인형형은 기존 Doll 그림을 재사용한다.
 8. 생성된 `Assets/Resources/Battle/UnitProfiles/<key>.asset`의 Inspector에서 크기/발 위치/방향별 발사점/포즈 시간을 조절한다.
-9. 실험실의 해당 ID를 선택하고 외형을 `등록 외형 / 없으면 기존 Prefab`으로 설정한다.
+9. 실험실에서 해당 ID를 고르고 `등록 외형 / 기본 전투 외형`을 선택한다. 등록 프로필이 우선한다. 프로필이 비어 있으면 29~32는 각각 디아드·메카론·퍼펫티어 1안·2안 전투 외형을 사용하고, 그 밖의 ID는 기존 유닛 Prefab을 사용한다.
 
 중복 ID/키, 잘못된 ID, 누락 포즈/효과, 빈 칸/범위 밖 프레임은 거절한다. 모든 입력 사전검증 후 TextureImporter의 NPOT/최대 크기/알파/압축/Wrap을 적용하며, 이후 실패하면 저장해 둔 importer 설정을 복구한다. 원본 PNG를 편집하거나 덮어쓰지 않는다.
 
@@ -66,7 +66,7 @@ Task: `P0-11-SHOWROOM-BALANCE-LAB` · 담당 User/System, Battle/Shared 최소 �
 - 유효하지 않은 레벨은 400, 비-loopback은 403. 계정/재화 저장소를 호출하지 않는다.
 - Unity 실험 런타임은 Editor/Development 전용이고 씬은 production Build Settings에 추가하지 않는다. 비개발 빌드에 넣으면 build guard가 거절한다.
 - 실험은 영구 roster 등록/보상 정산 HTTP를 보내지 않는다. 실제 사망 경로를 쓰므로 **임시 Single 세션 내부**의 kill audit/inGameGold 효과는 발생할 수 있으며 세션 종료 때 폐기된다.
-- 별도 Scene에서만 실행한다. 기존 표적 탐색/광역 판정 자체는 세션 필터를 추가하지 않았으므로 다른 Battle 세션과 동시에 같은 씬에 합쳐 실행하지 않는다.
+- 실험실은 별도 씬과 독립적인 Fusion Single 세션에서 실행한다. 전투의 표적 탐색과 광역 판정은 같은 Runner와 전투 세션의 몬스터만 처리한다.
 - 기존 플레이어 Photon 설정, UI 변경, 맵/아트 원본은 보존했다.
 
 ## 잔여/후속

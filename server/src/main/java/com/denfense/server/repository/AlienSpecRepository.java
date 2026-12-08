@@ -2,6 +2,7 @@ package com.denfense.server.repository;
 
 import com.denfense.server.domain.AlienSpec;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -19,4 +20,14 @@ public interface AlienSpecRepository extends JpaRepository<AlienSpec, Long> {
 
     @Query("SELECT a.id FROM AlienSpec a")
     List<Long> findAllIds();
+
+    @Modifying
+    @Query("""
+            update AlienSpec a set a.name = :name, a.description = :description
+            where a.id = :id and a.grade = :grade
+              and a.name = :oldName and a.description = :oldDescription
+            """)
+    int renameReleasedPlaceholder(@Param("id") long id, @Param("grade") AlienSpec.Grade grade,
+            @Param("oldName") String oldName, @Param("oldDescription") String oldDescription,
+            @Param("name") String name, @Param("description") String description);
 }

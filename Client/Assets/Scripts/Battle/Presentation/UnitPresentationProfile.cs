@@ -35,8 +35,9 @@ namespace MyDefense.Battle.Presentation
             else if (!importerPreflight && (Body.HasValidBounds != true || Effects.HasValidBounds != true)) reason = "포즈·효과의 모든 칸은 이미지 범위 안의 유효한 그림 영역이어야 합니다.";
             else if (!Positive(worldHeight) || !Positive(windupSeconds) || !Positive(attackSeconds) || !Positive(recoverSeconds)
                 || !Finite(footOffset) || !Finite(frontMuzzle) || !Finite(sideMuzzle) || !Finite(rearMuzzle)) reason = "크기·위치·시간은 유한한 유효 값이어야 합니다.";
-            else if (animationArchetype >= BattleUnitVisual.Puppeteer1 && fallbackCatalog.Doll?.Available(dark) != true)
-                reason = "인형형 연출에는 Doll 포즈가 필요합니다.";
+            else if (animationArchetype >= BattleUnitVisual.Puppeteer1 &&
+                (fallbackCatalog.Doll?.Available(dark) != true || (!importerPreflight && !fallbackCatalog.Doll.HasValidBounds)))
+                reason = "인형형 연출에는 이미지 범위 안의 유효한 Doll 포즈가 필요합니다.";
             return reason == null;
         }
         public Vector3 Muzzle(Vector3 foot, Vector3 target)
@@ -45,7 +46,7 @@ namespace MyDefense.Battle.Presentation
             bool side = Mathf.Abs(delta.x) > Mathf.Abs(delta.z) * .65f;
             Vector3 local = side ? sideMuzzle : delta.z > 0f ? rearMuzzle : frontMuzzle;
             if (side && delta.x < 0f) local.x = -local.x;
-            return foot + Quaternion.Euler(25f, 0f, 0f) * local;
+            return foot + BattleSpriteGeometry.ViewRotation * local;
         }
         public void ApplyArchetypeDefaults()
         {

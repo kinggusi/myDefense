@@ -1,8 +1,19 @@
 {
   "schemaVersion": 1,
   "balanceVersion": "battle-v1",
-  "contentHash": "356d70c01ad613d6dc4e5a53c520db16aebf440d967227645c12866d7cce2d05",
+  "contentHash": "7f32695e4d6fbe1bbdb6a54e9180f7781aa7e90d07612c4f503720bbab3413da",
   "items": [
+    {"skillId":"DIAD_ALTERNATE","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"DIAD_SEVER","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1.8,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":2},
+    {"skillId":"MECHARON_BARRAGE","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"MECHARON_MISSILES","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":0.8,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"MECHARON_MISSILES","executionOrder":2,"triggerPhase":"ON_HIT","effectType":"SPLASH_DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":0.4,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":1.15,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_AIRBURST","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1.4,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_AIRBURST","executionOrder":2,"triggerPhase":"ON_HIT","effectType":"SPLASH_DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":0.8,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":1.5,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_DETONATE","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_DETONATE","executionOrder":2,"triggerPhase":"ON_HIT","effectType":"SPLASH_DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":0.5,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0.9,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_RETURN","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
+    {"skillId":"PUPPETEER_SWARM","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":0.5,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1},
     {"skillId":"SKILL_BASIC","executionOrder":1,"triggerPhase":"ON_HIT","effectType":"DAMAGE","magnitudeSource":"ATTACK_SNAPSHOT_DAMAGE","baseMagnitude":0,"coefficient":1,"chance":1,"durationSeconds":0,"tickIntervalSeconds":0,"radius":0,"maxStacks":1,"stackPolicy":"NONE","bossMultiplier":1}
   ]
 }
