@@ -73,7 +73,7 @@
 3. **레전더리→신화 해금 후보 계약 확정.** 현재 후보는 공통 목록에서 뽑힌다. 참가자별 신뢰 가능한 해금 목록과 서로 다른 후보가 3개 미만일 때의 첫 선택·리롤 정책이 필요하다.
 4. **두 기기 실플레이 인수.** 다른 PC 두 대에서 호환 빌드 매칭·재접속·명중 연출을 확인하고 휴대폰에서 프레임·가독성을 확인한다. 신구 명중 RPC 호환과 운영 인증·매치메이킹 E2E도 남아 있다.
 
-아래 원자료 링크는 이 개발 PC의 `_localbuild/P2Validation/BattleFollowup_20261208` 기록을 가리킨다.
+계측을 재현할 때는 [저장소의 QA 소스와 실행 방법](../../scripts/qa/battle-hit-trace/README.md)을 사용한다. 아래 원자료 링크는 이 개발 PC의 `_localbuild/P2Validation/BattleFollowup_20261208` 기록을 가리킨다.
 
 [portal]: ../../../../P2Validation/BattleFollowup_20261208/pressure/runs/portal-final-reversed/NEPTUNE/final-portal-evidence.json
 [rejoin]: ../../../../P2Validation/BattleFollowup_20261208/pressure/runs/portal-final-resume/NEPTUNE/final-portal-evidence.json
@@ -98,5 +98,5 @@
 [firewall]: ../../../../P2Validation/BattleFollowup_20261208/firewall-effective-and-persistent.json
 [mute]: ../../../../P2Validation/BattleFollowup_20261208/quiet/mute-verification.json
 [mixer]: ../../../../P2Validation/BattleFollowup_20261208/quiet/audio-mixer.tsv
-[launcher]: ../../../../P2Validation/BattleFollowup_20261208/Start-BattlePair.ps1
+[launcher]: ../../scripts/Start-BattlePair.ps1
 [closeout]: ../../../../P2Validation/BattleFollowup_20261208/night-closeout.json
