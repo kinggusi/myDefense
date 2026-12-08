@@ -18,12 +18,12 @@ namespace MyDefense.Battle.Presentation
         {
             public string Map = "", Status = "연결 대기", LocalIdentity = "참가자 확인 중", OtherIdentity = "참가자 확인 중";
             public string LocalCount = "—", OtherCount = "—", MutationDetail = "신화 유닛이 없습니다", MutationAction = "생체변이";
-            public string NormalResonance = "일반 공명", MythicResonance = "신화 공명", Reroll = "후보 리롤";
+            public string NormalResonance = "일반 강화", MythicResonance = "신화 강화", Reroll = "후보 리롤";
             public string ChoiceHint = "후보 3종 중 하나를 선택하세요";
             public string SelectionDetail="";
             public readonly string[] Choices = { "", "", "" };
             public Color LocalCountColor = BattleHudGraphic.Cyan, OtherCountColor = BattleHudGraphic.Cyan;
-            public bool OtherInactive;
+            public bool OtherInactive, IsSpectating;
             public int Wave, Gold, KidnapCost;
             public bool CanKidnap, CanMutate, CanSelectMythic, CanNormalResonance, CanMythicResonance, CanReroll, ChoiceActive, CanChoose;
         }
@@ -43,7 +43,7 @@ namespace MyDefense.Battle.Presentation
                 : Danger ? new Color(1f,.54f,.24f) : Warning ? new Color(1f,.84f,.31f) : BattleHudGraphic.Cyan;
             public string CountText(int limit)
             {
-                string status=State==PlayerBattleState.SPECTATING?"관전":State==PlayerBattleState.ELIMINATED?"탈락":Danger?"위험":Warning?"경고":"MONSTER";
+                string status=State==PlayerBattleState.SPECTATING?"관전":State==PlayerBattleState.ELIMINATED?"탈락":Danger?"위험":Warning?"경고":"몬스터";
                 return status+" · "+Count+" / "+limit;
             }
         }
@@ -68,8 +68,7 @@ namespace MyDefense.Battle.Presentation
         private readonly Dictionary<Renderer, bool> _debugLabels = new();
         private FusionBattleUiController _controller;
         private RectTransform _root, _header, _footer, _worldFrame, _drawer, _modal, _shade;
-        private RectTransform _topMatte, _bottomMatte, _leftMatte, _rightMatte;
-        private RectTransform _localCard, _otherCard;
+        private RectTransform _localCard, _otherCard, _missionCard, _wallet;
         private Text _map, _wave, _status, _localIdentity, _otherIdentity, _localCount, _otherCount, _gold, _mutationDetail;
         private Text _selectionDetail;
         private BattlePresentationQuality _quality;
@@ -79,7 +78,6 @@ namespace MyDefense.Battle.Presentation
         private Button _mutationTab, _resonanceTab;
         private Camera _camera;
         private Rect _originalCameraRect;
-        private float _unreservedCameraSize, _appliedCameraSize;
         private bool _cameraCaptured, _built, _visible, _drawerOpen, _mutationTabSelected = true, _modalOpen;
         private GameObject _ownedEventSystem;
         private BattleHudLayout _layout;
@@ -91,11 +89,9 @@ namespace MyDefense.Battle.Presentation
         private bool _ownsFont;
         private static int _developmentDrawer = -1;
         private static Rect _developmentInputRect;
-        private BattleSpectatorCameraController _spectator;
         private int _layoutWidth, _layoutHeight;
         private Rect _layoutSafeArea;
         private bool _layoutReady;
-        private float _nextSpectatorResolve;
         public bool IsVisible => _visible;
         public bool IsModalOpen => _modalOpen;
         public BattleHudLayout Layout => _layout;
@@ -149,7 +145,6 @@ namespace MyDefense.Battle.Presentation
             if (_cameraCaptured && _camera != null)
             {
                 _camera.rect = _originalCameraRect;
-                _camera.orthographicSize = _unreservedCameraSize;
             }
             _cameraCaptured = false;
             if (Active.Count == 0) { _developmentDrawer = -1; _developmentInputRect = default; }
@@ -215,28 +210,28 @@ namespace MyDefense.Battle.Presentation
                 _ownedEventSystem = new GameObject("BattleHudEventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
                 SceneManager.MoveGameObjectToScene(_ownedEventSystem, gameObject.scene);
             }
-            _topMatte=Matte("HeaderBackdrop"); _bottomMatte=Matte("FooterBackdrop");
-            _leftMatte=Matte("LeftSafeBackdrop"); _rightMatte=Matte("RightSafeBackdrop");
-            _header = Panel(_root, "MissionHeader");
-            _map = Label(_header, "Planet", 17, BattleHudGraphic.Cyan);
-            _wave = Label(_header, "Wave", 29, Color.white, TextAnchor.MiddleRight);
-            _wave.font=_numberFont;
+            _header = Container(_root, "MissionHeader");
+            _missionCard = Chip(_header, "MissionChip");
+            _map = Label(_header, "Planet", 14, BattleHudGraphic.Cyan, TextAnchor.MiddleCenter);
+            _wave = Label(_header, "Wave", 20, Color.white, TextAnchor.MiddleCenter);
             _status = Label(_header, "BattleStatus", 14, new Color(.65f,.76f,.81f), TextAnchor.MiddleCenter);
-            _status.verticalOverflow=VerticalWrapMode.Overflow;_status.horizontalOverflow=HorizontalWrapMode.Overflow;
-            _localCard = Panel(_header, "LocalPlayer"); _otherCard = Panel(_header, "OtherPlayer");
+            _localCard = Chip(_header, "LocalPlayer"); _otherCard = Chip(_header, "OtherPlayer");
             _localIdentity = Label(_localCard, "Identity", 18, Color.white,TextAnchor.MiddleCenter);
             _otherIdentity = Label(_otherCard, "Identity", 18, new Color(.79f,.85f,.88f),TextAnchor.MiddleCenter);
             _localCount = Label(_localCard, "Count", 19, BattleHudGraphic.Cyan, TextAnchor.MiddleCenter);
             _otherCount = Label(_otherCard, "Count", 19, BattleHudGraphic.Cyan, TextAnchor.MiddleCenter);
-            _worldFrame = Panel(_root, "TacticalFrame", false); _worldFrame.GetComponent<BattleHudGraphic>().OutlineOnly = true;
+            _worldFrame = Container(_root, "TacticalFrame");
             _selectionDetail=Label(_worldFrame,"SelectedUnitDetail",15,Color.white,TextAnchor.MiddleCenter);
             _quality=GetComponent<BattlePresentationQuality>();if(_quality==null)_quality=gameObject.AddComponent<BattlePresentationQuality>();
-            _footer = Panel(_root, "BattleControls");
-            _gold = Label(_footer, "BattleGold", 25, new Color(.96f,.86f,.60f));
+            _footer = Container(_root, "BattleControls");
+            _wallet = Chip(_footer, "WalletChip");
+            _gold = Label(_footer, "BattleGold", 16, new Color(1f,.88f,.57f), TextAnchor.MiddleCenter);
             _kidnap = MakeButton(_footer, "Kidnap", () => _controller?.OnClickKidnap(), true);
             _mutationTab = MakeButton(_footer, "MutationTab", () => ToggleDrawer(true));
             _resonanceTab = MakeButton(_footer, "ResonanceTab", () => ToggleDrawer(false));
-            Caption(_mutationTab, "생체변이"); Caption(_resonanceTab, "공명");
+            _mutationTab.GetComponent<BattleHudGraphic>().Flat=false;
+            _resonanceTab.GetComponent<BattleHudGraphic>().Flat=false;
+            Caption(_mutationTab, "생체변이"); Caption(_resonanceTab, "강화");
             _drawer = Panel(_root, "UnitUpgradeDrawer");
             _mutationDetail = Label(_drawer, "MutationDetail", 17, Color.white);
             _previous = MakeButton(_drawer, "PreviousMythic", () => _controller?.SelectMythic(-1)); Caption(_previous, "‹");
@@ -258,21 +253,23 @@ namespace MyDefense.Battle.Presentation
         public void Render(DisplayState state)
         {
             _state = state ?? new DisplayState(); if (!_built) return;
-            _map.text = string.IsNullOrWhiteSpace(_state.Map) ? "BATTLE · 행성 확인 중" : "BATTLE / " + _state.Map;
+            _map.text = MapCaption(_state.Map);
             _selectionDetail.text=_state.SelectionDetail;
-            _wave.text = "WAVE " + _state.Wave.ToString("000"); _status.text = _state.Status;
+            _wave.text = "웨이브 " + _state.Wave.ToString("00"); _status.text = _state.Status;
             _localIdentity.text = _state.LocalIdentity; _otherIdentity.text = _state.OtherIdentity;
             _localCount.text = _state.LocalCount; _otherCount.text = _state.OtherCount;
             _localCount.color=_state.LocalCountColor; _otherCount.color=_state.OtherCountColor;
             _otherIdentity.color=_state.OtherInactive?new Color(.42f,.52f,.59f):new Color(.79f,.85f,.88f);
-            _gold.text = "전투 Gold\n" + _state.Gold.ToString("N0");
+            _gold.text = "보유 골드  " + _state.Gold.ToString("N0");
             Caption(_kidnap, "왹져 납치");if(_kidnapPrice!=null)_kidnapPrice.text=_state.KidnapCost.ToString("N0")+" G"; _kidnap.interactable = _state.CanKidnap;
             _mutationDetail.text = _state.MutationDetail;
             Caption(_mutation, _state.MutationAction); _mutation.interactable = _state.CanMutate;
             _previous.interactable = _next.interactable = _state.CanSelectMythic;
             Caption(_normal, _state.NormalResonance); _normal.interactable = _state.CanNormalResonance;
             Caption(_mythic, _state.MythicResonance); _mythic.interactable = _state.CanMythicResonance;
-            _modalOpen = _state.ChoiceActive;
+            if (_state.IsSpectating) _drawerOpen = false;
+            _mutationTab.interactable = _resonanceTab.interactable = !_state.IsSpectating;
+            _modalOpen = _state.ChoiceActive && !_state.IsSpectating;
             _modal.Find("Hint").GetComponent<Text>().text=_state.ChoiceHint;
             _modal.gameObject.SetActive(_modalOpen); _shade.gameObject.SetActive(_modalOpen);
             for (int i = 0; i < 3; i++) { Caption(_choices[i], _state.Choices[i]); _choices[i].interactable = _state.CanChoose && !string.IsNullOrWhiteSpace(_state.Choices[i]); }
@@ -290,11 +287,20 @@ namespace MyDefense.Battle.Presentation
             _drawerOpen = !_drawerOpen || _mutationTabSelected != mutation; _mutationTabSelected = mutation; RefreshDrawer();
         }
 
+        private static string MapCaption(string map) => map switch
+        {
+            "NEPTUNE" => "해왕성", "URANUS" => "천왕성", "SATURN" => "토성",
+            "JUPITER" => "목성", "MARS" => "화성", "EARTH" => "지구",
+            "VENUS" => "금성", "MERCURY" => "수성", "SUN" => "태양",
+            "DAILY_CULTIVATION_ZONE" => "배양 구역", "DAILY_MUTATION_LAB" => "변이 연구소",
+            null or "" => "행성 확인 중", _ => map
+        };
+
         private void RefreshDrawer()
         {
             _drawer.gameObject.SetActive(_drawerOpen && !_modalOpen);
             Caption(_mutationTab,(_drawerOpen && _mutationTabSelected ? "− " : "+ ")+"생체변이");
-            Caption(_resonanceTab,(_drawerOpen && !_mutationTabSelected ? "− " : "+ ")+"공명");
+            Caption(_resonanceTab,(_drawerOpen && !_mutationTabSelected ? "− " : "+ ")+"강화");
             _mutationDetail.gameObject.SetActive(_mutationTabSelected); _previous.gameObject.SetActive(_mutationTabSelected); _next.gameObject.SetActive(_mutationTabSelected);
             _mutation.gameObject.SetActive(_mutationTabSelected); _normal.gameObject.SetActive(!_mutationTabSelected); _mythic.gameObject.SetActive(!_mutationTabSelected);
         }
@@ -303,35 +309,41 @@ namespace MyDefense.Battle.Presentation
         {
             if (!_built || !_visible) return;
             if(_layoutReady && _layoutWidth==width && _layoutHeight==height && _layoutSafeArea==safeArea)
-            { ApplyCameraViewport(width,height,camera); return; }
+            { ApplyCameraViewport(camera); return; }
             _layoutWidth=width; _layoutHeight=height; _layoutSafeArea=safeArea; _layoutReady=true;
             _layout = BattleHudLayout.Calculate(width, height, safeArea);
-            Place(_topMatte,new Rect(0,_layout.World.yMax,width,height-_layout.World.yMax));
-            Place(_bottomMatte,new Rect(0,0,width,_layout.World.yMin));
-            Place(_leftMatte,new Rect(0,_layout.World.yMin,_layout.World.xMin,_layout.World.height));
-            Place(_rightMatte,new Rect(_layout.World.xMax,_layout.World.yMin,width-_layout.World.xMax,_layout.World.height));
             Place(_header, _layout.Header); Place(_footer, _layout.Footer); Place(_worldFrame, _layout.World);
             Place(_drawer, _layout.Drawer); Place(_modal, _layout.Modal); Place(_shade, new Rect(0,0,width,height));
             Local(_selectionDetail.rectTransform,10,4,_layout.World.width-20,24);
             float s = _layout.Scale, w = _layout.Header.width;
-            Local(_map.rectTransform, 17*s, _layout.Header.height - 32*s, w*.62f, 24*s);
-            Local(_wave.rectTransform, w*.64f, _layout.Header.height - 32*s, w*.33f-12*s, 26*s);
-            float cardHeight = (_layout.Landscape ? 48 : 72)*s;
-            Local(_localCard, 12*s, 10*s, (w-32*s)/2, cardHeight);
-            Local(_otherCard, w/2+4*s, 10*s, (w-32*s)/2, cardHeight);
+            float middleWidth = Mathf.Min(w*.36f,170*s);
+            float sideWidth = Mathf.Min((w-middleWidth-12*s)/2,170*s);
+            float middleX = (w-middleWidth)*.5f;
+            float cardHeight = 45*s, headerHeight = _layout.Header.height;
+            float sideY = (headerHeight-cardHeight)*.5f;
+            Local(_missionCard,middleX,0,middleWidth,headerHeight);
+            Local(_localCard,middleX-sideWidth-6*s,sideY,sideWidth,cardHeight);
+            Local(_otherCard,middleX+middleWidth+6*s,sideY,sideWidth,cardHeight);
+            Local(_map.rectTransform,middleX+3*s,headerHeight*.66f,middleWidth-6*s,headerHeight*.28f);
+            Local(_wave.rectTransform,middleX+3*s,headerHeight*.33f,middleWidth-6*s,headerHeight*.34f);
+            Local(_status.rectTransform,middleX+3*s,headerHeight*.05f,middleWidth-6*s,headerHeight*.27f);
             foreach (RectTransform card in new[] { _localCard, _otherCard })
             {
-                Local(card.Find("Identity") as RectTransform, 10*s, cardHeight*.57f, card.rect.width-20*s, cardHeight*.33f);
-                Local(card.Find("Count") as RectTransform, 10*s, cardHeight*.08f, card.rect.width-20*s, cardHeight*.36f);
+                Local(card.Find("Identity") as RectTransform, 4*s, cardHeight*.51f, sideWidth-8*s, cardHeight*.46f);
+                Local(card.Find("Count") as RectTransform, 4*s, cardHeight*.05f, sideWidth-8*s, cardHeight*.44f);
             }
-            _status.gameObject.SetActive(true);
-            Local(_status.rectTransform, 14*s, cardHeight+16*s, w-28*s, 24*s);
             float fw = _layout.Footer.width, fh = _layout.Footer.height;
-            Local(_gold.rectTransform, 18*s, 12*s, fw*.22f, fh-24*s);
-            float ctaHeight=Mathf.Min(fh-28*s,fw*.43f/3f),ctaWidth=ctaHeight*3;
-            Local(_kidnap.transform as RectTransform, fw*.475f-ctaWidth*.5f,(fh-ctaHeight)*.5f,ctaWidth,ctaHeight);
-            Local(_mutationTab.transform as RectTransform, fw*.72f, fh*.52f, fw*.25f-8*s, fh*.36f);
-            Local(_resonanceTab.transform as RectTransform, fw*.72f, fh*.12f, fw*.25f-8*s, fh*.36f);
+            float ctaWidth=Mathf.Min(fw*.55f,3*(fh-29*s));
+            float ctaHeight=ctaWidth/3, ctaX=(fw-ctaWidth)*.5f;
+            float tabWidth=Mathf.Min(114*s, ctaX-5*s), tabHeight=Mathf.Max(44,46*s);
+            float rowCenter = Mathf.Max(ctaHeight,tabHeight)*.5f+2*s;
+            Local((RectTransform)_kidnap.transform,ctaX,rowCenter-ctaHeight*.5f,ctaWidth,ctaHeight);
+            Local((RectTransform)_mutationTab.transform,ctaX-tabWidth-5*s,rowCenter-tabHeight*.5f,tabWidth,tabHeight);
+            Local((RectTransform)_resonanceTab.transform,ctaX+ctaWidth+5*s,rowCenter-tabHeight*.5f,tabWidth,tabHeight);
+            float walletWidth = Mathf.Min(ctaWidth,150*s);
+            float walletY=rowCenter+ctaHeight*.5f+2*s;
+            Local(_wallet,(fw-walletWidth)*.5f,walletY,walletWidth,22*s);
+            Local(_gold.rectTransform,(fw-walletWidth)*.5f+3*s,walletY,walletWidth-6*s,22*s);
             float dw = _layout.Drawer.width, dh = _layout.Drawer.height;
             Local(_mutationDetail.rectTransform, 58*s, dh*.43f, dw-116*s, dh*.51f);
             Local(_previous.transform as RectTransform, 10*s, dh*.55f, 40*s, 42*s);
@@ -345,34 +357,27 @@ namespace MyDefense.Battle.Presentation
             for (int i=0;i<3;i++) Local(_choices[i].transform as RectTransform, gap+i*(cw+gap), 100*s, cw, Mathf.Max(40*s,mh-210*s));
             Local(_reroll.transform as RectTransform, gap, 22*s, mw-gap*2, 55*s);
             foreach (Text text in _root.GetComponentsInChildren<Text>(true))
-            { text.resizeTextForBestFit = true; text.resizeTextMinSize = Mathf.Max(11, Mathf.RoundToInt(12*s)); text.resizeTextMaxSize = Mathf.RoundToInt((text.name == "BattleGold" ? 25 : text.name == "Wave" ? 29 : 20)*s); }
-            _status.resizeTextForBestFit=false;_status.fontSize=Mathf.RoundToInt(14*s);
-            ApplyCameraViewport(width, height, camera);
-            _wave.text="WAVE "+_state.Wave.ToString("000");
+            {
+                text.resizeTextForBestFit=true;
+                text.resizeTextMinSize=Mathf.Max(8, Mathf.RoundToInt(9*s));
+                text.resizeTextMaxSize=Mathf.Max(text.resizeTextMinSize, Mathf.RoundToInt(text.fontSize*s));
+            }
+            ApplyCameraViewport(camera);
         }
 
-        private void ApplyCameraViewport(int width, int height, Camera camera)
+        private void ApplyCameraViewport(Camera camera)
         {
             if (camera == null || !camera.orthographic) return;
             if(Application.isPlaying)_quality?.BeginScope(camera);
             if (_cameraCaptured && _camera != camera)
             {
-                if (_camera != null) { _camera.rect = _originalCameraRect; _camera.orthographicSize = _unreservedCameraSize; }
+                if (_camera != null) _camera.rect = _originalCameraRect;
                 _cameraCaptured = false;
             }
             if (!_cameraCaptured)
-            { _camera = camera; _originalCameraRect = camera.rect; _unreservedCameraSize = camera.orthographicSize; _appliedCameraSize = _unreservedCameraSize; _cameraCaptured = true; }
-            else if (!Mathf.Approximately(camera.orthographicSize, _appliedCameraSize))
-                _unreservedCameraSize = camera.orthographicSize; // A legitimate external/art framer changed size. Never take its transform.
-            Rect viewport = _layout.NormalizedWorld(width, height);
-            if(camera.rect!=viewport)camera.rect = viewport;
-            if (_spectator == null && Time.unscaledTime>=_nextSpectatorResolve)
-            { _spectator = FindFirstObjectByType<BattleSpectatorCameraController>(); _nextSpectatorResolve=Time.unscaledTime+.5f; }
-            if (_spectator != null && _spectator.IsSpectating) return;
-            float originalAspect = width*_originalCameraRect.width/Mathf.Max(1,height*_originalCameraRect.height);
-            float nextAspect = width*viewport.width/Mathf.Max(1,height*viewport.height);
-            _appliedCameraSize = BattleHudLayout.PreserveVisibleBounds(_unreservedCameraSize, originalAspect, nextAspect);
-            if(!Mathf.Approximately(camera.orthographicSize,_appliedCameraSize))camera.orthographicSize = _appliedCameraSize;
+            { _camera = camera; _originalCameraRect = camera.rect; _cameraCaptured = true; }
+            Rect fullScreen = new(0,0,1,1);
+            if(camera.rect!=fullScreen)camera.rect=fullScreen;
         }
 
         public static bool BlocksWorldInput(Vector2 screenPosition)
@@ -441,11 +446,18 @@ namespace MyDefense.Battle.Presentation
             frame.Flat=name!="TacticalFrame";
             return (RectTransform)go.transform;
         }
-        private RectTransform Matte(string name)
+        private static RectTransform Container(Transform parent,string name)
         {
-            var go=new GameObject(name,typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));go.transform.SetParent(_root,false);
-            Image image=go.GetComponent<Image>();image.color=new Color(.009f,.022f,.04f,1);image.raycastTarget=false;
+            var go=new GameObject(name,typeof(RectTransform));go.transform.SetParent(parent,false);
             return (RectTransform)go.transform;
+        }
+        private RectTransform Chip(Transform parent,string name)
+        {
+            RectTransform chip=Panel(parent,name,false);
+            BattleHudGraphic graphic=chip.GetComponent<BattleHudGraphic>();
+            graphic.Flat=false;
+            graphic.color=new Color(1f,1f,1f,.85f);
+            return chip;
         }
         private Text Label(Transform parent, string name, int size, Color color, TextAnchor anchor = TextAnchor.MiddleLeft)
         {
@@ -473,9 +485,14 @@ namespace MyDefense.Battle.Presentation
                     var skinRect=(RectTransform)skin.transform;skinRect.anchorMin=Vector2.zero;skinRect.anchorMax=Vector2.one;skinRect.offsetMin=skinRect.offsetMax=Vector2.zero;
                     var image=skin.GetComponent<Image>();image.sprite=_style.Kidnap;image.type=Image.Type.Simple;image.preserveAspect=true;button.targetGraphic=image;
                 }
-                text.rectTransform.anchorMin=new Vector2(.28f,.47f);text.rectTransform.anchorMax=new Vector2(.92f,.83f);text.rectTransform.offsetMin=text.rectTransform.offsetMax=Vector2.zero;
-                _kidnapPrice=Label(rect,"Price",19,new Color(.04f,.14f,.17f),TextAnchor.MiddleCenter);_kidnapPrice.font=_numberFont;
-                _kidnapPrice.rectTransform.anchorMin=new Vector2(.28f,.16f);_kidnapPrice.rectTransform.anchorMax=new Vector2(.92f,.47f);_kidnapPrice.rectTransform.offsetMin=_kidnapPrice.rectTransform.offsetMax=Vector2.zero;
+                // The painted face is between 29% and 74% of the sprite height.
+                // Keep both runs on the same baseline, clear of the UFO icon and metal bevel.
+                text.rectTransform.anchorMin=new Vector2(.28f,.30f);text.rectTransform.anchorMax=new Vector2(.65f,.73f);
+                text.rectTransform.offsetMin=text.rectTransform.offsetMax=Vector2.zero;
+                _kidnapPrice=Label(rect,"Price",16,new Color(.04f,.14f,.17f),TextAnchor.MiddleCenter);
+                _kidnapPrice.font=_numberFont;
+                _kidnapPrice.rectTransform.anchorMin=new Vector2(.65f,.30f);_kidnapPrice.rectTransform.anchorMax=new Vector2(.90f,.73f);
+                _kidnapPrice.rectTransform.offsetMin=_kidnapPrice.rectTransform.offsetMax=Vector2.zero;
             }
             return button;
         }

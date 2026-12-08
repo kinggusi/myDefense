@@ -20,6 +20,17 @@ namespace MyDefense.Battle.Presentation
         public Shader ReliefShader => _reliefShader;
         public Shader BoardShader => _boardShader;
         public BattleUnitPoseArt Doll => _doll;
+        public static bool TryGetCanonicalVisual(long species, out BattleUnitVisual visual)
+        {
+            switch (species)
+            {
+                case 29: visual = BattleUnitVisual.Diad; return true;
+                case 30: visual = BattleUnitVisual.Mecharon; return true;
+                case 31: visual = BattleUnitVisual.Puppeteer1; return true;
+                case 32: visual = BattleUnitVisual.Puppeteer2; return true;
+                default: visual = default; return false;
+            }
+        }
         public BattleUnitPoseArt Unit(BattleUnitVisual kind) => kind == BattleUnitVisual.Diad ? _diad
             : kind == BattleUnitVisual.Mecharon ? _mecharon : _puppeteer;
         public BattleEffectArt Effects(BattleUnitVisual kind) => kind == BattleUnitVisual.Diad ? _diadEffects

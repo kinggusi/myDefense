@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using Fusion;
 using MyDefense.Battle.Balance;
 using MyDefense.Battle.Balance.Canonical;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Runtime;
 using MyDefense.Shared.Contracts;
 using Object = UnityEngine.Object;
@@ -229,6 +230,13 @@ namespace MyDefense.Battle
                 return false;
             return _battleBalanceProvider.Catalog.TryGetProjectileForSkill(skill.SkillId, out projectile)
                 && projectile.Enabled;
+        }
+
+        public bool TryGetCanonicalUnitSkill(long alienId, int slot, out BattleUnitSkillCast skill)
+        {
+            skill = null;
+            return EnsureBalanceInitialized()
+                && BattleUnitSkillCast.TryLoad(_battleBalanceProvider?.Catalog, alienId, slot, out skill);
         }
         public bool IsWaveRunning => _isWaveRunning;
         public bool IsCatalogExhausted => _catalogExhausted;
@@ -2079,12 +2087,6 @@ namespace MyDefense.Battle
                     spawnSequence,
                     isBoss));
 
-                BattleMonsterNetworkState networkState = spawnedInstance.GetComponent<BattleMonsterNetworkState>();
-                if (networkState != null)
-                {
-                    networkState.InitializeRuntimeIdentity(runtimeContext.Identity);
-                    networkState.InitializePresentationScale(scale);
-                }
             }
             catch (Exception exception)
             {
@@ -2127,6 +2129,13 @@ namespace MyDefense.Battle
                 return false;
             }
 
+            // Identity publishes PresentationReady synchronously on the host.
+            // Listeners must see the accepted spawn's HP, transform, lane and scale.
+            if (spawnedInstance.TryGetComponent(out BattleMonsterNetworkState networkState))
+            {
+                networkState.InitializePresentationScale(scale);
+                networkState.InitializeRuntimeIdentity(runtimeContext.Identity);
+            }
             if(_presentationAuthority==null)_presentationAuthority=GetComponent<BattleWaveStateAuthority>();
             _presentationAuthority?.PublishAcceptedMonsterPresentation(spawnedInstance.GetComponent<NetworkObject>(),runtimeContext.Identity.RuntimeMonsterId);
             return true;

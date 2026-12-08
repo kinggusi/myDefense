@@ -13,6 +13,7 @@ namespace MyDefense.Battle.Presentation
         private BattleUnitVisual _kind;
         private ulong _projectileId;
         private SpriteRenderer _paint;
+        private SpriteRenderer[] _burst;
         private Sprite _sprite;
         private Vector3 _launchOffset;
         private float _initialDistance;
@@ -22,7 +23,7 @@ namespace MyDefense.Battle.Presentation
         private bool _initialized;
 
         public void Configure(BattleProjectileNetworkState state, BattleUnitArtView source)
-            => Configure(state, source, source.CaptureShot(state.RuntimeProjectileId));
+            => Configure(state, source, source.CaptureShot(state));
 
         public void Configure(BattleProjectileNetworkState state, BattleUnitArtView source, BattleUnitArtShot shot)
         {
@@ -69,14 +70,23 @@ namespace MyDefense.Battle.Presentation
             // target, travel time, collisions and accepted hit remain untouched.
             Vector3 position = current + _launchOffset * remaining+(visualTarget-target)*progress;
             if (_kind >= BattleUnitVisual.Puppeteer1)
-                position += Vector3.up * (Mathf.Sin(progress * Mathf.PI) * (_kind == BattleUnitVisual.Puppeteer2 ? .38f : .16f));
+            {
+                float height = _kind == BattleUnitVisual.Puppeteer2 ? (_shot.IsSpecial ? 1.35f : .38f) : .16f;
+                position += Vector3.up * (Mathf.Sin(progress * Mathf.PI) * height);
+            }
+            else if (_kind == BattleUnitVisual.Mecharon && _shot.IsSpecial)
+            {
+                float arc = Mathf.Sin(progress * Mathf.PI);
+                position += arc * (Vector3.up * .55f + Vector3.right * ((_shot.Pattern % 3) - 1) * .38f);
+            }
             Vector3 heading = visualTarget - position;
             Camera camera = Camera.main;
             Quaternion rotation = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
-            float size = _kind == BattleUnitVisual.Mecharon ? .52f : .74f;
+            float size = _kind == BattleUnitVisual.Mecharon ? .52f
+                : _kind == BattleUnitVisual.Diad && _shot.IsSpecial ? 1.25f : .74f;
             if (_kind >= BattleUnitVisual.Puppeteer1)
             {
-                rotation = Quaternion.Euler(25f, 0f, 0f);
+                rotation = BattleSpriteGeometry.ViewRotation;
                 _paint.transform.localScale = new Vector3(heading.x < 0f ? -1f : 1f, 1f, 1f);
             }
             else
@@ -87,6 +97,15 @@ namespace MyDefense.Battle.Presentation
                 _paint.transform.localScale = Vector3.one * size;
             }
             _paint.transform.SetPositionAndRotation(position, rotation);
+            if (_burst != null)
+            {
+                for (int i = 0; i < _burst.Length; i++)
+                {
+                    float delay = .12f * (i + 1);
+                    _burst[i].enabled = progress > delay;
+                    _burst[i].transform.position = position - heading.normalized * (delay * _initialDistance);
+                }
+            }
             if (_shot.Matches(_source)) _source.UpdateFlight(_projectileId, position);
         }
 
@@ -94,13 +113,27 @@ namespace MyDefense.Battle.Presentation
         {
             // A move, merge or deletion cannot change this projectile's launch
             // metadata. Source is optional and only supplies matching animation.
-            if (_shot.Matches(_source)) _source.ObserveShot(_projectileId, target);
+            _shot.Observe(_source, target);
             _sprite = _shot.CreateProjectileSprite();
             if (_sprite == null) return false;
             Vector3 emission = _shot.ResolveEmissionPoint(target);
             _initialDistance = Mathf.Max(.001f, Vector3.Distance(_shot.SimulationOrigin, target));
             _launchOffset = emission - _shot.SimulationOrigin;
             _paint.sprite = _sprite; _paint.enabled = true; _initialized = true;
+            if (_kind == BattleUnitVisual.Mecharon && !_shot.IsSpecial)
+            {
+                _burst = new SpriteRenderer[2];
+                for (int i = 0; i < _burst.Length; i++)
+                {
+                    var shell = new GameObject("Barrage shell").AddComponent<SpriteRenderer>();
+                    shell.transform.SetParent(_paint.transform, false);
+                    shell.sprite = _sprite;
+                    shell.transform.localScale = Vector3.one * (.87f - i * .09f);
+                    shell.sortingOrder = _paint.sortingOrder;
+                    shell.enabled = false;
+                    _burst[i] = shell;
+                }
+            }
             for (int i = 0; i < _legacy.Length; i++) if (_legacy[i] != null) _legacy[i].enabled = false;
             BattleArtImpact.Play(_shot.Effects, _kind == BattleUnitVisual.Mecharon ? 0
                 : _kind == BattleUnitVisual.Diad ? 0 : 3, emission, .42f, .14f,
@@ -112,13 +145,13 @@ namespace MyDefense.Battle.Presentation
         {
             if (_released) return;
             _released = true;
-            if (_shot.Matches(_source)) _source.EndFlight(_projectileId);
+            _shot.EndFlight(_source);
             if (_legacy != null)
                 for (int i = 0; i < _legacy.Length; i++)
                     if (_legacy[i] != null) _legacy[i].enabled = _legacyEnabled[i];
             BattleSpriteGeometry.Release(_paint != null ? _paint.gameObject : null);
             BattleSpriteGeometry.Release(_sprite);
-            _paint = null; _sprite = null; _legacy = null;
+            _paint = null; _sprite = null; _legacy = null; _burst = null;
         }
         private void OnDestroy() => ReleaseArtwork();
         private void OnDisable() => ReleaseArtwork();

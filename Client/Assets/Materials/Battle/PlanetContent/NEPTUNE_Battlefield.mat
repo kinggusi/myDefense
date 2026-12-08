@@ -27,6 +27,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: 116802989c28c90488954b3571b2f794, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _OrbitalSky:
+        m_Texture: {fileID: 2800000, guid: ba5c3f7f09a4b714b94d809d11547d0a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats: []
     m_Colors: []

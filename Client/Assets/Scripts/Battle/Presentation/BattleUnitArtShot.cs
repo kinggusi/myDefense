@@ -15,14 +15,35 @@ namespace MyDefense.Battle.Presentation
         public uint Generation { get; }
         public UnitPresentationProfile Profile { get; }
         public BattleEffectArt Effects => Profile != null ? Profile.Effects : Catalog?.Effects(Visual);
+        public bool IsSpecial { get; }
+        public int Pattern { get; }
+        private readonly ulong _projectileId;
+        private readonly float _capturedAt;
+        private readonly Playback _playback;
+
+        internal bool HasExpired(float now) => now - _capturedAt > 12f;
+
+        // All copies of a single launch share its render/impact ordering. The state is released
+        // with the last projectile or pending impact; the unit never retains a lifetime shot log.
+        private sealed class Playback
+        {
+            public bool Animated;
+            public bool FlightEnded;
+        }
 
         public BattleUnitArtShot(BattleUnitArtCatalog catalog, BattleUnitVisual visual, bool darkBold,
-            long alienSpecId, Vector3 launchFoot, Vector3 simulationOrigin, int ordinal, uint generation, UnitPresentationProfile profile = null)
+            long alienSpecId, Vector3 launchFoot, Vector3 simulationOrigin, int ordinal, uint generation,
+            UnitPresentationProfile profile = null, bool isSpecial = false, ulong projectileId = 0, int pattern = -1)
         {
             Catalog = catalog; Visual = visual; DarkBold = darkBold;
             AlienSpecId = alienSpecId; LaunchFoot = launchFoot; SimulationOrigin = simulationOrigin; Ordinal = ordinal;
             Generation = generation;
             Profile = profile;
+            IsSpecial = isSpecial;
+            Pattern = pattern >= 0 ? pattern : Mathf.Max(0, ordinal - 1);
+            _projectileId = projectileId;
+            _capturedAt = Time.unscaledTime;
+            _playback = new Playback();
         }
 
         public bool Matches(BattleUnitArtView source) => source != null && source.enabled && source.IsArtworkActive
@@ -30,12 +51,47 @@ namespace MyDefense.Battle.Presentation
             && source.BoundSpecId == AlienSpecId && source.GetComponent<UnitData>()?.specId == AlienSpecId
             && source.ShotGeneration == Generation && source.Profile == Profile;
 
+        public void Observe(BattleUnitArtView source, Vector3 target)
+        {
+            if (_playback == null || _playback.Animated || !Matches(source)) return;
+            _playback.Animated = true;
+            source.AnimateShot(_projectileId, target, !_playback.FlightEnded, Pattern, IsSpecial);
+        }
+
+        public void EndFlight(BattleUnitArtView source)
+        {
+            if (_playback == null || _playback.FlightEnded) return;
+            _playback.FlightEnded = true;
+            if (Matches(source)) source.EndFlight(_projectileId);
+        }
+
         public Sprite CreateProjectileSprite() => Visual >= BattleUnitVisual.Puppeteer1
             ? Catalog?.Doll.Pose(BattleArtPose.Attack)?.Create(BattleArtFacing.Side, .455f, DarkBold)
-            : Effects?.Create(Visual == BattleUnitVisual.Mecharon ? 1 : (Ordinal & 1) == 1 ? 1 : 2);
+            : Effects?.Create(Visual == BattleUnitVisual.Mecharon
+                ? (IsSpecial ? 2 : 1) : (IsSpecial ? 3 : (Pattern & 1) == 0 ? 1 : 2));
 
         public Vector3 ResolveEmissionPoint(Vector3 localTarget)
-            => Profile != null ? Profile.Muzzle(LaunchFoot, localTarget)
+            => Visual == BattleUnitVisual.Puppeteer1
+                ? LaunchFoot + BattleUnitArtView.DollRestOffset(Visual, Pattern % 3) + Vector3.up * .165f
+                : Profile != null ? Profile.Muzzle(LaunchFoot, localTarget)
                 : BattleUnitArtView.ResolveEmissionPoint(Visual, LaunchFoot, localTarget);
+
+        public void PlayImpact(Vector3 position, BattleUnitArtView source, bool removed = false)
+        {
+            bool airburst = IsSpecial && Visual == BattleUnitVisual.Puppeteer2;
+            int frame = Visual >= BattleUnitVisual.Puppeteer1 && !IsSpecial ? 2 : 4;
+            if (airburst) BattleArtImpact.Play(Effects, 0, position, 1.05f, .25f);
+            BattleArtImpact.Play(Effects, frame, position + Vector3.up * (airburst ? .6f : .1f),
+                IsSpecial ? 1.3f : .72f, IsSpecial ? .40f : .30f);
+            if (removed)
+            {
+                EndFlight(source);
+                return;
+            }
+            if (!Matches(source)) return;
+            Observe(source, position);
+            EndFlight(source);
+            if (Visual == BattleUnitVisual.Puppeteer2 && !IsSpecial) source.ReturnDollFrom(position);
+        }
     }
 }

@@ -21,6 +21,9 @@ namespace MyDefense.Battle.Combat
         [Networked] public NetworkString<_64> BattleSessionId { get; private set; }
         [Networked] public ulong RuntimeProjectileId { get; private set; }
         [Networked] public long AttackerServerId { get; private set; }
+        [Networked] public long AttackerAlienSpecId { get; private set; }
+        [Networked] public NetworkBool IsUnitSpecial { get; private set; }
+        [Networked] public byte UnitShotPattern { get; private set; }
         [Networked] public float Damage { get; private set; }
         [Networked] public NetworkString<_16> ActiveMutationType { get; private set; }
         [Networked] public float SplashRadius { get; private set; }
@@ -100,6 +103,9 @@ namespace MyDefense.Battle.Combat
             BattleSessionId = spawnData.BattleSessionId;
             RuntimeProjectileId = spawnData.RuntimeProjectileId;
             AttackerServerId = spawnData.AttackerServerId;
+            AttackerAlienSpecId = spawnData.AttackerAlienSpecId;
+            IsUnitSpecial = spawnData.IsUnitSpecial;
+            UnitShotPattern = spawnData.UnitShotPattern;
             Damage = spawnData.Damage;
             ActiveMutationType = string.IsNullOrWhiteSpace(spawnData.ActiveMutationType) ? "NONE" : spawnData.ActiveMutationType;
             SplashRadius = spawnData.SplashRadius;
@@ -248,16 +254,21 @@ namespace MyDefense.Battle.Combat
         }
 
         public Vector3 ResolvePresentationTargetPosition()
+            => TryResolvePresentationTargetPosition(out Vector3 position) ? position : _proxyPresentationPosition + Direction;
+
+        public bool TryResolvePresentationTargetPosition(out Vector3 position)
         {
+            position = default;
             if (Runner == null || !TargetNetworkId.IsValid
                 || !Runner.TryFindObject(TargetNetworkId, out NetworkObject targetObject)
                 || targetObject == null || !targetObject.IsValid)
-                return _proxyPresentationPosition + Direction;
+                return false;
 
             BattleMonsterNetworkState monster = targetObject.GetComponent<BattleMonsterNetworkState>();
-            return monster != null && monster.TryGetPresentationPosition(out Vector3 presentationPosition)
+            position = monster != null && monster.TryGetPresentationPosition(out Vector3 presentationPosition)
                 ? presentationPosition
                 : targetObject.transform.position;
+            return true;
         }
 
         private void ResetProxyPresentation()
@@ -302,6 +313,8 @@ namespace MyDefense.Battle.Combat
             };
 
             bool hasNetworkState = HasValidNetworkState(monster);
+            var impactStamp = hasNetworkState && monster.Object.Id == targetId && monster.BattleSessionId == BattleSessionId
+                ? BattleImpactStamp.Capture(monster) : default;
             HitTransactionPlan transaction = ResolveHitTransaction(
                 target,
                 hasNetworkState,
@@ -350,7 +363,8 @@ namespace MyDefense.Battle.Combat
             // The persistent spawner delivers this one-shot presentation RPC;
             // the projectile may be despawned below in this same network tick.
             _presentationSpawner?.PublishAcceptedPrimaryHit(
-                RuntimeProjectileId, AttackerServerId, targetId,BattleSessionId.ToString(),targetRuntimeId);
+                RuntimeProjectileId, AttackerServerId, targetId, BattleSessionId.ToString(), targetRuntimeId,
+                AttackerAlienSpecId, IsUnitSpecial, impactStamp);
 
             if (PierceRemaining > 0)
                 PierceRemaining--;
@@ -433,7 +447,8 @@ namespace MyDefense.Battle.Combat
                 BattleMonsterNetworkState nearby = hits[index] == null
                     ? null
                     : hits[index].GetComponentInParent<BattleMonsterNetworkState>();
-                if (nearby == null || nearby == primary || nearby.Object == null || !nearby.Object.IsValid)
+                if (nearby == null || nearby == primary || nearby.Object == null || !nearby.Object.IsValid
+                    || nearby.Runner != Runner || !nearby.IsInitialized || nearby.BattleSessionId != BattleSessionId)
                     continue;
                 IDamageable nearbyDamageable = nearby.GetComponentInChildren<IDamageable>();
                 if (!IsEligibleLivingTarget(nearby, nearbyDamageable)

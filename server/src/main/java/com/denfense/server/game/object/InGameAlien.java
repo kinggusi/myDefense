@@ -15,35 +15,20 @@ import lombok.Setter;
 public class InGameAlien extends BoardObject {
 
     private AlienSpec alienSpec; // 유닛 스펙 정보
-    private MutationType pendingMutationType; // NORMAL~LEGENDARY 구간 주입 DNA
-    
-    @Setter(lombok.AccessLevel.NONE)
-    private MutationType activeMutationType;  // MYTHIC 실제 발현 변이
+    // Legacy entry data may still carry inherited DNA in pendingMutationType.
+    // New board objects expose one active Mutation at every grade.
+    private final MutationType pendingMutationType = MutationType.NONE;
+    private MutationType activeMutationType;
     
     private int mutationRerollCount;    // 재변이 리롤 횟수 카운터
 
     public InGameAlien(Long id, AlienSpec alienSpec, MutationType pendingMutationType, MutationType activeMutationType, int mutationRerollCount, int gridX, int gridY) {
         super(id, gridX, gridY);
         this.alienSpec = alienSpec;
-        this.pendingMutationType = pendingMutationType != null ? pendingMutationType : MutationType.NONE;
         this.mutationRerollCount = mutationRerollCount;
-
-        MutationType targetActive = activeMutationType != null ? activeMutationType : MutationType.NONE;
-        // MYTHIC이 아닌 등급에서는 activeMutationType이 NONE이 되도록 방어
-        if (alienSpec.getGrade() != AlienSpec.Grade.MYTHIC) {
-            this.activeMutationType = MutationType.NONE;
-        } else {
-            this.activeMutationType = targetActive;
-        }
-    }
-
-    public void setActiveMutationType(MutationType activeMutationType) {
-        MutationType targetActive = activeMutationType != null ? activeMutationType : MutationType.NONE;
-        if (this.alienSpec.getGrade() != AlienSpec.Grade.MYTHIC) {
-            this.activeMutationType = MutationType.NONE;
-        } else {
-            this.activeMutationType = targetActive;
-        }
+        MutationType dna = activeMutationType != null && activeMutationType != MutationType.NONE
+                ? activeMutationType : pendingMutationType;
+        this.activeMutationType = dna != null ? dna : MutationType.NONE;
     }
 
     @Override

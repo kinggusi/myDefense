@@ -22,8 +22,12 @@ namespace MyDefense.Battle.Runtime
     public sealed class BattleRunnerLifecycle : MonoBehaviour
     {
         public const string DefaultMapId = "NEPTUNE";
+        // Two near-full lanes plus active projectiles use about 13 MiB of the client's snapshot heap.
+        private const int MinimumCooperativeHeapBytes = 32 * 1024 * 1024;
+        private const int MaximumFusionHeapPages = 4096;
         private NetworkRunner _runner;
         private GameObject _runnerObject;
+        private NetworkProjectConfigAsset _runnerConfig;
         private BattlePlayerIdentityCallbacks _identityCallbacks;
         private Task _lifecycleTask;
         [SerializeField] private string _mapId;
@@ -201,6 +205,7 @@ namespace MyDefense.Battle.Runtime
                 Task<StartGameResult> startTask = _runner.StartGame(new StartGameArgs
                 {
                     GameMode = mode,
+                    Config = ResolveRunnerConfig(),
                     SessionName = sessionName,
                     Scene = scene,
                     SceneManager = sceneManager,
@@ -232,6 +237,38 @@ namespace MyDefense.Battle.Runtime
             }
         }
 
+        private NetworkProjectConfig ResolveRunnerConfig()
+        {
+            if (_runnerConfig != null) Destroy(_runnerConfig);
+            _runnerConfig = null;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_dailyBattleDevelopmentProfile != null) return null; // Solo host uses the project settings.
+#endif
+            _runnerConfig = CreateCooperativeConfigOverride(NetworkProjectConfigAsset.Global);
+            return _runnerConfig != null ? _runnerConfig.Config : null;
+        }
+
+        /// <summary>Returns a runner-owned override only when the configured heap cannot hold a dense two-field wave.</summary>
+        public static NetworkProjectConfigAsset CreateCooperativeConfigOverride(NetworkProjectConfigAsset source)
+        {
+            var heap = source.Config.Heap;
+            int shift = (int)heap.PageShift;
+            if (shift < (int)PageSizes._1Kb || shift > (int)PageSizes._256Kb)
+                throw new ArgumentOutOfRangeException(nameof(heap.PageShift), heap.PageShift, "Unsupported Fusion heap page size.");
+            if (((long)heap.PageCount << shift) >= MinimumCooperativeHeapBytes) return null;
+
+            // Cloning the imported asset lets Fusion rebuild prefab IDs and script execution-order overrides.
+            var copy = Instantiate(source);
+            var sources = source.Config.PrefabTable.Prefabs;
+            for (int i = copy.Config.PrefabTable.Prefabs.Count; i < sources.Count; ++i)
+                copy.Config.PrefabTable.AddSource(sources[i]);
+
+            while ((MinimumCooperativeHeapBytes >> shift) > MaximumFusionHeapPages) ++shift;
+            copy.Config.Heap.PageShift = (PageSizes)shift;
+            copy.Config.Heap.PageCount = MinimumCooperativeHeapBytes >> shift;
+            return copy;
+        }
+
         private static NetworkSceneInfo CreateActiveSceneInfo()
         {
             Scene activeScene = SceneManager.GetActiveScene();
@@ -252,8 +289,10 @@ namespace MyDefense.Battle.Runtime
             State = BattleRunnerLifecycleState.STOPPING;
             var runner = _runner;
             var runnerObject = _runnerObject;
+            var config = _runnerConfig;
             _runner = null;
             _runnerObject = null;
+            _runnerConfig = null;
             _identityCallbacks = null;
             PlayerRoster.Clear();
             SessionContext = null;
@@ -262,12 +301,19 @@ namespace MyDefense.Battle.Runtime
             _p1ValidationProfile = null;
             _dailyBattleDevelopmentProfile = null;
 #endif
-            if (runner != null && !runner.IsShutdown)
-                await runner.Shutdown(true, reason);
-            else if (runnerObject != null)
-                Destroy(runnerObject);
-            State = BattleRunnerLifecycleState.STOPPED;
-            _lifecycleTask = null;
+            try
+            {
+                if (runner != null && !runner.IsShutdown)
+                    await runner.Shutdown(true, reason);
+                else if (runnerObject != null)
+                    Destroy(runnerObject);
+            }
+            finally
+            {
+                if (config != null) Destroy(config);
+                State = BattleRunnerLifecycleState.STOPPED;
+                _lifecycleTask = null;
+            }
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -345,6 +391,8 @@ namespace MyDefense.Battle.Runtime
         {
             if (_runner != null && !_runner.IsShutdown)
                 _ = StopInternalAsync(ShutdownReason.GameClosed);
+            else if (_runnerConfig != null)
+                Destroy(_runnerConfig);
         }
     }
 }

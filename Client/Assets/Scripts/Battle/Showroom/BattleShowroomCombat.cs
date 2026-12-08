@@ -20,11 +20,17 @@ namespace MyDefense.Battle.Showroom
         private const string OppositeFieldId = "showroom-opposite-field";
         private const int BoardSize = 24;
         private const int MaxStartingGold = 100000;
+        public const int BoardPracticePreset = 9;
+        public enum BoardPracticeStep { Off, Kidnap, Move, Merge, Finished }
+        public BoardPracticeStep PracticeStep { get; private set; }
+        private int _practiceUnitSlot;
+        private int _practiceKidnapCount;
+        private bool _practiceHasPair;
         internal const uint SessionTypeId = 0x5348524D;
         private static readonly string[] Presets =
         {
             "Empty board", "Matching pair", "Different pair", "Full board",
-            "Insufficient Gold", "Mythic + Mutation", "FAILED", "Monster Wave", "Boss Wave"
+            "Insufficient Gold", "Mythic + Mutation", "FAILED", "Monster Wave", "Boss Wave", "Board practice (local)"
         };
         private static readonly string[] TerminalNotes =
         {
@@ -109,12 +115,100 @@ namespace MyDefense.Battle.Showroom
             if (!IsReady)
                 return;
 
+            if (PracticeStep != BoardPracticeStep.Off)
+            {
+                DrawBoardPractice();
+                DrawAuthorityState();
+                return;
+            }
+
             if (GUILayout.Button("Fixture setup: roll a test Injector"))
                 RunCommand("Fixture Injector roll", _authority.RequestTestInjectorKidnap);
             DrawActualCommands();
             DrawAuthorityState();
             if (_probe != null)
                 _probe.Draw(_sourceSlot);
+        }
+
+        private void DrawBoardPractice()
+        {
+            GUILayout.Label("Local board practice | No account progress or rewards", GUI.skin.box);
+            switch (PracticeStep)
+            {
+                case BoardPracticeStep.Kidnap:
+                    GUILayout.Label("1/3  Kidnap an Alien. If an Injector appears, try again.");
+                    break;
+                case BoardPracticeStep.Move:
+                    GUILayout.Label($"2/3  Tap an empty board slot below to move the Alien from slot {_practiceUnitSlot + 1}.");
+                    return;
+                case BoardPracticeStep.Merge:
+                    if (_authority.IsMythicChoiceActive(1))
+                    {
+                        GUILayout.Label("3/3  Choose the Mythic that will occupy the merged slot.");
+                        for (int i = 0; i < 3; i++)
+                            if (GUILayout.Button("Select " + _authority.GetMythicChoiceCandidate(1, i)))
+                                _authority.RequestMythicChoice(i);
+                        return;
+                    }
+                    if (_practiceHasPair)
+                    {
+                        GUILayout.Label($"3/3  Slots {_sourceSlot + 1} and {_targetSlot + 1} hold matching Aliens of the same grade.");
+                        if (GUILayout.Button($"Merge {_sourceSlot + 1} into {_targetSlot + 1}"))
+                            _authority.RequestMergeOrSwap(_sourceSlot, _targetSlot);
+                        return;
+                    }
+                    GUILayout.Label("3/3  Kidnap until two Aliens have the same species and grade.");
+                    break;
+                case BoardPracticeStep.Finished:
+                    GUILayout.Label("3/3  Local practice complete. Return to the Feature Test Hub or prepare a new session.");
+                    return;
+            }
+            if (Occupied() == BoardSize)
+                GUILayout.Label("Board full. Prepare a new session to retry.");
+            else if (!_executor.TryGetCanonicalSummonCost(_authority.GetKidnapCount(1), out int cost)
+                || cost > _authority.GetInGameGoldForPlayerSlot(1))
+                GUILayout.Label("Set more starting Gold and prepare a new session to retry.");
+            else if (GUILayout.Button($"Kidnap ({cost} Gold)"))
+                _authority.RequestKidnap();
+        }
+
+        private void OnPracticeKidnap(int player, int slot, long alienId)
+        {
+            if (player != 1 || alienId <= 0 || !_authority.IsBoardOccupied(1, slot)
+                || _authority.GetBoardAlienId(1, slot) != alienId
+                || _authority.GetKidnapCount(1) <= _practiceKidnapCount)
+                return;
+            _practiceKidnapCount = _authority.GetKidnapCount(1);
+            if (PracticeStep == BoardPracticeStep.Kidnap)
+            {
+                _practiceUnitSlot = slot;
+                PracticeStep = BoardPracticeStep.Move;
+            }
+            else if (PracticeStep == BoardPracticeStep.Merge)
+                _practiceHasPair = TrySelectPair(true);
+        }
+
+        private void OnPracticeInjector(int player, int slot, string mutation)
+        {
+            if (player == 1)
+                _practiceKidnapCount = _authority.GetKidnapCount(1);
+        }
+
+        private void OnPracticeBoardChanged(int player, int from, int to, bool merged, long alienId, byte grade)
+        {
+            if (player != 1 || alienId <= 0 || !_authority.IsBoardOccupied(1, to)
+                || _authority.GetBoardAlienId(1, to) != alienId || _authority.GetBoardGrade(1, to) != grade)
+                return;
+            if (!merged && PracticeStep == BoardPracticeStep.Move && from == _practiceUnitSlot
+                && !_authority.IsBoardOccupied(1, from))
+            {
+                PracticeStep = BoardPracticeStep.Merge;
+                _practiceHasPair = TrySelectPair(true);
+            }
+            else if (merged && PracticeStep == BoardPracticeStep.Merge && _practiceHasPair
+                && to == _targetSlot && !_authority.IsBoardOccupied(1, _sourceSlot)
+                && (from == _sourceSlot || (from == to && grade == 4)))
+                PracticeStep = BoardPracticeStep.Finished;
         }
 
         private void DrawActualCommands()
@@ -188,7 +282,12 @@ namespace MyDefense.Battle.Showroom
                     string item = !_authority.IsBoardOccupied(1, slot) ? "-" : _authority.IsBoardInjector(1, slot)
                         ? "I" : _authority.GetBoardAlienId(1, slot).ToString(CultureInfo.InvariantCulture);
                     if (GUILayout.Button($"{slot + 1}: {item}"))
-                        _sourceSlot = slot;
+                    {
+                        if (PracticeStep == BoardPracticeStep.Move && !_authority.IsBoardOccupied(1, slot))
+                            _authority.RequestMove(_practiceUnitSlot, slot);
+                        else if (PracticeStep == BoardPracticeStep.Off)
+                            _sourceSlot = slot;
+                    }
                 }
                 GUILayout.EndHorizontal();
             }
@@ -264,6 +363,11 @@ namespace MyDefense.Battle.Showroom
             }
 
             int preset = _settings.preset;
+            if (preset == BoardPracticePreset && _launchedFromContent)
+            {
+                _status = "Open Combat directly from the Feature Test Hub for local board practice.";
+                return;
+            }
             _busy = true;
             _commandResult = null;
             _status = "Starting a new offline Fusion session.";
@@ -336,7 +440,8 @@ namespace MyDefense.Battle.Showroom
             networkObject.NetworkTypeId = NetworkObjectTypeId.FromCustom(SessionTypeId);
             runner.Attach(networkObject, runner.LocalPlayer, allocate: true);
             if (!_authority.IsSpawnedForAccess || !_authority.HasStateAuthority
-                || !lifecycle.PlayerRoster.TryAdd(runner.LocalPlayer, PlayerId, out _))
+                || !lifecycle.PlayerRoster.TryAdd(runner.LocalPlayer, PlayerId, out BattlePlayerIdentity player)
+                || !_authority.SetPlayerConnectionState(player.PlayerSlot, player.UserId, player.PlayerRef, true))
                 throw new InvalidOperationException("Local Battle State Authority could not bind Player 1.");
             if (!_executor.TryGetCanonicalSessionMetadata(out string version, out string hash, out string contentVersion, out string contentHash))
                 throw new InvalidOperationException("Canonical Battle Balance is unavailable.");
@@ -368,6 +473,15 @@ namespace MyDefense.Battle.Showroom
             _status = $"Offline session ready | {launchMap}" + (initialWave == 0 ? string.Empty : $" | W{initialWave:D3} ready");
             if (_dailyContent != null)
                 _status += $" | Stage {_dailyStage} | W{_launchWave:D2} ready";
+            if (preset == BoardPracticePreset)
+            {
+                PracticeStep = BoardPracticeStep.Kidnap;
+                _practiceHasPair = false;
+                _practiceKidnapCount = _authority.GetKidnapCount(1);
+                _authority.KidnapApplied += OnPracticeKidnap;
+                _authority.InjectorApplied += OnPracticeInjector;
+                _authority.BoardChanged += OnPracticeBoardChanged;
+            }
             ApplyPreset(preset, mythicId, mutation);
         }
 
@@ -422,7 +536,7 @@ namespace MyDefense.Battle.Showroom
                         continue;
                     bool same = _authority.GetBoardAlienId(1, source) == _authority.GetBoardAlienId(1, target)
                         && _authority.GetBoardGrade(1, source) == _authority.GetBoardGrade(1, target);
-                    if (same != matching)
+                    if (same != matching || (matching && _authority.GetBoardGrade(1, source) > 3))
                         continue;
                     _sourceSlot = source;
                     _targetSlot = target;
@@ -448,6 +562,13 @@ namespace MyDefense.Battle.Showroom
         {
             NetworkRunner runner = _runner;
             GameObject session = _session;
+            if (PracticeStep != BoardPracticeStep.Off && _authority != null)
+            {
+                _authority.KidnapApplied -= OnPracticeKidnap;
+                _authority.InjectorApplied -= OnPracticeInjector;
+                _authority.BoardChanged -= OnPracticeBoardChanged;
+            }
+            PracticeStep = BoardPracticeStep.Off;
             if (_probe != null)
                 _probe.ClearSession();
             _runner = null;

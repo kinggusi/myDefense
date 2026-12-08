@@ -41,15 +41,9 @@ namespace MyDefense.Battle.Runtime
                 ? NoneMutation
                 : mutationType.Trim().ToUpperInvariant();
 
-            if (!BattleMergeResultResolver.TryGetMythicMutationEligibility(alienId, out bool eligible))
+            if (!BattleMergeResultResolver.IsCanonicalMythic(alienId))
             {
                 reason = $"Alien {alienId} is not a canonical Mythic.";
-                return false;
-            }
-
-            if (!eligible)
-            {
-                reason = $"Alien {alienId} is locked and cannot activate Mutation.";
                 return false;
             }
 

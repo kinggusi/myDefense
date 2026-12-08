@@ -6,6 +6,7 @@ import com.denfense.server.balance.AlienSpecBalance;
 import com.denfense.server.domain.AlienSpec;
 import com.denfense.server.domain.MonsterSpec;
 import com.denfense.server.domain.User;
+import com.denfense.server.domain.UserAlien;
 import com.denfense.server.repository.AlienSpecRepository;
 import com.denfense.server.repository.MonsterSpecRepository;
 import com.denfense.server.repository.UserRepository;
@@ -56,6 +57,33 @@ public class AlienSpecJsonSeedIntegrationTest {
     private EntityManager entityManager;
 
     private AlienSpecConsistencyMode originalMode;
+
+    @Test
+    @Transactional
+    void upgradingOriginalMythicLabelsPreservesOwnedUnitAndCustomMetadata() {
+        AlienSpec diad = alienSpecRepository.findById(29L).orElseThrow();
+        diad.setName("MYTHIC 1");
+        diad.setDescription("MYTHIC 등급의 강력한 왹져입니다.");
+        AlienSpec custom = alienSpecRepository.findById(32L).orElseThrow();
+        custom.setDescription("custom description");
+        User owner = userRepository.save(new User("legacy-mythic-owner", "fixture"));
+        UserAlien owned = new UserAlien(owner, diad);
+        owned.setLevel(7);
+        owned.setPieces(14);
+        entityManager.persist(owned);
+        entityManager.flush();
+        entityManager.clear();
+
+        seedService.seed();
+        seedService.seed();
+        entityManager.clear();
+        UserAlien restored = entityManager.find(UserAlien.class, owned.getId());
+        assertThat(restored.getAlienSpec().getId()).isEqualTo(29L);
+        assertThat(restored.getAlienSpec().getName()).isEqualTo("디아드");
+        assertThat(restored.getLevel()).isEqualTo(7);
+        assertThat(restored.getPieces()).isEqualTo(14);
+        assertThat(alienSpecRepository.findById(32L).orElseThrow().getDescription()).isEqualTo("custom description");
+    }
 
     @BeforeEach
     void setUp() {

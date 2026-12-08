@@ -17,7 +17,9 @@ namespace MyDefense.Battle
     {
         public static event System.Action<BattleMonsterNetworkState> PresentationReady;
         public static event System.Action<BattleMonsterNetworkState> PresentationRemoved;
+        internal static event System.Action<NetworkRunner,string,NetworkId,ulong> PresentationLifetimeEnded;
         private bool _presentationReady;
+        private (string session, NetworkId network, ulong runtime) _presentationIdentity;
         [Networked] public NetworkString<_64> BattleSessionId { get; private set; }
         [Networked] public ulong RuntimeMonsterId { get; private set; }
         [Networked] public NetworkString<_32> MonsterId { get; private set; }
@@ -53,6 +55,7 @@ namespace MyDefense.Battle
         public override void Spawned()
         {
             _presentationReady=false;
+            _presentationIdentity=default;
             _hasPresentationPosition = false;
             _networkTransform = GetComponent<NetworkTransform>();
             _monsterStat = GetComponent<MonsterStat>();
@@ -137,6 +140,12 @@ namespace MyDefense.Battle
 
         public override void Despawned(NetworkRunner runner, bool hasState)
         {
+            if (_presentationReady)
+            {
+                try { PresentationLifetimeEnded?.Invoke(runner, _presentationIdentity.session, _presentationIdentity.network, _presentationIdentity.runtime); }
+                catch (System.Exception error) { Debug.LogException(error); }
+            }
+            _presentationIdentity=default;
             try{PresentationRemoved?.Invoke(this);}catch(System.Exception error){Debug.LogException(error);}_presentationReady=false;
             _hasPresentationPosition = false;
             _networkTransform = null;
@@ -357,6 +366,7 @@ namespace MyDefense.Battle
         private void NotifyPresentationReady()
         {
             if(_presentationReady||Object==null||!Object.IsValid||!IsInitialized)return;
+            _presentationIdentity=(BattleSessionId.ToString(),Object.Id,RuntimeMonsterId);
             _presentationReady=true;
             try{PresentationReady?.Invoke(this);}catch(System.Exception error){Debug.LogException(error);}
         }

@@ -1,11 +1,70 @@
 using System;
+using System.Linq;
+using Fusion;
 using MyDefense.Battle.Runtime;
 using NUnit.Framework;
+using Assert = NUnit.Framework.Assert;
+using Object = UnityEngine.Object;
 
 namespace MyDefense.Battle.Tests
 {
     public sealed class BattleRunnerLifecycleTests
     {
+        [TestCase(PageSizes._32Kb, 256, PageSizes._32Kb, 1024)]
+        [TestCase(PageSizes._256Kb, 16, PageSizes._256Kb, 128)]
+        [TestCase(PageSizes._1Kb, 4096, PageSizes._8Kb, 4096)]
+        public void DenseWaveHeapOnlyChangesTheRunnerCopy(PageSizes size, int count, PageSizes expectedSize, int expectedCount)
+        {
+            var global = NetworkProjectConfigAsset.Global;
+            var source = Object.Instantiate(global);
+            NetworkProjectConfigAsset copy = null;
+            try
+            {
+                source.Config.Heap.PageShift = size;
+                source.Config.Heap.PageCount = count;
+                source.Config.Heap.GlobalsSize = 2048;
+                var extra = new NetworkPrefabSourceStatic { AssetGuid = NetworkObjectGuid.Parse(Guid.NewGuid().ToString("N")) };
+                var extraId = source.Config.PrefabTable.AddSource(extra);
+                copy = BattleRunnerLifecycle.CreateCooperativeConfigOverride(source);
+                Assert.That(copy, Is.Not.Null);
+                Assert.That(copy.Config.Heap, Is.Not.SameAs(source.Config.Heap));
+                Assert.That(source.Config.Heap.PageShift, Is.EqualTo(size));
+                Assert.That(source.Config.Heap.PageCount, Is.EqualTo(count));
+                Assert.That(copy.Config.Heap.PageShift, Is.EqualTo(expectedSize));
+                Assert.That(copy.Config.Heap.PageCount, Is.EqualTo(expectedCount));
+                Assert.That(copy.Config.Heap.GlobalsSize, Is.EqualTo(2048));
+                Assert.That(copy.Config.PrefabTable.GetId(extra.AssetGuid), Is.EqualTo(extraId));
+                foreach (var (id, prefab) in global.Config.PrefabTable.GetEntries())
+                    Assert.That(copy.Config.PrefabTable.GetId(prefab.AssetGuid), Is.EqualTo(id));
+                foreach (var meta in global.BehaviourMeta)
+                    Assert.That(copy.Config.GetExecutionOrder(meta.Type), Is.EqualTo(meta.ExecutionOrder));
+                Assert.That(copy.Config.AssembliesToWeave, Is.EqualTo(source.Config.AssembliesToWeave));
+                Assert.That(NetworkProjectConfigAsset.Global, Is.SameAs(global));
+            }
+            finally
+            {
+                Object.DestroyImmediate(copy);
+                Object.DestroyImmediate(source);
+            }
+            Assert.That(NetworkProjectConfigAsset.Global, Is.SameAs(global));
+            Assert.That(global.Config.PrefabTable.GetEntries().Any(), Is.True);
+        }
+
+        [TestCase(1024)]
+        [TestCase(2048)]
+        public void ExistingEnoughCapacityUsesOriginalFusionSettings(int pages)
+        {
+            var source = Object.Instantiate(NetworkProjectConfigAsset.Global);
+            try
+            {
+                source.Config.Heap.PageShift = PageSizes._32Kb;
+                source.Config.Heap.PageCount = pages;
+                Assert.That(BattleRunnerLifecycle.CreateCooperativeConfigOverride(source), Is.Null);
+                Assert.That(source.Config.Heap.PageCount, Is.EqualTo(pages));
+            }
+            finally { Object.DestroyImmediate(source); }
+        }
+
         [Test]
         public void LifecycleStartsStopped()
         {

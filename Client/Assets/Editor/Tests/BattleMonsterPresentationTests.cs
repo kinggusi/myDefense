@@ -138,7 +138,10 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(stat.CurrentHp,Is.EqualTo(100));Assert.That(stat.MaxHp,Is.EqualTo(100));Assert.That(stat.IsDead,Is.False);Assert.That(legacy.enabled,Is.False);
             var body=view.BodyRenderer;Material material=body.sharedMaterial;
             Assert.That(body.transform.position.y,Is.EqualTo(BattleMonsterArtView.FootHeight).Within(.000001f));
-            Assert.That(Quaternion.Angle(body.transform.rotation,Quaternion.Euler(25,0,0)),Is.LessThan(.01));
+            var camera = Camera.main;
+            var expectedFacing = camera == null ? Quaternion.Euler(25,0,0)
+                : camera.transform.rotation * Quaternion.Euler(-25,0,0);
+            Assert.That(Quaternion.Angle(body.transform.rotation, expectedFacing), Is.LessThan(.01));
             Assert.That(Get<int>(view,"_direction"),Is.EqualTo(1));Assert.That(Get<bool>(view,"_mirror"),Is.True);
             view.ReleaseArtwork();view.ReleaseArtwork();Assert.That(legacy.enabled,Is.True);Assert.That(material==null&&body==null,Is.True);
             Assert.That(BattlePresentationFrameCache.Count,Is.EqualTo(before));
@@ -209,8 +212,11 @@ namespace MyDefenseGame.Editor.Tests
             GameObject root=Monster(out _);Vector3 local=new Vector3(-5,1.14f,6);
             Assert.That(BattleMonsterArtView.ResolveHitPoint(root.transform,local),Is.EqualTo(local));
             BattleMonsterArtView view=View(root);Vector3 socket=view.ResolveHitPoint(local);
-            Assert.That(socket.y,Is.LessThan(local.y));Assert.That(socket.x,Is.EqualTo(local.x));
-            Assert.That(socket.z,Is.GreaterThan(local.z),"Use the same fixed pitched geometry as the body, not stale renderer bounds.");
+            Vector3 foot = new Vector3(local.x, BattleMonsterArtView.FootHeight, local.z);
+            Vector3 offset = socket - foot;
+            Assert.That(offset.magnitude, Is.GreaterThan(.1f));
+            Assert.That(Vector3.Angle(offset, view.BodyRenderer.transform.up), Is.LessThan(.05f),
+                "The locked hit socket must follow the projected body from the remapped foot position.");
             view.ReleaseArtwork();Assert.That(BattleMonsterArtView.ResolveHitPoint(root.transform,local),Is.EqualTo(local));
         }
 
@@ -263,17 +269,95 @@ namespace MyDefenseGame.Editor.Tests
             var lifecycle=Create("Lifecycle").AddComponent<BattleRunnerLifecycle>();Context(lifecycle,"session-A");
             var sender=Create("Persistent authority",typeof(NetworkObject)).AddComponent<BattleWaveStateAuthority>();
             var coordinator=Create("Presentation coordinator").AddComponent<BattleMonsterPresentationCoordinator>();_coordinators.Add(coordinator);coordinator.Initialize(lifecycle,null);
+            var timing=new BattleSpawnPresentationTime(358,361,1f/64f,Time.unscaledTimeAsDouble);
             Invoke(coordinator,"MergeAccepted",sender,"session-A",1UL,1,3,4);
             Invoke(coordinator,"MergeAccepted",sender,"session-A",1UL,1,3,4);
-            Invoke(coordinator,"SpawnAccepted",sender,"session-A",2UL,default(NetworkId),1UL,0);
+            Invoke(coordinator,"QueueSpawn",sender,"session-A",2UL,default(NetworkId),1UL,timing);
+            Invoke(coordinator,"QueueSpawn",sender,"session-A",3UL,default(NetworkId),1UL,timing);
             Assert.That(Get<IList>(coordinator,"_merges").Count,Is.EqualTo(1));Assert.That(Get<IList>(coordinator,"_spawns").Count,Is.EqualTo(1));
             Context(lifecycle,"session-B");Invoke(coordinator,"MergeAccepted",sender,"session-A",3UL,1,3,4);
             Assert.That(Get<IList>(coordinator,"_merges").Count,Is.Zero);Assert.That(Get<IList>(coordinator,"_spawns").Count,Is.Zero);
-            Invoke(coordinator,"MergeAccepted",sender,"session-B",1UL,1,3,4);Invoke(coordinator,"SpawnAccepted",sender,"session-B",2UL,default(NetworkId),1UL,0);
+            Invoke(coordinator,"MergeAccepted",sender,"session-B",1UL,1,3,4);Invoke(coordinator,"QueueSpawn",sender,"session-B",2UL,default(NetworkId),1UL,timing);
             Assert.That(Get<IList>(coordinator,"_merges").Count,Is.EqualTo(1));Assert.That(Get<IList>(coordinator,"_spawns").Count,Is.EqualTo(1));
             Invoke(coordinator,"ResetFromAuthority",sender);Assert.That(Get<IList>(coordinator,"_merges").Count,Is.Zero);Assert.That(Get<IList>(coordinator,"_spawns").Count,Is.Zero);
             Assert.That(coordinator.MergeEffectCount,Is.Zero);Assert.That(coordinator.SpawnEffectCount,Is.Zero,"Receiving a notification before the actual object/board exists must not fabricate an effect.");
             coordinator.Suspend();coordinator.Suspend();Assert.That(BattlePresentationFrameCache.Count,Is.EqualTo(before));
+        }
+
+        [TestCase(358, .0145f)] // Host receives the event in its spawn tick.
+        [TestCase(361, .061375f)] // Proxy RPC ran at 361; its LateUpdate ran at predicted tick 392 in the same frame.
+        public void FreshBossPortalUsesElapsedWallTimeAfterTheRpc(int rpcTick,float expectedAge)
+        {
+            var timing=new BattleSpawnPresentationTime(358,rpcTick,1f/64f,9.7471);
+            Assert.That(timing.TryGetAge(9.7616,out float age),Is.True);
+            Assert.That(age,Is.EqualTo(expectedAge).Within(.00001f));
+            Assert.That(timing.TryGetAge(10.2,out _),Is.False,"Waiting for the view cannot revive an old spawn.");
+        }
+
+        [Test]
+        public void DelayedRpcAlreadyOutsidePortalLifetimeIsSkippedImmediately()
+        {
+            var timing=new BattleSpawnPresentationTime(358,392,1f/64f,9.7471);
+            Assert.That(timing.TryGetAge(9.7471,out float age),Is.False);
+            Assert.That(age,Is.EqualTo(34f/64f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SharedPortalKeepsLatestBurstWhenSpawnViewsBecomeReadyOutOfOrder(bool newestFirst)
+        {
+            var coordinator = Create("Portal coordinator").AddComponent<BattleMonsterPresentationCoordinator>();
+            _coordinators.Add(coordinator);
+            coordinator.Initialize(null, null);
+            var view = View(Monster(out _));
+            var delayedView = View(Monster(out _));
+            const LaneType first = LaneType.Player1Lane;
+            const LaneType second = LaneType.Player2Lane;
+
+            void Present(LaneType lane, ulong sequence, Vector3 position, BattleMonsterArtView monster, float age, float now)
+                => Invoke(coordinator, "PresentSpawn", lane, position, sequence, monster, age, now);
+            void AssertBurst(LaneType lane, float time, Vector3 position)
+            {
+                object portal = Invoke(coordinator, "Portal", lane);
+                var type = portal.GetType();
+                Assert.That((float)type.GetField("BurstAt").GetValue(portal), Is.EqualTo(time).Within(.00001f));
+                Assert.That((Vector3)type.GetField("Position").GetValue(portal), Is.EqualTo(position));
+            }
+
+            if (newestFirst) Present(first, 12, Vector3.right, view, .02f, 10f);
+            Present(first, 11, Vector3.left, view, .32f, 10f);
+            if (!newestFirst) Present(first, 12, Vector3.right, view, .02f, 10f);
+            AssertBurst(first, 9.98f, Vector3.right);
+
+            // An older RPC arrived later and appears locally more recent. Its Monster still reveals.
+            Present(first, 10, Vector3.back, delayedView, .08f, 10.11f);
+            AssertBurst(first, 9.98f, Vector3.right);
+            Assert.That(Get<float>(delayedView, "_revealAt"), Is.GreaterThan(-100f));
+            // A new sequence with an earlier estimated start must not rewind the visible animation either.
+            Present(first, 13, Vector3.up, view, .23f, 10.2f);
+            AssertBurst(first, 9.98f, Vector3.right);
+            Present(first, 14, Vector3.forward, view, .04f, 10.3f);
+            Present(second, 8, Vector3.left, view, .32f, 10.3f);
+            AssertBurst(first, 10.26f, Vector3.forward);
+            AssertBurst(second, 9.98f, Vector3.left);
+            Assert.That(coordinator.SpawnEffectCount, Is.EqualTo(6));
+
+            coordinator.ClearSession();
+            Present(first, 1, Vector3.zero, view, .01f, 1f);
+            AssertBurst(first, .99f, Vector3.zero);
+        }
+
+        [Test]
+        public void SnapshotMonsterReadinessAloneDoesNotQueueAPortalForALateJoin()
+        {
+            var lifecycle=Create("Joined lifecycle").AddComponent<BattleRunnerLifecycle>();Context(lifecycle,"already-running");
+            var coordinator=Create("Presentation coordinator").AddComponent<BattleMonsterPresentationCoordinator>();
+            _coordinators.Add(coordinator);coordinator.Initialize(lifecycle,null);
+            var monster=Create("Snapshot Monster",typeof(NetworkObject)).AddComponent<BattleMonsterNetworkState>();
+            Invoke(coordinator,"Ready",monster);
+            Assert.That(Get<HashSet<BattleMonsterNetworkState>>(coordinator,"_ready"),Does.Contain(monster));
+            Assert.That(Get<IList>(coordinator,"_spawns"),Is.Empty);
+            Assert.That(coordinator.SpawnEffectCount,Is.Zero);
         }
 
         [Test]

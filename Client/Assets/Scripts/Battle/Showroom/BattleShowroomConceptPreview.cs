@@ -259,11 +259,13 @@ namespace MyDefense.Battle.Showroom
 
         private static Quaternion CharacterRotation => Quaternion.Euler(CharacterPitch, CameraYaw, 0f);
 
-        private void Update()
+        private void Update() => AdvanceFrame(Time.unscaledDeltaTime);
+
+        private void AdvanceFrame(float deltaTime)
         {
             if (_boardPlacementMode || _playback.Concept == BattleShowroomConcept.Canonical || !IsArtAvailable || _body == null)
                 return;
-            _playback.Advance(Time.unscaledDeltaTime, _loop, _auto);
+            _playback.Advance(deltaTime, _loop, _auto);
             ResetEffects();
             Bounds tileBounds = _tile.bounds;
             _foot = new Vector3(tileBounds.center.x, tileBounds.max.y + 0.012f, tileBounds.center.z);
@@ -694,7 +696,7 @@ namespace MyDefense.Battle.Showroom
                 Vector2 point = stationed;
                 float lift = 0f;
                 BattleShowroomConceptPose dollPose = BattleShowroomConceptPose.Idle;
-                float tether = 0.14f;
+                float tether = 0f;
                 Color color = index < groupSize ? Violet : Magenta;
                 if (skill)
                 {
@@ -732,7 +734,7 @@ namespace MyDefense.Battle.Showroom
                     point = BattleShowroomConceptPlayback.DollStrikePosition(stationed, target, age);
                     float swing = Mathf.Clamp01((age - 0.25f) / 0.46f);
                     float weight = Mathf.Sin(swing * Mathf.PI);
-                    tether = 0.14f + weight * 0.42f;
+                    tether = weight * .56f;
                     dollPose = BattleShowroomConceptPlayback.DollPoseAtElapsed(age);
                     Vector3 targetPoint = DollPoint(target, 0.12f);
                     Quaternion swingDirection = EffectRotation(DollPoint(target, 0f) - DollPoint(stationed, 0f));
@@ -747,7 +749,7 @@ namespace MyDefense.Battle.Showroom
                     Vector2 previous = StationedDollPosition(target, index, !_playback.Repositioned);
                     float approach = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(time / 0.95f));
                     point = Vector2.Lerp(previous, stationed, approach);
-                    tether = 0.14f + Mathf.Sin(approach * Mathf.PI) * 0.30f;
+                    tether = Mathf.Sin(approach * Mathf.PI) * .44f;
                 }
                 DrawDoll(point, lift, color, dollPose, tether);
             }
@@ -807,7 +809,9 @@ namespace MyDefense.Battle.Showroom
                     Mathf.Clamp01(time * 7f), direction);
             }
             BattleShowroomConceptPose pose = BattleShowroomConceptPlayback.PoseAtElapsed(_playback.Concept, Action, time);
-            DrawDoll(point, lift, Violet, pose, attacking ? 0.47f : 0.13f);
+            float returnEnd = Action == BattleShowroomConceptAction.Skill ? 2.0f : 1.25f;
+            float tether = attacking ? .50f * Mathf.Clamp01((returnEnd - time) * 5f) : 0f;
+            DrawDoll(point, lift, Violet, pose, tether);
         }
 
         private Vector3 DollPoint(Vector2 point, float lift)
@@ -837,7 +841,7 @@ namespace MyDefense.Battle.Showroom
                 _dollRecoverSprite), feet);
             PlaceShadow(_dollShadows[index], DollPoint(point, 0f), 0.30f * DollScale, lift);
             Vector3 crown = feet + CharacterRotation * new Vector3(0f, 0.25f * DollScale, -0.02f);
-            DrawMarionetteRibbon(PuppetHand(), crown, color, tether, index);
+            if (tether > .01f) DrawMarionetteRibbon(PuppetHand(), crown, color, tether, index);
         }
 
         private void DrawMarionetteRibbon(Vector3 start, Vector3 end, Color color, float alpha, int index)
@@ -854,13 +858,14 @@ namespace MyDefense.Battle.Showroom
                 arc += cross * ((0.105f + wave) * belly) - Vector3.up * (0.18f * belly);
                 _ribbonPoints[point] = arc;
             }
-            float opacity = Mathf.Lerp(0.82f, 1f, Mathf.Clamp01((alpha - 0.14f) / 0.47f));
+            float opacity = Mathf.Clamp01(alpha / .45f);
             for (int layer = 0; layer < 3; layer++)
             {
                 Color tint = layer == 0 ? new Color(0.61f, 0.16f, 1f, 0.34f)
                     : layer == 1 ? new Color(0.055f, 0.018f, 0.10f, 0.96f)
-                    : new Color(0.94f, 0.74f, 1f, opacity);
-                float pixels = layer == 0 ? 6.2f : layer == 1 ? 3.5f : 1.6f;
+                    : new Color(0.94f, 0.74f, 1f, .88f);
+                tint.a *= opacity;
+                float pixels = layer == 0 ? 3.1f : layer == 1 ? 1.8f : 1f;
                 LineRenderer line = UseLine(_ribbonPoints.Length, 1f, tint);
                 line.sortingOrder = layer + 2;
                 line.startWidth = ScreenPixelsToWorld(pixels);
@@ -870,10 +875,10 @@ namespace MyDefense.Battle.Showroom
             float flow = Mathf.Repeat(_playback.Clock * 0.60f + index * 0.173f, 1f) * (_ribbonPoints.Length - 1);
             int segment = Mathf.Min(_ribbonPoints.Length - 2, Mathf.FloorToInt(flow));
             Vector3 spark = Vector3.Lerp(_ribbonPoints[segment], _ribbonPoints[segment + 1], flow - segment);
-            PaintEffect(_puppeteerEffects, HandMagic, spark, ScreenPixelsToWorld(7f), 0.93f, _camera.transform.rotation);
-            PaintEffect(_puppeteerEffects, HandMagic, end, ScreenPixelsToWorld(9f), 0.78f, _camera.transform.rotation);
+            PaintEffect(_puppeteerEffects, HandMagic, spark, ScreenPixelsToWorld(4f), .75f * opacity, _camera.transform.rotation);
+            PaintEffect(_puppeteerEffects, HandMagic, end, ScreenPixelsToWorld(5f), .66f * opacity, _camera.transform.rotation);
             if (index == 0)
-                PaintEffect(_puppeteerEffects, HandMagic, start, ScreenPixelsToWorld(12f), 0.86f, _camera.transform.rotation);
+                PaintEffect(_puppeteerEffects, HandMagic, start, ScreenPixelsToWorld(6f), .76f * opacity, _camera.transform.rotation);
         }
 
         private float ScreenPixelsToWorld(float pixels)

@@ -52,7 +52,7 @@ public class InGameServiceImpl implements InGameService {
         BoardObject sourceObj = session.getBoardObject(sourceId);
         BoardObject targetObj = session.getBoardObject(targetId);
 
-        if (!(sourceObj instanceof InGameAlien) || !(targetObj instanceof InGameAlien)) {
+        if (sourceObj == targetObj || !(sourceObj instanceof InGameAlien) || !(targetObj instanceof InGameAlien)) {
             throw new BusinessException(ErrorCode.INVALID_MERGE, "합성은 오직 왹져끼리만 가능합니다.");
         }
 
@@ -101,29 +101,22 @@ public class InGameServiceImpl implements InGameService {
             resultSpec = pool.get(random.nextInt(pool.size()));
         }
 
-        // [B] DNA 계승 연산 (원자성 보장: 재료 유닛 제거 전에 연산 완결)
-        MutationType inheritedPending = inheritPendingMutation(source.getPendingMutationType(), target.getPendingMutationType());
-
-        // [D] 결과 반영 (모든 검증과 계산 완료 후 재료 제거)
-        session.removeAlien(sourceId);
-        session.removeAlien(targetId);
-
-        return session.spawnAlien(
-                resultSpec,
-                inheritedPending,
-                MutationType.NONE,
-                0,
-                target.getGridX(),
-                target.getGridY()
-        );
+        // Concurrent Injector and Merge commands must see a single order of DNA changes.
+        synchronized (session) {
+            if (session.getBoardObject(sourceId) != source || session.getBoardObject(targetId) != target) {
+                throw new BusinessException(ErrorCode.INVALID_MERGE, "합성 재료가 이미 변경되었습니다.");
+            }
+            MutationType inherited = inheritMutation(source.getActiveMutationType(), target.getActiveMutationType());
+            session.removeAlien(sourceId);
+            session.removeAlien(targetId);
+            return session.spawnAlien(resultSpec, MutationType.NONE, inherited, 0, target.getGridX(), target.getGridY());
+        }
     }
 
     /**
      * DNA 계승 정책 연산
      */
-    private MutationType inheritPendingMutation(MutationType sourcePending, MutationType targetPending) {
-        MutationType s = (sourcePending == null) ? MutationType.NONE : sourcePending;
-        MutationType t = (targetPending == null) ? MutationType.NONE : targetPending;
+    private MutationType inheritMutation(MutationType s, MutationType t) {
 
         if (s == MutationType.NONE && t == MutationType.NONE) {
             return MutationType.NONE;
@@ -184,7 +177,6 @@ public class InGameServiceImpl implements InGameService {
         GameSession session = sessionManager.getSession(userId);
         checkGameOver(session);
 
-        // synchronized 세션 원자 처리 메서드 호출 (activeMutationType 값 보존)
         InGameAlien alien = session.applyInjector(injectorId, alienId);
 
         return new UseInjectorResponseDto(

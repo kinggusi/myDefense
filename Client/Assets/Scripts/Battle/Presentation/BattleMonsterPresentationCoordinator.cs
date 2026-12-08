@@ -67,8 +67,14 @@ namespace MyDefense.Battle.Presentation
         private void ResetFromAuthority(BattleWaveStateAuthority sender){if(this!=null&&SameSession(sender))ClearSession();}
         private void SpawnAccepted(BattleWaveStateAuthority sender,string session,ulong sequence,NetworkId objectId,ulong runtimeId,int tick)
         {
+            if(this==null||sender==null||sender.Runner==null)return;
+            var timing=new BattleSpawnPresentationTime(tick,sender.Runner.Tick.Raw,sender.Runner.DeltaTime,Time.realtimeSinceStartupAsDouble);
+            QueueSpawn(sender,session,sequence,objectId,runtimeId,timing);
+        }
+        private void QueueSpawn(BattleWaveStateAuthority sender,string session,ulong sequence,NetworkId objectId,ulong runtimeId,BattleSpawnPresentationTime timing)
+        {
             if(this==null)return;SyncSession();if(!Current(sender,session)||!_gate.AcceptSpawn(sequence,runtimeId))return;
-            _spawns.Add(new PendingSpawn{Sender=sender,Session=session,ObjectId=objectId,RuntimeId=runtimeId,Tick=tick,Deadline=Time.unscaledTime+.7f});
+            _spawns.Add(new PendingSpawn{Sender=sender,Session=session,Sequence=sequence,ObjectId=objectId,RuntimeId=runtimeId,Timing=timing});
         }
         private void MergeAccepted(BattleWaveStateAuthority sender,string session,ulong sequence,int player,int source,int target)
         {
@@ -101,16 +107,13 @@ namespace MyDefense.Battle.Presentation
                 var state=found?obj.GetComponent<BattleMonsterNetworkState>():null;
                 bool initialized=state!=null&&state.Object!=null&&state.Object.IsValid&&state.IsInitialized;
                 bool hasView=initialized&&_views.ContainsKey(state);
-                float age=Mathf.Max(0,pending.Sender.Runner.Tick.Raw-pending.Tick)*pending.Sender.Runner.DeltaTime;
+                bool fresh=pending.Timing.TryGetAge(Time.realtimeSinceStartupAsDouble,out float age);
                 LaneType lane=default;Vector3 anchor=default;
                 bool placed=hasView&&TryPortalAnchor(pending.Sender,state,out lane,out anchor);
-                var decision=BattlePresentationReadiness.Spawn(found,initialized,initialized&&state.RuntimeMonsterId==pending.RuntimeId,initialized&&state.IsDead,hasView,placed,age>.35f||Time.unscaledTime>pending.Deadline);
+                var decision=BattlePresentationReadiness.Spawn(found,initialized,initialized&&state.RuntimeMonsterId==pending.RuntimeId,initialized&&state.IsDead,hasView,placed,!fresh);
                 if(decision==BattleVisualReadiness.Wait)continue;
                 if(decision==BattleVisualReadiness.Skip){_spawns.RemoveAt(i);continue;}
-                {
-                    FxSlot portal=Portal(lane);portal.Position=anchor;portal.BurstAt=Time.unscaledTime-age;
-                    if(age<.12f)_views[state].RevealLiveSpawn(age);SpawnEffectCount++;
-                }
+                PresentSpawn(lane, anchor, pending.Sequence, _views[state], age, Time.unscaledTime);
                 _spawns.RemoveAt(i);
             }
             for(int i=_merges.Count-1;i>=0;i--)
@@ -131,7 +134,7 @@ namespace MyDefense.Battle.Presentation
             {
                 float age=Time.unscaledTime-slot.BurstAt;
                 if(age<0||age>.45f){slot.Hide();continue;}
-                slot.Draw(_mergeFrames[Mathf.Min(5,(int)(age/.45f*6))].Sprite,slot.Position,Quaternion.Euler(25,0,0),1.45f,1-age*.4f);
+                slot.Draw(_mergeFrames[Mathf.Min(5,(int)(age/.45f*6))].Sprite,slot.Position,BattleSpriteGeometry.ViewRotation,1.45f,1-age*.4f);
             }
         }
         private bool TryPortalAnchor(BattleWaveStateAuthority authority,BattleMonsterNetworkState state,out LaneType lane,out Vector3 anchor)
@@ -156,6 +159,24 @@ namespace MyDefense.Battle.Presentation
             if(path==null||path.Count<2)return false;
             anchor=new Vector3(path[0].position.x,.027f,path[0].position.z);return true;
         }
+        private void PresentSpawn(LaneType lane, Vector3 anchor, ulong sequence, BattleMonsterArtView view, float age, float now)
+        {
+            FxSlot portal = Portal(lane);
+            // Objects can become drawable in a different order from their authority notifications.
+            if (sequence > portal.LatestSpawnSequence)
+            {
+                portal.LatestSpawnSequence = sequence;
+                float burstAt = now - age;
+                if (burstAt > portal.BurstAt)
+                {
+                    portal.BurstAt = burstAt;
+                    portal.Position = anchor;
+                }
+            }
+            if (age < .12f) view.RevealLiveSpawn(age);
+            SpawnEffectCount++;
+        }
+
         private FxSlot Portal(LaneType lane)
         {if(!_portals.TryGetValue(lane,out var slot)){slot=new FxSlot(transform,_fxMaterial,"Lane spawn portal",-2);_portals.Add(lane,slot);}return slot;}
         private void PlayMerge(Vector3 position)
@@ -183,12 +204,13 @@ namespace MyDefense.Battle.Presentation
             if(_portalFrames!=null)foreach(var frame in _portalFrames)frame?.Dispose();if(_mergeFrames!=null)foreach(var frame in _mergeFrames)frame?.Dispose();
             _portalFrames=null;_mergeFrames=null;BattleSpriteGeometry.Release(_fxMaterial);_fxMaterial=null;
         }
-        private struct PendingSpawn{public BattleWaveStateAuthority Sender;public string Session;public NetworkId ObjectId;public ulong RuntimeId;public int Tick;public float Deadline;}
+        private struct PendingSpawn{public BattleWaveStateAuthority Sender;public string Session;public ulong Sequence;public NetworkId ObjectId;public ulong RuntimeId;public BattleSpawnPresentationTime Timing;}
         private struct PendingMerge{public BattleWaveStateAuthority Sender;public string Session;public int Player,Target;public float Deadline;}
         private sealed class FxSlot
         {
             private readonly SpriteRenderer _renderer;
             public float BurstAt=-100;
+            public ulong LatestSpawnSequence;
             public Vector3 Position;
             public FxSlot(Transform parent,Material material,string name,int order)
             {var go=new GameObject(name);go.transform.SetParent(parent,false);_renderer=go.AddComponent<SpriteRenderer>();_renderer.sharedMaterial=material;_renderer.sortingOrder=order;_renderer.enabled=false;}
@@ -198,6 +220,24 @@ namespace MyDefense.Battle.Presentation
             public void Dispose()=>BattleSpriteGeometry.Release(_renderer.gameObject);
         }
     }
+    public readonly struct BattleSpawnPresentationTime
+    {
+        private readonly double _spawnedAt;
+
+        public BattleSpawnPresentationTime(int spawnTick,int rpcTick,float tickDuration,double receivedAt)
+        {
+            // Fusion's tick inside the RPC and its predicted tick during LateUpdate use different timelines.
+            int elapsedTicks = Mathf.Max(0, unchecked(rpcTick - spawnTick));
+            _spawnedAt = receivedAt - elapsedTicks * (double)tickDuration;
+        }
+
+        public bool TryGetAge(double now,out float age)
+        {
+            age = (float)System.Math.Max(0d, now - _spawnedAt);
+            return age <= .35f;
+        }
+    }
+
     public sealed class BattlePresentationEventGate
     {
         private readonly HashSet<ulong> _events=new(),_monsters=new();
