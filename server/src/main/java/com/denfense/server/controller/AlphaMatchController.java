@@ -36,6 +36,21 @@ public class AlphaMatchController {
         return matches.start(caller(http), body);
     }
 
+    @GetMapping("/active")
+    public AlphaMatchDtos.Response active(HttpServletRequest http) {
+        return matches.active(caller(http));
+    }
+
+    @PostMapping("/{requestId}/heartbeat")
+    public AlphaMatchDtos.Response heartbeat(HttpServletRequest http, @PathVariable UUID requestId) {
+        return matches.heartbeat(caller(http), requestId);
+    }
+
+    @PostMapping("/{requestId}/abandon")
+    public AlphaMatchDtos.Response abandon(HttpServletRequest http, @PathVariable UUID requestId) {
+        return matches.abandon(caller(http), requestId);
+    }
+
     @GetMapping("/{requestId}")
     public AlphaMatchDtos.Response status(HttpServletRequest http, @PathVariable UUID requestId) {
         return matches.status(caller(http), requestId);

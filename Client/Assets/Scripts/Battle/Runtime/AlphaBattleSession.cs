@@ -16,17 +16,18 @@ namespace MyDefense.Battle.Runtime
     {
         internal readonly string Map, Session, RequestId, Username;
         internal readonly long UserId;
-        internal readonly bool Host;
+        internal readonly bool Host, Resume;
         private readonly AuthAccountScope _account;
         internal bool IsCurrent => _account.IsCurrent(NetworkManager.Instance?.BaseUrl);
 
-        private AlphaBattleTicket(AuthSession auth, string map, string session, bool host, string request)
+        private AlphaBattleTicket(AuthSession auth, string map, string session, bool host, string request, bool resume)
         {
             _account = new AuthAccountScope(auth, auth.ApiBaseUrl);
             Map = map;
             Session = session;
             RequestId = request;
             Host = host;
+            Resume = resume;
             Username = auth.User.username;
             UserId = auth.User.userId;
         }
@@ -36,14 +37,15 @@ namespace MyDefense.Battle.Runtime
             && Guid.TryParseExact(room.Substring(1), "N", out var session) && session != Guid.Empty
             && request?.Length == 36 && Guid.TryParseExact(request, "D", out var id) && id != Guid.Empty;
 
-        internal static bool TryCreate(string map, string room, bool host, string request, out AlphaBattleTicket ticket)
+        internal static bool TryCreate(string map, string room, bool host, string request, out AlphaBattleTicket ticket, bool resume = false)
         {
             ticket = null;
             var auth = AuthSession.Instance;
             if (!(Application.isEditor || Debug.isDebugBuild) || !BattleSessionRosterRegistrar.IsLocalOrDev(RuntimeEnvironmentConfig.EnvironmentName)
                 || auth == null || !auth.IsAuthenticated || !Uri.TryCreate(auth.ApiBaseUrl, UriKind.Absolute, out var endpoint)
                 || !endpoint.IsLoopback || !ValidIds(map, room, request) || string.IsNullOrWhiteSpace(auth.User.username)) return false;
-            ticket = new AlphaBattleTicket(auth, map, room, host, request);
+            if (host && resume) return false;
+            ticket = new AlphaBattleTicket(auth, map, room, host, request, resume);
             return ticket.IsCurrent;
         }
 
@@ -62,6 +64,7 @@ namespace MyDefense.Battle.Runtime
         {
             public string requestId, battleSessionId, mapId, status, role, hostPlayerId, clientPlayerId;
             public long userId;
+            public bool registered, canReconnect, settled, clientAbandoned;
         }
 
         internal AlphaBattleTicket Ticket { get; private set; }
@@ -73,8 +76,12 @@ namespace MyDefense.Battle.Runtime
         private Action<string> _onReturn;
         private readonly CancellationTokenSource _connection = new();
         private AlphaBattleOverlay _overlay;
-        private bool _cancel, _leaving, _configured;
+        private bool _cancel, _leaving, _configured, _hostReadySent;
         private double _deadline;
+        private double _hostLease;
+        private bool LeaseLost => Ticket.Host && Time.realtimeSinceStartupAsDouble >= _hostLease;
+        internal bool ClientAbandoned => _match?.clientAbandoned == true;
+        private string CancelLabel => Ticket.Resume ? "복귀 중단" : "매칭 취소";
         public bool IsRegistered { get; private set; }
         public bool IsRequestInFlight { get; private set; }
         public string LastError { get; private set; }
@@ -132,14 +139,19 @@ namespace MyDefense.Battle.Runtime
             if (IsRegistered || IsRequestInFlight || _leaving) return;
             _cancel = true;
             _connection.Cancel();
-            _overlay.Show("매칭 취소 중", "서버에서 취소를 확인하고 있습니다.");
+            _overlay.Show(CancelLabel, "연결을 정리하고 있습니다.");
         }
+
+        internal static bool CanResume(bool registered, bool canReconnect, bool settled, bool abandoned)
+            => registered && canReconnect && !settled && !abandoned;
 
         private IEnumerator Run()
         {
-            _overlay.Show("매칭 확인 중", "참가자와 행성을 확인하고 있습니다.", "매칭 취소", Cancel);
+            _overlay.Show(Ticket.Resume ? "전투 복귀 중" : "매칭 확인 중", "참가자와 행성을 확인하고 있습니다.", CancelLabel, Cancel);
             yield return Ticket.Send("", null, response => _match = Parse<Match>(response));
             if (_authority == null || !Matches(_match) || _match.status != "MATCHED"
+                || (Ticket.Resume ? !CanResume(_match.registered, _match.canReconnect, _match.settled, _match.clientAbandoned)
+                    : _match.registered || _match.settled || _match.clientAbandoned)
                 || string.IsNullOrWhiteSpace(_match.hostPlayerId) || string.IsNullOrWhiteSpace(_match.clientPlayerId)
                 || _match.hostPlayerId == _match.clientPlayerId)
             {
@@ -149,7 +161,7 @@ namespace MyDefense.Battle.Runtime
 
             for (int attempt = 0; Preparing && attempt < 10; attempt++)
             {
-                _overlay.Show("전투 연결 중", Ticket.Host ? "동료의 접속을 기다립니다." : "호스트의 방에 접속하고 있습니다.", "매칭 취소", Cancel);
+                _overlay.Show("전투 연결 중", Ticket.Host ? "동료의 접속을 기다립니다." : "호스트의 방에 접속하고 있습니다.", CancelLabel, Cancel);
                 Task start = Ticket.Host ? _lifecycle.StartHostAsync(Ticket.Session, Ticket.Username)
                     : _lifecycle.StartClientAsync(Ticket.Session, Ticket.Username);
                 while (!start.IsCompleted)
@@ -158,12 +170,13 @@ namespace MyDefense.Battle.Runtime
                     yield return null;
                 }
                 if (start.IsFaulted) { Debug.LogException(start.Exception); break; }
-                if (_lifecycle == null || Connected || Ticket.Host || _lifecycle.LastStartFailure != ShutdownReason.GameNotFound) break;
+                if (_lifecycle == null || Connected || Ticket.Host || (_lifecycle.LastStartFailure != ShutdownReason.GameNotFound
+                    && !(Ticket.Resume && _lifecycle.LastStartFailure == ShutdownReason.GameIsFull))) break;
                 yield return new WaitForSecondsRealtime(1.5f);
             }
             if (Connected && Preparing)
             {
-                _overlay.Show("전투 준비 중", "두 플레이어와 유닛 정보를 확인하고 있습니다.", "매칭 취소", Cancel);
+                _overlay.Show("전투 준비 중", "두 플레이어와 유닛 정보를 확인하고 있습니다.", CancelLabel, Cancel);
                 while (Preparing && Connected && LastError == null && !ReadyToRegister()) yield return null;
                 if (Preparing && Connected && LastError == null)
                     yield return ConfirmEntry();
@@ -171,10 +184,15 @@ namespace MyDefense.Battle.Runtime
             if (!IsRegistered)
             {
                 yield return Abort(LastError ?? "전투 연결이 완료되지 않았습니다.");
-                yield break;
+                if (!IsRegistered) yield break;
             }
 
             _overlay.Hide();
+            if (Ticket.Host)
+            {
+                _hostLease = Time.realtimeSinceStartupAsDouble + 120;
+                StartCoroutine(Heartbeat());
+            }
             while (Connected && Ticket.IsCurrent && _authority != null && _authority.IsSpawnedForAccess)
             {
                 if (_authority.MatchState == MatchState.CLEARED || _authority.MatchState == MatchState.FAILED)
@@ -182,9 +200,59 @@ namespace MyDefense.Battle.Runtime
                     yield return Finish(_authority.MatchState);
                     yield break;
                 }
+                if (LeaseLost) break;
+                _overlay.WarnNoUnits(_authority.GetNoUnitWarningSeconds());
                 yield return null;
             }
-            _overlay.Show("전투 연결 종료", "로비에서 정산 상태를 확인해 주세요.", "로비로", () => Leave("PENDING"));
+            Recover();
+        }
+
+        private void Recover()
+        {
+            IsRegistered = false;
+            // Never keep the peer playing in an orphaned room while waiting for
+            // the Host to acknowledge a lost server lease.
+            if (Ticket.Host)
+            {
+                Leave("RECOVER");
+                return;
+            }
+            _overlay.Show("전투 연결 종료", "로비에서 전투 상태를 다시 확인해 주세요.", "로비로", () => Leave("RECOVER"));
+        }
+
+        private IEnumerator Heartbeat()
+        {
+            while (IsRegistered && !_leaving && Connected && Ticket.IsCurrent && !LeaseLost
+                && _settlement != null && !_settlement.IsSubmitted)
+            {
+                double sent = Time.realtimeSinceStartupAsDouble;
+                AuthHttpResult result = null;
+                yield return Ticket.Send("/heartbeat", "{}", r => result = r);
+                if (_leaving || !IsRegistered || !Connected || !Ticket.IsCurrent) yield break;
+                if (result?.Status == 404 || result?.Status == 409)
+                {
+                    _hostLease = 0;
+                    yield break;
+                }
+                var reply = Parse<Match>(result);
+                if (Matches(reply) && reply.status == "MATCHED" && reply.registered && reply.clientPlayerId == _match.clientPlayerId)
+                {
+                    if (reply.settled) yield break;
+                    _hostLease = sent + 120;
+                    if (reply.clientAbandoned) BlockClient();
+                }
+                yield return new WaitForSecondsRealtime(Mathf.Max(0, (float)(sent + 10 - Time.realtimeSinceStartupAsDouble)));
+            }
+        }
+
+        private void BlockClient()
+        {
+            if (ClientAbandoned) return;
+            _match.clientAbandoned = true;
+            var roster = _lifecycle.PlayerRoster;
+            roster.BlockAlphaClient();
+            if (roster.TryGetByUserIdForSlot(2, out var client))
+                _lifecycle.Runner.Disconnect(client.PlayerRef, null);
         }
 
         public void Configure(BattleSessionContext session, IBattlePlayerIdentityProvider identities)
@@ -208,7 +276,10 @@ namespace MyDefense.Battle.Runtime
                 || _authority.IsAuthoritative != Ticket.Host || _authority.AuthoritativeMapId.ToString() != Ticket.Map
                 || _authority.Player1UserId.ToString() != _match.hostPlayerId || _authority.Player2UserId.ToString() != _match.clientPlayerId
                 || !_authority.Player1Ref.IsRealPlayer || !_authority.Player2Ref.IsRealPlayer
-                || _authority.GetNetworkedPlayerSlot(_lifecycle.Runner.LocalPlayer) != (Ticket.Host ? 1 : 2)) return false;
+                || _authority.Player1Ref == _authority.Player2Ref
+                || _authority.Player1ConnectionState != PlayerConnectionState.CONNECTED
+                || _authority.Player2ConnectionState != PlayerConnectionState.CONNECTED
+                || (Ticket.Host ? _authority.Player1Ref : _authority.Player2Ref) != _lifecycle.Runner.LocalPlayer) return false;
             return !Ticket.Host || _authority.BothEntrySnapshotsReady;
         }
 
@@ -221,15 +292,18 @@ namespace MyDefense.Battle.Runtime
             _settlement = _lifecycle.GetComponent<BattleSettlementCoordinator>();
             if (_settlement == null || !_settlement.IsConfigured) yield break;
             var json = JsonUtility.ToJson(_ready);
-            _overlay.Show("전투 시작 확인 중", "양쪽 준비가 끝나면 하트 1개가 사용됩니다.");
+            if (Ticket.Resume) _overlay.Show("전투 복귀 중", "기존 전투를 확인하고 있습니다. 추가 하트 소모 없음");
+            else _overlay.Show("전투 시작 확인 중", "양쪽 준비가 끝나면 하트 1개가 사용됩니다.");
             int failures = 0;
             while (Preparing && Connected && ReadyToRegister())
             {
                 IsRequestInFlight = true;
+                _hostReadySent = Ticket.Host && !Ticket.Resume;
                 AuthHttpResult result = null;
                 yield return Ticket.Send("/ready", json, r => result = r);
                 IsRequestInFlight = false;
                 var response = Parse<BattleSessionRosterRegisterResponse>(result);
+                if (Ticket.Resume && (response?.status == "WAITING" || !Connected || !ReadyToRegister())) yield break;
                 if (!ValidReady(response, Ticket.Session))
                 {
                     if (++failures >= 3 || (result != null && result.Status >= 400 && result.Status < 500
@@ -249,16 +323,58 @@ namespace MyDefense.Battle.Runtime
             }
         }
 
+        private bool CanReconcileHost => _hostReadySent && !IsRegistered && !_cancel && !_leaving
+            && Connected && Ticket.IsCurrent && _settlement != null && _settlement.IsConfigured
+            && _authority != null && _authority.IsSpawnedForAccess && _authority.IsAuthoritative
+            && _authority.Runner == _lifecycle.Runner && _authority.AuthoritativeMapId.ToString() == Ticket.Map
+            && _authority.Player1Ref.IsRealPlayer && _authority.Player1Ref == _lifecycle.Runner.LocalPlayer
+            && _authority.Player1ConnectionState == PlayerConnectionState.CONNECTED
+            && _authority.Player1UserId.ToString() == _match.hostPlayerId
+            && _authority.Player2UserId.ToString() == _match.clientPlayerId && _authority.BothEntrySnapshotsReady;
+
+        // P2 can disconnect after the server accepted both votes but before the next
+        // Host poll. Only observe a committed registration; never cast another vote here.
+        private IEnumerator ReconcileHost()
+        {
+            Match reply = null;
+            yield return Ticket.Send("", null, r => reply = Parse<Match>(r));
+            if (!CanReconcileHost || !Matches(reply) || reply.status != "MATCHED" || !reply.registered
+                || reply.settled || reply.hostPlayerId != _match.hostPlayerId || reply.clientPlayerId != _match.clientPlayerId)
+                yield break;
+            if (reply.clientAbandoned) BlockClient();
+            LastError = null;
+            IsRegistered = true;
+            Registered?.Invoke();
+        }
+
         private IEnumerator Abort(string reason)
         {
+            if (Ticket.Resume || _match?.registered == true)
+            {
+                Recover();
+                yield break;
+            }
+            if (CanReconcileHost)
+            {
+                _overlay.Show("전투 시작 확인 중", "서버에서 입장 상태를 확인하고 있습니다.");
+                yield return ReconcileHost();
+                if (IsRegistered) yield break;
+            }
             _overlay.Show("매칭 종료 중", reason);
-            Match answer = null;
-            yield return Ticket.Send("/cancel", "{}", result => answer = Parse<Match>(result));
+            AuthHttpResult response = null;
+            yield return Ticket.Send("/cancel", "{}", result => response = result);
+            // The second vote can also race the gap between the status read and cancellation.
+            if (response?.Status == 409 && CanReconcileHost)
+            {
+                yield return ReconcileHost();
+                if (IsRegistered) yield break;
+            }
+            Match answer = Parse<Match>(response);
             bool cancelled = Matches(answer) && (answer.status == "CANCELLED" || answer.status == "EXPIRED");
             if (cancelled && _cancel) Leave("CANCELLED");
             else _overlay.Show(cancelled ? "매칭 취소" : "매칭 상태 확인 필요",
                 cancelled ? reason + "\n하트는 차감되지 않았습니다." : "로비에서 입장과 정산 상태를 확인해 주세요.",
-                "로비로", () => Leave(cancelled ? "CANCELLED" : "PENDING"));
+                "로비로", () => Leave(cancelled ? "CANCELLED" : "RECOVER"));
         }
 
         private IEnumerator Finish(MatchState state)
@@ -271,7 +387,7 @@ namespace MyDefense.Battle.Runtime
             }
             bool CanSettle() => !_leaving && _settlement != null && _settlement.isActiveAndEnabled
                 && _settlement.IsConfigured && _authority != null && _authority.IsSpawnedForAccess
-                && Connected && Ticket.IsCurrent;
+                && Connected && Ticket.IsCurrent && !LeaseLost;
             while (CanSettle() && !_settlement.IsSubmitted)
             {
                 _overlay.Show(title, "서버에 전투 결과를 기록하고 있습니다.");
@@ -302,7 +418,7 @@ namespace MyDefense.Battle.Runtime
         private IEnumerator ReturnToLobby(string status)
         {
             _overlay.Show("로비로 이동 중", "전투 연결을 종료합니다.");
-            if (status == "PENDING") yield return Ticket.Send("/leave", "{}", _ => { });
+            // Unconfirmed results and recovery keep their registration until the lobby checks /active.
             if (_lifecycle != null)
             {
                 Task stop = _lifecycle.StopAsync();

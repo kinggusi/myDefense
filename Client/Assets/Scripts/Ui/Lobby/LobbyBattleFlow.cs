@@ -21,6 +21,7 @@ namespace MyDefense.Lobby
         {
             public long userId;
             public string requestId, mapId, status, code, role, hostPlayerId, clientPlayerId, battleSessionId;
+            public bool registered, canReconnect, settled, clientAbandoned;
         }
         [Serializable] public sealed class Receipt
         {
@@ -46,20 +47,43 @@ namespace MyDefense.Lobby
         }
 
         public static bool ValidCode(string code) => code?.Length == 6 && code.All(c => c >= '0' && c <= '9');
-        public static bool Matches(Match m, Request r, AuthUser user)
+        static bool Owned(Match m, AuthUser user)
         {
-            if (r == null || m == null || user == null || user.userId <= 0 || user.userId != m.userId
-                || string.IsNullOrWhiteSpace(user.username) || m.requestId != r.requestId || m.mapId != r.mapId
+            if (m == null || user == null || user.userId <= 0 || user.userId != m.userId
+                || string.IsNullOrWhiteSpace(user.username) || m.code != "" && !ValidCode(m.code)
                 || !AlphaBattleTicket.ValidIds(m.mapId, m.battleSessionId, m.requestId)) return false;
-            if (r.mode == "AUTO" ? m.code != "" : !ValidCode(m.code)) return false;
-            if (r.mode == "CREATE" && m.role != "HOST" || r.mode == "JOIN" && (m.role != "CLIENT" || m.code != r.code)
-                || r.mode != "JOIN" && r.mode != "CREATE" && r.mode != "AUTO") return false;
             if (m.role != "HOST" && m.role != "CLIENT"
                 || user.username != (m.role == "HOST" ? m.hostPlayerId : m.clientPlayerId)) return false;
             if (m.status == "CANCELLED" || m.status == "EXPIRED") return true;
             if (m.status == "WAITING") return m.role == "HOST" && string.IsNullOrEmpty(m.clientPlayerId);
             return m.status == "MATCHED" && !string.IsNullOrWhiteSpace(m.hostPlayerId)
                 && !string.IsNullOrWhiteSpace(m.clientPlayerId) && m.clientPlayerId != m.hostPlayerId;
+        }
+
+        public static bool Matches(Match m, Request r, AuthUser user)
+        {
+            if (r == null || !Owned(m, user) || m.requestId != r.requestId || m.mapId != r.mapId) return false;
+            if (r.mode == "AUTO") return m.code == "";
+            return ValidCode(m.code) && (r.mode == "CREATE" && m.role == "HOST"
+                || r.mode == "JOIN" && m.role == "CLIENT" && m.code == r.code);
+        }
+
+        public enum Recovery { Check, Cancel, Host, Resume, Result, Abandoned, Ended }
+
+        public static Recovery Resolve(Match m, AuthUser user, Match expected = null, bool inactive = false)
+        {
+            if (!Owned(m, user) || expected != null && (expected.requestId != m.requestId
+                || expected.battleSessionId != m.battleSessionId || expected.mapId != m.mapId)) return Recovery.Check;
+            if (m.role == "CLIENT" && m.clientAbandoned) return Recovery.Abandoned;
+            if (m.settled) return Recovery.Result;
+            if (m.status == "CANCELLED" || m.status == "EXPIRED") return Recovery.Ended;
+            if (!m.registered) return m.canReconnect || m.clientAbandoned ? Recovery.Check : Recovery.Cancel;
+            if (m.status != "MATCHED") return Recovery.Check;
+            // A committed ledger with a grant pending is already closed to matchmaking.
+            // Only query the owner's receipt; this is not confirmation of a payout.
+            if (inactive && expected != null && !m.canReconnect) return Recovery.Result;
+            if (m.role == "HOST") return Recovery.Host;
+            return m.canReconnect ? Recovery.Resume : Recovery.Check;
         }
 
         public static bool Approved(Receipt r, long user, string session, string map)
@@ -88,7 +112,8 @@ namespace MyDefense.Lobby
         int index;
         bool busy, cancel;
         string preferred;
-        string pendingLeave;
+        bool recheck;
+        Match previousMatch;
         bool Current => scope?.IsCurrent(NetworkManager.Instance?.BaseUrl) == true && lobby != null
             && auth.User.username == lobby.CurrentUsername;
 
@@ -125,14 +150,20 @@ namespace MyDefense.Lobby
             }
             if (BattleAutoSessionStarter.TryTakeLobbyReturn(out string request, out string session, out preferred, out string status))
             {
-                if (status == "RESULT" || status == "PENDING")
+                if (status == "RESULT")
                 {
-                    yield return ReadResult(request, session, preferred);
+                    yield return ReadResult(session, preferred);
                     yield break;
                 }
-                view.Message("매칭 취소", "전투에 입장하지 않았습니다.");
+                if (status == "CANCELLED")
+                {
+                    view.Message("매칭 취소", "전투에 입장하지 않았습니다.");
+                    yield return Refresh();
+                    yield break;
+                }
+                previousMatch = new Match { requestId = request, battleSessionId = session, mapId = preferred };
             }
-            yield return Refresh();
+            yield return Recover();
         }
 
         void OnDestroy() => view?.Close();
@@ -158,11 +189,13 @@ namespace MyDefense.Lobby
         {
             previous.interactable = next.interactable = !busy && Current && data != null;
             play.interactable = friend.interactable = CanPlay;
+            if (recheck) { friend.interactable = false; play.interactable = Current && !busy; }
             if (data == null) return;
             var selected = data.planets[index];
             planet.text = Name(selected.mapId);
             progress.text = selected.unlocked ? $"최고 기록   {selected.bestWave} / {data.maxWave}" : "미해금";
             notice.text = selected.unlocked ? "자동 매칭  ·  두 명이 준비되면 하트 1 소모" : "이전 행성을 클리어하면 열립니다.";
+            if (recheck) notice.text = "전투 시작을 눌러 이전 전투를 확인하세요.";
         }
         IEnumerator Refresh()
         {
@@ -188,6 +221,7 @@ namespace MyDefense.Lobby
         void Queue(string mode, string code)
         {
             if (!Current || busy) return;
+            if (recheck) { StartCoroutine(Recover()); return; }
             if (data == null) { StartCoroutine(Refresh()); return; }
             if (!CanPlay || (mode == "JOIN" && !ValidCode(code))) return;
             var request = new Request { mapId = data.planets[index].mapId, requestId = Guid.NewGuid().ToString("D"),
@@ -198,17 +232,6 @@ namespace MyDefense.Lobby
         IEnumerator FindMatch(Request request)
         {
             busy = true; cancel = false; Render();
-            if (pendingLeave != null)
-            {
-                view.Loading("매칭 준비", "이전 전투의 연결을 정리하고 있습니다.");
-                yield return ReleaseQueue();
-                if (!Current) yield break;
-                if (pendingLeave != null)
-                {
-                    Finish("이전 매칭 종료를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-                    yield break;
-                }
-            }
             var waiting = view.Waiting(planet.text, () => cancel = true);
             var path = MatchesPath + "/" + request.requestId;
             var until = Time.realtimeSinceStartupAsDouble + 180;
@@ -223,10 +246,15 @@ namespace MyDefense.Lobby
                 var match = Parse<Match>(result);
                 if (!Matches(match, request, auth.User) || room != null && room != match.battleSessionId)
                 {
-                    if (result != null && (result.Status == 400 || result.Status == 403 || result.Status == 404 || result.Status == 409))
+                    if (result?.Status == 409)
                     {
-                        Finish(result.Status == 409 ? "이미 진행 중인 매칭이 있습니다." :
-                            result.Status == 403 ? "행성 해금 및 계정 상태를 확인해 주세요." :
+                        view.Close();
+                        yield return Recover();
+                        yield break;
+                    }
+                    if (result != null && (result.Status == 400 || result.Status == 403 || result.Status == 404))
+                    {
+                        Finish(result.Status == 403 ? "행성 해금 및 계정 상태를 확인해 주세요." :
                             request.mode == "JOIN" ? "같은 행성을 선택하고 초대 코드를 확인해 주세요." : "매칭 정보를 확인할 수 없습니다.");
                         yield break;
                     }
@@ -241,6 +269,12 @@ namespace MyDefense.Lobby
                 }
                 if (match.status == "MATCHED")
                 {
+                    if (match.registered || match.clientAbandoned || match.settled)
+                    {
+                        previousMatch = match;
+                        yield return Recover();
+                        yield break;
+                    }
                     if (BattleAutoSessionStarter.TryEnterFromLobby(request.mapId, room, match.role == "HOST", request.requestId, out error))
                     {
                         view.Loading("전투 준비 중", planet.text + "  ·  동료를 찾았습니다.");
@@ -267,6 +301,7 @@ namespace MyDefense.Lobby
             if (result?.Status == 404 || Matches(response, request, auth.User)
                 && (response.status == "CANCELLED" || response.status == "EXPIRED"))
                 Finish(error);
+            else if (result?.Status == 409) yield return Recover();
             else view.Retry("취소 확인 필요", "아직 취소가 확인되지 않았습니다.",
                 () => StartCoroutine(Cancel(request, error)), () => Finish("취소 미확인 · 매칭은 대기 만료 후 다시 가능합니다."));
         }
@@ -278,31 +313,98 @@ namespace MyDefense.Lobby
             else view.Message("매칭 안내", reason);
         }
 
-        IEnumerator ReleaseQueue()
+        void RetryRecovery(string message)
         {
-            string request = pendingLeave;
-            for (int attempt = 0; attempt < 2 && Current && request == pendingLeave; attempt++)
+            view.Retry("전투 상태 확인", message, () => StartCoroutine(Recover()),
+                () => { view.Close(); StartCoroutine(Refresh()); });
+        }
+
+        IEnumerator Recover()
+        {
+            busy = recheck = true;
+            Render();
+            if (previousMatch != null || data != null) view.Loading("전투 상태 확인", "이전 전투를 확인하고 있습니다.");
+            AuthHttpResult result = null;
+            yield return Send(MatchesPath + "/active", null, r => result = r);
+            if (!Current) yield break;
+            var expected = previousMatch;
+            // Closed rooms and forfeited slots no longer appear in /active.
+            bool inactive = result?.Status == 404;
+            if (inactive)
             {
-                AuthHttpResult result = null;
-                yield return Send(MatchesPath + "/" + request + "/leave", "{}", r => result = r);
-                if (!Current || request != pendingLeave) yield break;
-                // An expired ticket no longer owns a queue slot.
-                if (result?.Success == true || result?.Status == 404)
+                if (expected == null)
                 {
-                    pendingLeave = null;
+                    view.Close();
+                    recheck = false;
+                    yield return Refresh();
                     yield break;
                 }
-                if (attempt == 0) yield return new WaitForSecondsRealtime(1);
+                yield return Send(MatchesPath + "/" + expected.requestId, null, r => result = r);
+                if (!Current) yield break;
+                if (result?.Status == 404)
+                {
+                    yield return ReadResult(expected.battleSessionId, expected.mapId);
+                    yield break;
+                }
+            }
+            var match = Parse<Match>(result);
+            var action = Resolve(match, auth.User, expected, inactive);
+            if (action == Recovery.Check)
+            {
+                if (expected != null && Resolve(match, auth.User) != Recovery.Check)
+                    previousMatch = null; // A different owned ticket must be queried afresh before showing any action.
+                RetryRecovery("전투 상태를 확인하지 못했습니다.\n잠시 후 다시 확인해 주세요.");
+                yield break;
+            }
+            previousMatch = match;
+            preferred = match.mapId;
+            string name = Name(match.mapId);
+            switch (action)
+            {
+                case Recovery.Result:
+                    yield return ReadResult(match.battleSessionId, match.mapId);
+                    break;
+                case Recovery.Ended:
+                case Recovery.Abandoned:
+                    previousMatch = null;
+                    recheck = false;
+                    view.Message(name, action == Recovery.Abandoned ? "전투를 포기했습니다.\n이 전투의 보상은 지급되지 않습니다."
+                        : match.status == "EXPIRED" ? "전투 연결 대기 시간이 만료되었습니다." : "매칭이 취소되었습니다.");
+                    yield return Refresh();
+                    break;
+                case Recovery.Host:
+                    RetryRecovery(name + "  ·  호스트 연결 대기 중\n마지막 연결 신호 후 120초가 지나면\n기존 방이 만료됩니다.");
+                    break;
+                case Recovery.Cancel:
+                    view.Unregistered(name, () => StartCoroutine(Recover()), () => StartCoroutine(EndRecovery(match, false)));
+                    break;
+                case Recovery.Resume:
+                    view.Resume(name, () =>
+                    {
+                        if (!Current || previousMatch != match) return;
+                        if (BattleAutoSessionStarter.TryResumeFromLobby(match.mapId, match.battleSessionId, match.requestId, out string error))
+                            view.Loading("전투 재접속", name + "  ·  기존 전투에 연결하고 있습니다.");
+                        else RetryRecovery(error);
+                    }, () => StartCoroutine(EndRecovery(match, true)));
+                    break;
             }
         }
 
-        IEnumerator ReadResult(string request, string session, string map)
+        IEnumerator EndRecovery(Match match, bool abandon)
         {
+            if (!Current || previousMatch != match
+                || Resolve(match, auth.User) != (abandon ? Recovery.Resume : Recovery.Cancel)) yield break;
+            view.Loading("전투 상태 확인", "서버 응답을 기다리고 있습니다.");
+            yield return Send(MatchesPath + "/" + match.requestId + (abandon ? "/abandon" : "/cancel"), "{}", _ => { });
+            if (Current) yield return Recover();
+        }
+
+        IEnumerator ReadResult(string session, string map)
+        {
+            previousMatch = null;
+            recheck = false;
             busy = true; Render();
             view.Loading("전투 결과", "내 보상을 확인하고 있습니다.");
-            // Either peer can return before Host settlement. Release only our queue reservation.
-            pendingLeave = request;
-            yield return ReleaseQueue();
             for (int attempt = 0; attempt < 4 && Current; attempt++)
             {
                 AuthHttpResult result = null;
@@ -330,10 +432,8 @@ namespace MyDefense.Lobby
                 if (attempt < 3) yield return new WaitForSecondsRealtime(2);
             }
             if (!Current) yield break;
-            view.Retry("정산 확인 중", pendingLeave == null
-                ? "아직 확정된 결과가 없습니다.\n잠시 후 다시 확인해 주세요."
-                : "매칭 종료 및 정산 상태를 확인하지 못했습니다.",
-                () => StartCoroutine(ReadResult(request, session, map)),
+            view.Retry("정산 확인 중", "아직 확정된 결과가 없습니다.\n잠시 후 다시 확인해 주세요.",
+                () => StartCoroutine(ReadResult(session, map)),
                 () => { view.Close(); StartCoroutine(Refresh()); });
         }
 
@@ -346,7 +446,7 @@ namespace MyDefense.Lobby
                 previous.interactable = next.interactable = friend.interactable = play.interactable = false;
                 progress.text = "계정 확인 필요";
                 notice.text = "다시 로그인해 주세요.";
-                pendingLeave = null;
+                previousMatch = null;
                 scope = null;
                 return;
             }

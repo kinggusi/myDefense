@@ -54,6 +54,56 @@ public sealed class LobbyBattleFlowTests
         Assert.False(Matches(m, request, user));
     }
 
+    [Test] public void RecoveryRequiresOwnRegisteredClientSlotAndNeverReopensForfeitedSlot()
+    {
+        var user = new AuthUser { userId = 41, username = "two" };
+        var m = new Match { role = "CLIENT", code = "", userId = 41, requestId = Id, mapId = Map, status = "MATCHED",
+            hostPlayerId = "one", clientPlayerId = "two", battleSessionId = Session };
+        Assert.AreEqual(Recovery.Cancel, Resolve(m, user));
+        m.registered = true;
+        Assert.AreEqual(Recovery.Check, Resolve(m, user));
+        Assert.AreEqual(Recovery.Result, Resolve(m, user, m, inactive: true));
+        m.canReconnect = true;
+        Assert.AreEqual(Recovery.Resume, Resolve(m, user));
+        Assert.AreEqual(Recovery.Check, Resolve(m, user, new Match { requestId = Id, mapId = Map, battleSessionId = Session + "x" }));
+        m.settled = true;
+        Assert.AreEqual(Recovery.Result, Resolve(m, user));
+        m.clientAbandoned = true;
+        Assert.AreEqual(Recovery.Abandoned, Resolve(m, user));
+        m.settled = false;
+        Assert.AreEqual(Recovery.Abandoned, Resolve(m, user));
+        m.role = "HOST";
+        Assert.AreEqual(Recovery.Check, Resolve(m, user));
+        user.username = "one";
+        Assert.AreEqual(Recovery.Host, Resolve(m, user));
+        m.canReconnect = false;
+        Assert.AreEqual(Recovery.Result, Resolve(m, user, m, inactive: true));
+        m.status = "EXPIRED";
+        Assert.AreEqual(Recovery.Ended, Resolve(m, user));
+    }
+
+    [Test] public void ResumeAndExplicitForfeitAreSeparateActions()
+    {
+        var root = new GameObject("LobbyTest", typeof(RectTransform), typeof(Canvas));
+        try
+        {
+            var view = new LobbyBattleView(root.GetComponent<Canvas>());
+            int resumed = 0, abandoned = 0;
+            void Click(string id) => root.GetComponentsInChildren<Button>().Single(b => b.name == id).onClick.Invoke();
+            view.Resume("해왕성", () => resumed++, () => abandoned++);
+            Click("AlphaAbandon");
+            Assert.Zero(abandoned);
+            Click("AlphaAbandonBack");
+            Click("AlphaResume");
+            Assert.AreEqual(1, resumed);
+            Assert.Zero(abandoned);
+            Click("AlphaAbandon");
+            Click("AlphaConfirmAbandon");
+            Assert.AreEqual(1, abandoned);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     static Receipt Accepted() => new Receipt { battleSessionId = Session, mapId = Map, userId = 41, status = "ACCEPTED",
         result = "VICTORY", finalWave = 80, rewards = new[] { new BattleSettlementReward {
             userId = 41, rewardType = "CHECKPOINT", rewardKey = "MAP:NEPTUNE:CHECKPOINT:10", gold = 100 } } };

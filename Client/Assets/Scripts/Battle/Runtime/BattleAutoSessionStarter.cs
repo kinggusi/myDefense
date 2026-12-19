@@ -31,11 +31,17 @@ namespace MyDefense.Battle
         }
 
         public static bool TryEnterFromLobby(string mapId, string battleSessionId, bool host, string requestId, out string error)
+            => TryLoadBattle(mapId, battleSessionId, host, requestId, false, out error);
+
+        public static bool TryResumeFromLobby(string mapId, string battleSessionId, string requestId, out string error)
+            => TryLoadBattle(mapId, battleSessionId, false, requestId, true, out error);
+
+        private static bool TryLoadBattle(string mapId, string battleSessionId, bool host, string requestId, bool resume, out string error)
         {
             error = "이미 전투로 이동 중입니다.";
             if (_pending != null || _active != null || _returned != null) return false;
             error = "로컬 개발 계정과 매칭 정보를 확인해 주세요.";
-            if (!AlphaBattleTicket.TryCreate(mapId, battleSessionId, host, requestId, out var ticket)) return false;
+            if (!AlphaBattleTicket.TryCreate(mapId, battleSessionId, host, requestId, out var ticket, resume)) return false;
             error = "전투 또는 로비 씬을 불러올 수 없습니다.";
             if (!Application.CanStreamedLevelBeLoaded("Battle") || !Application.CanStreamedLevelBeLoaded("SampleScene")
                 || SceneManager.GetActiveScene().name != "SampleScene") return false;

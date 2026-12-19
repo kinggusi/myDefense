@@ -152,6 +152,16 @@ namespace MyDefense.Battle
         public int CurrentRound => _currentRound;
         public string CurrentWaveId => _currentWaveSpec?.WaveId;
         public bool IsCurrentWaveBoss => _isCurrentWaveBoss;
+        internal bool WaitingForRegularCleanup => _dailyBattlePlan == null && !_isFaulted
+            && _matchState == MatchState.RUNNING && _isWaveRunning && !_isCurrentWaveBoss && !_isBossActive
+            && _regularWaveSpawnCompleted && HasAliveRegularMonsters();
+
+        internal void ResolveEmptyAlphaBoards(BattleWaveStateAuthority authority)
+        {
+            if (WaitingForRegularCleanup && HasWaveAuthority() && authority != null && authority.Executor == this
+                && authority.Alpha?.IsRegistered == true && authority.EmptyBoardsExpired)
+                TryTransitionMatchState(MatchState.FAILED);
+        }
         public bool IsBossActive => _isBossActive;
         public float ActiveBossTimeLimitSeconds => _activeBossTimeLimitSeconds;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

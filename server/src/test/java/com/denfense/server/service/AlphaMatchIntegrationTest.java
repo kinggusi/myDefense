@@ -123,13 +123,12 @@ class AlphaMatchIntegrationTest {
         mvc.perform(post("/api/battle/settlements").contentType("application/json")
                 .content(json.writeValueAsBytes(summary))).andExpect(status().isForbidden());
         send(other, path(host) + "/leave", Map.of()).andExpect(status().isNotFound());
+        send(one, path(host) + "/leave", Map.of()).andExpect(status().isConflict());
+        send(two, path(client) + "/leave", Map.of()).andExpect(status().isConflict());
         send(one, ROOT, request(Mode.CREATE, "")).andExpect(status().isConflict());
-        send(one, path(host) + "/leave", Map.of()).andExpect(jsonPath("$.status").value("MATCHED"));
-        Response next = start(one, request(Mode.CREATE, ""));
-        send(one, path(host) + "/leave", Map.of()).andExpect(status().isOk());
-        send(one, ROOT, request(Mode.CREATE, "")).andExpect(status().isConflict());
-        send(two, ROOT, request(Mode.JOIN, next.code())).andExpect(status().isConflict());
-        send(one, path(next) + "/leave", Map.of()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        send(two, ROOT, request(Mode.AUTO, "")).andExpect(status().isConflict());
+        send(one, path(host) + "/heartbeat", Map.of()).andExpect(jsonPath("$.clientAbandoned").value(false));
+        active(two).andExpect(jsonPath("$.canReconnect").value(true));
         assertThat(hearts(one)).isEqualTo(99);
         assertThat(hearts(two)).isEqualTo(99);
         receipt(two, host).andExpect(jsonPath("$.status").value("PENDING"));
@@ -150,7 +149,92 @@ class AlphaMatchIntegrationTest {
                     .andExpect(jsonPath("$.planets[1].unlocked").value(true)).andExpect(jsonPath("$.planets[1].bestWave").value(0));
         }
         receipt(other, host).andExpect(status().isNotFound());
-        assertThat(start(one, request(Mode.AUTO, "")).battleSessionId()).isNotEqualTo(host.battleSessionId());
+        send(one, path(host) + "/leave", Map.of()).andExpect(jsonPath("$.settled").value(true));
+        Response next = start(one, request(Mode.CREATE, ""));
+        assertThat(next.battleSessionId()).isNotEqualTo(host.battleSessionId());
+        send(one, path(host) + "/leave", Map.of()).andExpect(status().isOk());
+        send(one, ROOT, request(Mode.CREATE, "")).andExpect(status().isConflict());
+        send(one, path(next) + "/leave", Map.of()).andExpect(jsonPath("$.status").value("CANCELLED"));
+    }
+
+    @Test
+    void guestRelaunchRecoversOnlyOwnTicketAndClientReadyNeverExtendsHostLease() throws Exception {
+        var host = guest();
+        var client = guest();
+        mvc.perform(get(ROOT + "/active")).andExpect(status().isUnauthorized());
+        active(client).andExpect(status().isNotFound());
+        var first = start(host, request(Mode.CREATE, ""));
+        var second = start(client, request(Mode.JOIN, first.code()));
+        var roster = roster(second);
+        active(client).andExpect(jsonPath("$.registered").value(false))
+                .andExpect(jsonPath("$.canReconnect").value(false));
+        send(host, path(first) + "/heartbeat", Map.of()).andExpect(status().isConflict());
+        send(client, path(second) + "/abandon", Map.of()).andExpect(status().isConflict());
+        send(host, path(first) + "/ready", roster).andExpect(jsonPath("$.status").value("WAITING"));
+        send(client, path(second) + "/ready", roster).andExpect(jsonPath("$.status").value("REGISTERED"));
+        active(host).andExpect(jsonPath("$.canReconnect").value(false));
+        send(client, path(second) + "/heartbeat", Map.of()).andExpect(status().isForbidden());
+        send(client, path(first) + "/heartbeat", Map.of()).andExpect(status().isNotFound());
+        send(host, path(first) + "/heartbeat", Map.of()).andExpect(jsonPath("$.clientAbandoned").value(false));
+        var restored = auth.refresh(client.refreshToken());
+        active(restored).andExpect(status().isOk())
+                .andExpect(jsonPath("$.requestId").value(second.requestId().toString()))
+                .andExpect(jsonPath("$.battleSessionId").value(first.battleSessionId()))
+                .andExpect(jsonPath("$.role").value("CLIENT")).andExpect(jsonPath("$.registered").value(true))
+                .andExpect(jsonPath("$.canReconnect").value(true)).andExpect(jsonPath("$.settled").value(false));
+        send(restored, path(second) + "/ready", roster).andExpect(jsonPath("$.status").value("REGISTERED"));
+        assertThat(hearts(restored)).isEqualTo(99);
+        matches.purge(System.currentTimeMillis() + 120_001);
+        active(host).andExpect(status().isNotFound());
+        active(restored).andExpect(status().isNotFound());
+        send(host, path(first) + "/heartbeat", Map.of()).andExpect(status().isConflict());
+        send(restored, path(second) + "/ready", roster).andExpect(status().isConflict());
+        send(host, path(first) + "/settlement", victory(roster)).andExpect(status().isConflict());
+        assertThat(hearts(host)).isEqualTo(99);
+        assertThat(hearts(restored)).isEqualTo(99);
+        var replacement = start(host, request(Mode.CREATE, ""));
+        var joined = start(restored, request(Mode.JOIN, replacement.code()));
+        assertThat(joined.battleSessionId()).isNotEqualTo(first.battleSessionId());
+        send(host, path(replacement) + "/cancel", Map.of()).andExpect(status().isOk());
+    }
+
+    @Test
+    void explicitClientForfeitWinsOverHostPayloadAndCannotBeUndoneByReplay() throws Exception {
+        var host = guest();
+        var client = guest();
+        var first = start(host, request(Mode.CREATE, ""));
+        var second = start(client, request(Mode.JOIN, first.code()));
+        var roster = roster(second);
+        send(client, path(second) + "/ready", roster).andExpect(status().isOk());
+        send(host, path(first) + "/ready", roster).andExpect(status().isOk());
+        send(host, path(first) + "/abandon", Map.of()).andExpect(status().isForbidden());
+        send(host, path(second) + "/abandon", Map.of()).andExpect(status().isNotFound());
+        for (int i = 0; i < 2; i++) {
+            send(client, path(second) + "/abandon", Map.of()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.canReconnect").value(false))
+                    .andExpect(jsonPath("$.clientAbandoned").value(true));
+        }
+        active(client).andExpect(status().isNotFound());
+        send(client, path(second) + "/ready", roster).andExpect(status().isConflict());
+        send(host, path(first) + "/heartbeat", Map.of()).andExpect(jsonPath("$.clientAbandoned").value(true));
+        var summary = victory(roster); // Both players are reported as present by the Host.
+        send(host, path(first) + "/settlement", summary).andExpect(jsonPath("$.alreadyProcessed").value(false));
+        matches.purge(System.currentTimeMillis() + 121_000);
+        send(host, path(first) + "/settlement", summary).andExpect(jsonPath("$.alreadyProcessed").value(true));
+        mvc.perform(get(path(first)).header("Authorization", bearer(host))).andExpect(jsonPath("$.settled").value(true));
+        receipt(client, second).andExpect(jsonPath("$.rewards").isEmpty());
+        receipt(host, first).andExpect(jsonPath("$.rewards.length()").value(10));
+        assertThat(hearts(client)).isEqualTo(99);
+        assertThat(users.findById(client.user().userId()).orElseThrow().getGold()).isZero();
+        assertThat(users.findById(host.user().userId()).orElseThrow().getGold()).isEqualTo(25_250);
+        mvc.perform(get("/api/planet-progressions").param("username", client.user().username())
+                        .header("Authorization", bearer(client)))
+                .andExpect(jsonPath("$.planets[0].bestWave").value(0))
+                .andExpect(jsonPath("$.planets[1].unlocked").value(false));
+    }
+
+    private ResultActions active(SessionResponse account) throws Exception {
+        return mvc.perform(get(ROOT + "/active").header("Authorization", bearer(account)));
     }
 
     private BattleSettlementDtos.Request victory(RegisterRequest room) {

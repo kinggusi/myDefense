@@ -108,6 +108,7 @@ namespace MyDefense.Battle
         [Networked] public int Player1KidnapCount { get; private set; }
         [Networked] public int Player2KidnapCount { get; private set; }
         [Networked] public TickTimer BossTimer { get; private set; }
+        [Networked] private TickTimer EmptyBoardsTimer { get; set; }
         [Networked] public PlayerRef Player1Ref { get; private set; }
         [Networked] public PlayerRef Player2Ref { get; private set; }
         // User IDs are replicated because Fusion connection tokens are only
@@ -231,6 +232,7 @@ namespace MyDefense.Battle
 
         public bool IsPlayerAbandoned(int playerSlot)
         {
+            if (playerSlot == 2 && Alpha?.ClientAbandoned == true) return true;
             if (GetPlayerConnectionState(playerSlot) != PlayerConnectionState.DISCONNECTED
                 || Runner == null || !Runner.IsRunning)
                 return false;
@@ -601,6 +603,7 @@ namespace MyDefense.Battle
 
         public bool IsPlayerActionAllowed(LaneType lane)
         {
+            if (lane == LaneType.Player2Lane && Alpha?.ClientAbandoned == true) return false;
             if (Alpha != null && (!Alpha.IsRegistered || !AllowsKidnapInMatch(MatchState))) return false;
             if (_isDailyBattleSession && lane != LaneType.Player1Lane)
                 return false;
@@ -650,6 +653,7 @@ namespace MyDefense.Battle
                 Player1DisconnectGraceTimer = default;
                 Player2DisconnectGraceTimer = default;
                 BossTimer = default;
+                EmptyBoardsTimer = default;
                 ResetBoardOccupancy();
                 ResetMythicPools();
             }
@@ -661,6 +665,7 @@ namespace MyDefense.Battle
                 return;
 
             UpdateBossTimer();
+            if (Alpha != null) UpdateEmptyBoardsTimer();
             UpdateMythicChoiceTimers();
 
             BattleRunnerLifecycle lifecycle = ResolveLocalLifecycle();
@@ -701,6 +706,39 @@ namespace MyDefense.Battle
                     Player2ConnectionStateValue = (int)PlayerConnectionState.DISCONNECTED;
                 }
             }
+        }
+
+        internal const int NoUnitTimeoutSeconds = 120;
+
+        internal static bool IsCombatUnit(bool occupied, bool injector, long alienId)
+            => occupied && !injector && alienId > 0;
+
+        private bool AnyCombatUnit()
+        {
+            // Disconnected players' units and temporarily locked materials still count.
+            for (int player = 1; player <= 2; player++)
+                for (int index = 0; IsValidBoardIndex(index); index++)
+                    if (IsCombatUnit(IsBoardOccupied(player, index), IsBoardInjector(player, index), GetBoardAlienId(player, index)))
+                        return true;
+            return false;
+        }
+
+        internal bool EmptyBoardsExpired => EmptyBoardsTimer.Expired(Runner) && !AnyCombatUnit();
+
+        internal static int NoUnitWarningSeconds(float remaining) =>
+            remaining > 0 && remaining <= 30 ? Mathf.CeilToInt(remaining) : 0;
+
+        internal int GetNoUnitWarningSeconds() =>
+            NoUnitWarningSeconds(EmptyBoardsTimer.RemainingTime(Runner) ?? 0f);
+
+        private void UpdateEmptyBoardsTimer()
+        {
+            if (!Alpha.IsRegistered || !_executor.WaitingForRegularCleanup || AnyCombatUnit())
+                EmptyBoardsTimer = default;
+            else if (!EmptyBoardsTimer.IsRunning)
+                EmptyBoardsTimer = TickTimer.CreateFromSeconds(Runner, NoUnitTimeoutSeconds);
+            else if (EmptyBoardsTimer.Expired(Runner))
+                _executor.ResolveEmptyAlphaBoards(this);
         }
 
         private void UpdateBossTimer()
@@ -2069,6 +2107,7 @@ namespace MyDefense.Battle
                 return;
 
             CurrentWave = round;
+            EmptyBoardsTimer = default;
             if (_executor == null)
                 return;
 

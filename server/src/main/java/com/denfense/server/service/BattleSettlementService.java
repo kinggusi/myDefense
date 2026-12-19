@@ -46,6 +46,12 @@ public class BattleSettlementService {
     private final QuestSettlementProcessor questSettlementProcessor;
 
     public BattleSettlementDtos.Response settle(BattleSettlementDtos.Request request) {
+        return settle(request, Set.of());
+    }
+
+    // Forfeits originate from authenticated participants, never from extra fields on the Host payload.
+    // Keep the submitted hash and replay checks unchanged; only the first stored ledger uses this override.
+    BattleSettlementDtos.Response settle(BattleSettlementDtos.Request request, Set<Integer> forfeitedSlots) {
         validateEnvelope(request);
         battleEntries.assertUsable(request.battleSessionId());
 
@@ -67,7 +73,9 @@ public class BattleSettlementService {
         BattleSessionRosterRegistry.Roster roster = validateNewSettlement(request);
         BattleSettlement settlement;
         try {
-            BattleSettlementWriter.WriteResult write = writer.create(request, roster.sessionSource());
+            BattleSettlementWriter.WriteResult write = forfeitedSlots.isEmpty()
+                    ? writer.create(request, roster.sessionSource())
+                    : writer.create(request, roster.sessionSource(), forfeitedSlots);
             if (!write.created()) {
                 validateRecoveredSettlement(write.settlement(), request);
                 return response(write.settlement(), true, request);

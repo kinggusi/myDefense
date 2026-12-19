@@ -6,6 +6,8 @@
 
 ## 0. 사용 방법
 
+> 2026-12-19 · P1-ALPHA-LOOP 후속: dev d73b49f를 feature/user-alpha-loop에 통합(eace8ac). 실제 게스트 재실행·소환·정산 및 무소환 종료 확인. 호스트 소실은 세션 만료 방식이며 권한 이전이 아니다. 원격 기기·최종 사람 인수는 대기. [통합 및 복귀 검증](test-reports/ALPHA-RECOVERY-2026-12-19.md)
+
 > 2026-12-19 사용자 지정 1~5 · P1-ALPHA-LOOP **부분 완료**: 격리 브랜치, 로비 → Battle → 로비, 행성별 기록, local/dev 2인 자동·친구 매칭과 본인 정산창. Windows 실제 두 클라이언트로 개발용 부분 패배 후 양쪽 복귀 확인. 최신 dev 전체 통합, 자연 승패·원격 기기·사람 인수는 미완료. 운영 유예는 유지. [근거 및 재현](test-reports/ALPHA-LOOP-2026-12-19.md)
 
 > 2026-12-19 · 사용자 지정 V2 보완: 보드 프리셋, 수치 출처와 DPS 구분, 공격·독성 주기, 실전 보유 신화·시작 골드 보완. EditMode 1,280/1,280, Java 610/610 + 변환 84/84, 로컬 Play 직접 검증. 원격 2인·사람 인수 대기. [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-V2.md)
@@ -514,7 +516,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P1-5-4 | jjangash | 완료 | 영구 재화 지급 Transaction 구현 |
 | P1-5-5 | jjangash | 완료 | 기존 멱등 저장을 영구 보상 중복 지급 방지까지 확장 |
 | P1-5-6 | kinggusi | 완료 | 실제 전투 종료 결과와 서버 응답 대조 테스트 — local/dev Host/Client terminal·동일 payload 멱등 재처리 PASS |
-| P1-ALPHA-LOOP | Shared | 부분 완료 | 로비 행성·기록 → 개발용 자동·초대 매칭 → 전투 → 정산·복귀. 사용자 지정 1~5번. P1-5-7 운영 매칭과 별개. |
+| P1-ALPHA-LOOP | Shared | 부분 완료 | 개발용 자동·초대 매칭 → 전투 → 정산·복귀. 호스트 생존 시 참가자 재접속, 명시적 포기·무소환 종료·호스트 만료 경로 적용. 원격 기기·사람 인수 대기. P1-5-7 운영 매칭과 별개. |
 | P1-5-7 | Shared | 부분 완료 | local/dev roster 완료. 게스트/JWT·계정 Principal·Windows 인증 UI/HTTP 구현·검증. Google/Apple 실제 연동·모바일 저장소·production 영속 matchmaking/Photon identity Adapter와 E2E는 남음. **2026-10-15 사용자 결정으로 잔여 운영 작업은 실오픈 준비 시점까지 착수 유예, 공개 서비스 전 필수 완료.** 기존 인증·운영 fail-closed 유지. 유저 Host 유지, 전용 서버는 운영 테스트 후 별도 결정 |
 
 > 8-1 보상 정책 구현 메모: 행성별 80 Wave를 기준으로 `highestClearedWave`(마지막으로 완전히 클리어한 Wave)에 따라 패배/재클리어 Gold를 계산한다. Wave 10~80 체크포인트는 최초 1회만 Gold·Universal Piece를 지급하고, Wave 80 최초 클리어는 행성별 Diamond를 1회 지급한다. 관전자와 연결이 유지된 탈락자는 지급 대상이며, 명시적 이탈/120초 초과 미복귀는 지급하지 않는다. 보상 Balance는 `BattleReward` Excel 시트와 `battle-reward.json`으로 관리한다. Settlement 서버는 Runtime이 확정한 `abandoned` 플래그를 영속화한다. local/dev 실제 2인 terminal Summary·저장·멱등 재처리는 P1-5-6에서 완료했고, production 인증 roster와 장시간 이탈·복귀 운영 검증은 P1-5-7 및 출시 전 2PC 통합 게이트로 유지한다.

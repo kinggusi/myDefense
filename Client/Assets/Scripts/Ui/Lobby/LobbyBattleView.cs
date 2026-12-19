@@ -60,7 +60,7 @@ namespace MyDefense.Lobby
                 button.GetComponent<LobbyNeonGraphic>().UseMidnightPrimary();
                 button.GetComponentInChildren<Text>().color = new Color(.025f,.065f,.10f);
             }
-            button.onClick.AddListener(() => action());
+            button.onClick.AddListener(() => { if (button != null && button.gameObject.activeInHierarchy && button.interactable) action(); });
             return button;
         }
 
@@ -75,6 +75,25 @@ namespace MyDefense.Lobby
             Open(title, message);
             ActionButton("AlphaDismiss", "닫기", .07f, .48f, close);
             ActionButton("AlphaRetry", "다시 확인", .52f, .93f, retry, true);
+        }
+
+        public void Unregistered(string planet, Action retry, Action cancel)
+        {
+            Open(planet + "  ·  매칭 대기", "이전 매칭이 아직 남아 있습니다.\n전투가 시작되기 전에 취소할 수 있습니다.");
+            ActionButton("AlphaMatchCancel", "매칭 취소", .07f, .48f, cancel);
+            ActionButton("AlphaRetry", "다시 확인", .52f, .93f, retry, true);
+        }
+
+        public void Resume(string planet, Action resume, Action abandon)
+        {
+            Open(planet + "  ·  전투 진행 중", "연결이 끊어진 전투가 있습니다.\n하트 추가 사용 없이 이어서 플레이하세요.");
+            ActionButton("AlphaAbandon", "전투 포기", .07f, .48f, () =>
+            {
+                Open("전투를 포기할까요?", "다시 입장할 수 없으며\n이 전투의 보상을 받을 수 없습니다.");
+                ActionButton("AlphaConfirmAbandon", "포기 확정", .07f, .48f, abandon);
+                ActionButton("AlphaAbandonBack", "돌아가기", .52f, .93f, () => Resume(planet, resume, abandon), true);
+            });
+            ActionButton("AlphaResume", "재접속", .52f, .93f, resume, true);
         }
 
         public Text Waiting(string planet, Action cancel)

@@ -13,6 +13,8 @@ namespace MyDefense.Battle.Runtime
         private readonly RectTransform _root, _panel;
         private readonly Font _font;
         private readonly Text _title, _detail;
+        private readonly Text _warning;
+        private int _seconds;
         private readonly Button _primary, _secondary;
 
         internal AlphaBattleOverlay(Transform parent)
@@ -39,6 +41,13 @@ namespace MyDefense.Battle.Runtime
             _detail.color = new Color(.78f, .87f, .99f);
             _primary = MakeButton("Primary", true);
             _secondary = MakeButton("Secondary", false);
+            var banner = Rect(_root, "EmptyBoardWarning", .06f, .71f, .94f, .77f);
+            var background = banner.gameObject.AddComponent<Image>();
+            background.raycastTarget = false;
+            background.color = new Color(.14f, .04f, .015f, .90f);
+            _warning = Label(banner, "Countdown", 26, 0f, 1f);
+            _warning.color = new Color(1f, .85f, .55f);
+            banner.gameObject.SetActive(false);
         }
 
         private static RectTransform Rect(Transform parent, string name, float left, float bottom, float right, float top)
@@ -73,7 +82,19 @@ namespace MyDefense.Battle.Runtime
             return button;
         }
 
-        internal void Hide() => _root.gameObject.SetActive(false);
+        internal void Hide()
+        {
+            _panel.parent.gameObject.SetActive(false);
+            WarnNoUnits(0);
+        }
+
+        internal void WarnNoUnits(int seconds)
+        {
+            if (_seconds == seconds) return;
+            _seconds = seconds;
+            _warning.transform.parent.gameObject.SetActive(seconds > 0);
+            if (seconds > 0) _warning.text = $"유닛을 납치하세요!  {seconds}초 후 패배";
+        }
 
         internal void Show(string title, string detail, string action = null, Action click = null,
             string otherAction = null, Action otherClick = null)
@@ -84,6 +105,8 @@ namespace MyDefense.Battle.Runtime
                 events.transform.SetParent(_root.parent, false);
             }
             _root.gameObject.SetActive(true);
+            WarnNoUnits(0);
+            _panel.parent.gameObject.SetActive(true);
             _title.text = title;
             _detail.text = detail;
             var primary = (RectTransform)_primary.transform;

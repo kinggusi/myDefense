@@ -44,8 +44,48 @@ namespace MyDefense.Battle.Tests
             Assert.False(roster.CanAddUser("other"));
             Assert.True(roster.TryAdd(PlayerRef.FromIndex(3), client, out var reconnected));
             Assert.That(reconnected.PlayerSlot, Is.EqualTo(2));
+            typeof(BattlePlayerRoster).GetMethod("BlockAlphaClient", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(roster, null);
+            Assert.True(roster.Disconnect(reconnected.PlayerRef));
+            Assert.False(roster.CanAddUser(client));
+            Assert.False(roster.TryAdd(PlayerRef.FromIndex(4), client, out _));
+            Assert.False(roster.CanAddUser("other"));
             roster.Clear();
             Assert.True(roster.CanAddUser("other"));
+            Assert.True(roster.CanAddUser(client));
+        }
+
+        [TestCase(true, true, false, false, true)]
+        [TestCase(false, true, false, false, false)]
+        [TestCase(true, false, false, false, false)]
+        [TestCase(true, true, true, false, false)]
+        [TestCase(true, true, false, true, false)]
+        public void AlphaResumeRequiresActiveRegisteredClient(bool registered, bool eligible, bool settled, bool abandoned, bool allowed)
+        {
+            var check = typeof(BattleRunnerLifecycle).Assembly.GetType("MyDefense.Battle.Runtime.AlphaBattleSession")
+                .GetMethod("CanResume", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(check.Invoke(null, new object[] { registered, eligible, settled, abandoned }), Is.EqualTo(allowed));
+        }
+
+        [TestCase(true, false, 1L, true)]
+        [TestCase(true, true, 1L, false)]
+        [TestCase(false, false, 1L, false)]
+        [TestCase(true, false, 0L, false)]
+        public void AlphaIdleTimeoutOnlyCountsDeployedAliens(bool occupied, bool injector, long id, bool counts)
+        {
+            var check = typeof(BattleWaveStateAuthority).GetMethod("IsCombatUnit", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(check.Invoke(null, new object[] { occupied, injector, id }), Is.EqualTo(counts));
+        }
+
+        [TestCase(120f, 0)]
+        [TestCase(30.1f, 0)]
+        [TestCase(30f, 30)]
+        [TestCase(.1f, 1)]
+        [TestCase(0f, 0)]
+        public void AlphaIdleWarningOnlyInFinalThirtySeconds(float remaining, int seconds)
+        {
+            var check = typeof(BattleWaveStateAuthority).GetMethod("NoUnitWarningSeconds", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(check.Invoke(null, new object[] { remaining }), Is.EqualTo(seconds));
         }
 
         [TestCase("same", "WAITING", 1, true)]

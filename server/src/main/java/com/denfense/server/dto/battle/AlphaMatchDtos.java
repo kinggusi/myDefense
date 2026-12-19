@@ -16,5 +16,6 @@ public final class AlphaMatchDtos {
     }
 
     public record Response(UUID requestId, Status status, String mapId, String code, String battleSessionId,
-                           Role role, long userId, String hostPlayerId, String clientPlayerId) {}
+                           Role role, long userId, String hostPlayerId, String clientPlayerId,
+                           boolean registered, boolean canReconnect, boolean settled, boolean clientAbandoned) {}
 }

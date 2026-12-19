@@ -37,6 +37,8 @@ namespace MyDefense.Battle.Runtime
                 _pendingUserIds.Remove(userId);
                 if (_roster.TryAdd(player, userId, out BattlePlayerIdentity identity))
                     _playerJoined?.Invoke(identity);
+                else if (runner.IsServer && _roster.AlphaClientAbandoned && player != runner.LocalPlayer)
+                    runner.Disconnect(player, null); // A handshake may have started before the forfeit.
             }
         }
 

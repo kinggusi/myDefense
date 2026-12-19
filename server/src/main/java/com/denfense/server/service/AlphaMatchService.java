@@ -23,6 +23,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AlphaMatchService {
     private static final long JOIN_MS = Duration.ofMinutes(3).toMillis();
+    private static final long HOST_TIMEOUT_MS = Duration.ofSeconds(120).toMillis();
     private static final long REPLAY_MS = Duration.ofMinutes(10).toMillis();
     private static final int CAPACITY = 2048;
     private final Map<UUID, Ticket> tickets = new LinkedHashMap<>();
@@ -32,6 +33,7 @@ public class AlphaMatchService {
     private final BattleSessionRosterAuthorityAdapter rosters;
     private final BattleEntryAttackSnapshotService catalog;
     private final BattleSettlementService settlements;
+    private final BattleSettlementLookup ledger;
 
     // Reserve the entire Alpha namespace even after restart or in-memory ticket expiry.
     public static void rejectLegacySession(String sessionId) {
@@ -52,8 +54,7 @@ public class AlphaMatchService {
             if (!previous.request.equals(request)) throw new BusinessException(ErrorCode.BATTLE_REQUEST_CONFLICT);
             return previous.response();
         }
-        if (tickets.size() >= CAPACITY || tickets.values().stream()
-                .anyMatch(t -> t.userId == caller.userId() && !t.room.closed && !t.room.released.contains(t.role))) {
+        if (tickets.size() >= CAPACITY || tickets.values().stream().anyMatch(t -> t.occupies(caller.userId()))) {
             throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
         }
         var planet = progression.getProgress(caller.username()).planets().stream()
@@ -87,6 +88,34 @@ public class AlphaMatchService {
         return owned(caller, id).response();
     }
 
+    public synchronized Response active(AccountPrincipal caller) {
+        purge(System.currentTimeMillis());
+        return tickets.values().stream().filter(t -> t.occupies(caller.userId())).findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND)).response();
+    }
+
+    public synchronized Response heartbeat(AccountPrincipal caller, UUID id) {
+        Ticket ticket = matched(caller, id);
+        if (ticket.role != Role.HOST) throw AuthException.forbidden();
+        Room room = ticket.room;
+        if (!room.registered || room.released.contains(Role.HOST))
+            throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
+        if (!room.closed) room.renewHost(System.currentTimeMillis());
+        return ticket.response();
+    }
+
+    public synchronized Response abandon(AccountPrincipal caller, UUID id) {
+        Ticket ticket = matched(caller, id);
+        if (ticket.role != Role.CLIENT) throw AuthException.forbidden();
+        Room room = ticket.room;
+        if (room.clientAbandoned) return ticket.response();
+        if (!room.registered || room.closed || room.released.contains(Role.CLIENT))
+            throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
+        room.clientAbandoned = true;
+        room.released.add(Role.CLIENT);
+        return ticket.response();
+    }
+
     public synchronized Response cancel(AccountPrincipal caller, UUID id) {
         Ticket ticket = owned(caller, id);
         if (ticket.room.registered) throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
@@ -97,14 +126,17 @@ public class AlphaMatchService {
     public synchronized Response leave(AccountPrincipal caller, UUID id) {
         Ticket ticket = owned(caller, id);
         if (!ticket.room.registered) return cancel(caller, id);
-        // Release only this account's queue slot. Do not refund, retire the peer or revoke settlement.
-        ticket.room.released.add(ticket.role);
+        // A live registration ends via settlement, host expiry or explicit client abandonment.
+        // Replaying leave for a closed ticket must never release a newer match.
+        if (!ticket.room.closed) throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
         return ticket.response();
     }
 
     public synchronized RegisterResponse ready(AccountPrincipal caller, UUID id, RegisterRequest body) {
         var ticket = matched(caller, id);
         Room room = ticket.room;
+        if (room.closed || room.released.contains(ticket.role))
+            throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
         var canonical = new RegisterRequest(room.session, room.mapId, versions.getBalanceVersion(),
                 versions.getContentHash(), List.of(new Player(1, room.host), new Player(2, room.client)));
         if (body == null || !room.session.equals(body.battleSessionId()) || !room.mapId.equals(body.mapId())
@@ -124,7 +156,9 @@ public class AlphaMatchService {
                 throw failure;
             }
             room.registered = true;
-            room.deadline = System.currentTimeMillis() + BattleSessionRosterRegistry.ROSTER_TTL_MILLIS;
+            long now = System.currentTimeMillis();
+            room.rosterDeadline = now + BattleSessionRosterRegistry.ROSTER_TTL_MILLIS;
+            room.renewHost(now);
         }
         return new RegisterResponse(room.session, "REGISTERED", 2);
     }
@@ -141,7 +175,17 @@ public class AlphaMatchService {
         Room room = hostRoom(caller, id);
         if (!room.registered || body == null || !room.session.equals(body.battleSessionId())
                 || !room.mapId.equals(body.mapId())) throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
-        var result = settlements.settle(body);
+        BattleSettlementDtos.Response result;
+        try {
+            result = settlements.settle(body, room.clientAbandoned ? Set.of(2) : Set.of());
+        } catch (RuntimeException failure) {
+            // The writer commits separately from the grant. A persisted result may only be replayed,
+            // never re-opened for a new vote, disconnect timeout or a retroactive forfeit.
+            if (!room.closed && ledger.bySession(room.session) != null)
+                room.close(Status.MATCHED, System.currentTimeMillis());
+            throw failure;
+        }
+        room.settled = true;
         if (!room.closed) room.close(Status.MATCHED, System.currentTimeMillis());
         return new BattleSettlementDtos.Response(result.battleSessionId(), result.status(), result.alreadyProcessed(),
                 result.rewards().stream().filter(r -> r.userId() == caller.userId()).toList());
@@ -183,9 +227,14 @@ public class AlphaMatchService {
     }
 
     private record Ticket(Request request, long userId, Role role, Room room) {
+        boolean occupies(long accountId) {
+            return userId == accountId && !room.closed && !room.released.contains(role);
+        }
+
         Response response() {
             return new Response(request.requestId(), room.status, room.mapId, room.code,
-                    room.session, role, userId, room.host, room.client);
+                    room.session, role, userId, room.host, room.client, room.registered,
+                    room.registered && role == Role.CLIENT && occupies(userId), room.settled, room.clientAbandoned);
         }
     }
 
@@ -199,13 +248,20 @@ public class AlphaMatchService {
         String client = "";
         Status status = Status.WAITING;
         boolean registered;
+        boolean clientAbandoned;
+        boolean settled;
         boolean closed;
+        long rosterDeadline;
         long deadline;
 
         Room(String mapId, String code, String host) {
             this.mapId = mapId;
             this.code = code;
             this.host = host;
+        }
+
+        void renewHost(long now) {
+            deadline = Math.min(rosterDeadline, now + HOST_TIMEOUT_MS);
         }
 
         void close(Status status, long now) {

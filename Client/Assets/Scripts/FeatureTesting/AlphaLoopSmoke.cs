@@ -85,6 +85,9 @@ namespace MyDefense.FeatureTesting
             var start = Time.realtimeSinceStartup;
             bool guest = false, queue = false, entered = false, wave = false, leaving = false;
             bool partialDefeat = Environment.GetCommandLineArgs().Contains("-alphaPartialDefeat");
+            bool drop = Environment.GetCommandLineArgs().Contains("-alphaDrop");
+            bool resume = Environment.GetCommandLineArgs().Contains("-alphaResume");
+            bool restored = false, warned = false;
             string invite = Environment.GetEnvironmentVariable("MYDEFENSE_SMOKE_INVITE");
             bool create = invite == "CREATE";
             bool join = MyDefense.Lobby.AlphaLobbyContract.ValidCode(invite);
@@ -96,7 +99,7 @@ namespace MyDefense.FeatureTesting
             int observedWave = 0;
             var wait = new WaitForSecondsRealtime(.4f);
             float logTime = 0;
-            while (Time.realtimeSinceStartup - start < 175)
+            while (Time.realtimeSinceStartup - start < 235)
             {
                 yield return wait;
                 var scene = SceneManager.GetActiveScene().name;
@@ -118,7 +121,20 @@ namespace MyDefense.FeatureTesting
                             observedWave = authority.CurrentWave;
                             Debug.Log("[AlphaSmoke] wave " + observedWave);
                         }
-                        if (partialDefeat && !triggered && authority.MatchState == MyDefense.Shared.Contracts.MatchState.RUNNING)
+                        if (!warned && authority.GetNoUnitWarningSeconds() > 0)
+                        {
+                            warned = true;
+                            Debug.Log("[AlphaSmoke] empty warning " + authority.GetNoUnitWarningSeconds());
+                        }
+                        if ((drop || resume) && !restored && authority.Alpha?.IsRegistered == true && !authority.HasStateAuthority)
+                        {
+                            if (drop && summons == 0 && Press(FindButton("Kidnap"))) summons++;
+                            if (!authority.IsBoardOccupied(2, 0)) continue;
+                            Debug.Log($"[AlphaSmoke] slot2 alien={authority.GetBoardAlienId(2, 0)} spent={authority.GetInGameGoldSpentForPlayerSlot(2)}");
+                            if (drop) { Application.Quit(0); yield break; }
+                            restored = true;
+                        }
+                        if (partialDefeat && (!resume || restored) && !triggered && authority.MatchState == MyDefense.Shared.Contracts.MatchState.RUNNING)
                         {
                             if (summons < 5 && Time.realtimeSinceStartup >= nextSummon && Press(FindButton("Kidnap")))
                             {
@@ -126,6 +142,7 @@ namespace MyDefense.FeatureTesting
                                 nextSummon = Time.realtimeSinceStartup + 1.5f;
                             }
                             if (authority.HasStateAuthority && observedWave >= 2
+                                && authority.IsBoardOccupied(2, 1)
                                 && authority.TryForceDevelopmentPartialSettlementFailure(out _))
                             {
                                 triggered = true;
@@ -166,6 +183,11 @@ namespace MyDefense.FeatureTesting
                 var login = FindFirstObjectByType<AuthStartupView>();
                 if (login) { if (!guest) guest = Press(login.startButton); continue; }
                 if (!AuthSession.Instance || !AuthSession.Instance.IsAuthenticated || !AuthSession.Instance.User.isGuest) continue;
+                if (resume)
+                {
+                    if (!queue) queue = Press(FindButton("AlphaResume"));
+                    continue;
+                }
                 if (!create && !join)
                 {
                     if (!queue) queue = Press(FindButton("MidnightBattleUnavailable"));
