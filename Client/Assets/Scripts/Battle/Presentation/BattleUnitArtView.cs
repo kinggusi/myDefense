@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using MyDefense.Battle.Combat;
 using UnityEngine;
 
 namespace MyDefense.Battle.Presentation
@@ -25,18 +26,23 @@ namespace MyDefense.Battle.Presentation
         private readonly SpriteRenderer[] _ribbonEnds = new SpriteRenderer[3];
         private SpriteRenderer _handGlow;
         private Sprite _handMagic;
-        private readonly Dictionary<ulong, Vector3> _flights = new();
-        private readonly HashSet<ulong> _observedShots = new();
-        private readonly Dictionary<ulong, int> _shotOrdinals = new();
+        private readonly Dictionary<ulong, (Vector3 position, int doll)> _flights = new();
         private float _shotTime = -100f;
+        private float _returnStarted = float.NegativeInfinity;
+        private Vector3 _returnFrom;
         private Vector3 _aim;
         private BattleArtFacing _facing;
         private bool _mirror;
+        private int _shotPattern;
+        private bool _strongShot;
+        private float _idlePhase;
         private bool _released;
         private Texture2D _shadowTexture;
         private Sprite _shadowSprite;
         private SpriteRenderer _shadow;
         private float _previewDim=1;
+        private Transform _tileParent;
+        private Mesh _tileMesh;
         public bool TryGetBodyBounds(out Bounds bounds){if(_body==null||!IsArtworkActive){bounds=default;return false;}bounds=_body.Bounds;return true;}
         public GameObject CreateRenderGhost()
         {
@@ -55,8 +61,26 @@ namespace MyDefense.Battle.Presentation
         public bool IsArtworkActive => !_released && _stage != null;
         public int ObservedShotOrdinal { get; private set; }
         public uint ShotGeneration { get; private set; }
-        public Vector3 Foot => transform.position + (_profile != null ? _profile.footOffset : -Vector3.up * .735f);
-        private static Quaternion ArtRotation => Quaternion.Euler(25f, 0f, 0f);
+        public Vector3 Foot
+        {
+            get
+            {
+                Vector3 foot = transform.position + (_profile != null ? _profile.footOffset : -Vector3.up * .735f);
+                Transform parent = transform.parent;
+                if (_tileParent != parent)
+                {
+                    _tileParent = parent;
+                    _tileMesh = parent != null && parent.name.StartsWith("Tile_", System.StringComparison.Ordinal)
+                        && parent.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                }
+                // Spawned units and moved units both stand on the painted tile surface.
+                if (parent != null && _tileMesh != null)
+                    foot.y = parent.TransformPoint(Vector3.up * _tileMesh.bounds.max.y).y + .010f
+                        + (_profile != null ? _profile.footOffset.y + .735f : 0f);
+                return foot;
+            }
+        }
+        private static Quaternion ArtRotation => BattleSpriteGeometry.ViewRotation;
 
         public bool Configure(BattleUnitArtCatalog catalog, BattleUnitVisual kind, bool darkBold)
             => ConfigureInternal(catalog, kind, darkBold, null);
@@ -72,6 +96,8 @@ namespace MyDefense.Battle.Presentation
             _released = false;
             _catalog = catalog; _kind = kind; _darkBold = darkBold;
             _profile = profile;
+            long instanceKey = GetComponent<UnitData>()?.serverId ?? GetInstanceID();
+            _idlePhase = (instanceKey % 97) * 2.39996f;
             BoundSpecId = GetComponent<UnitData>()?.specId ?? 0L;
             _stage = new GameObject("Battle unit artwork").transform;
             _stage.SetParent(transform, false);
@@ -97,6 +123,7 @@ namespace MyDefense.Battle.Presentation
                         line.sharedMaterial = _stringMaterial; line.positionCount = _curve.Length;
                         line.useWorldSpace = true; line.numCapVertices = 3; line.numCornerVertices = 2;
                         line.sortingOrder = layer + 1;
+                        line.enabled = false;
                         _strings[i, layer] = line;
                     }
                 }
@@ -105,41 +132,49 @@ namespace MyDefense.Battle.Presentation
             return true;
         }
 
-        public void ObserveShot(ulong projectileId, Vector3 target)
+        internal void AnimateShot(ulong projectileId, Vector3 target, bool showDollFlight, int pattern, bool special)
         {
-            ReserveShot(projectileId);
-            if (!_observedShots.Add(projectileId)) return;
             _shotTime = Time.time; _aim = target;
+            _shotPattern = pattern;
+            _strongShot = special;
             Vector3 delta = target - Foot;
             _facing = Mathf.Abs(delta.x) > Mathf.Abs(delta.z) * .65f ? BattleArtFacing.Side
                 : delta.z > 0f ? BattleArtFacing.Rear : BattleArtFacing.Front;
             _mirror = _facing == BattleArtFacing.Side && delta.x < 0f;
-            if (_kind >= BattleUnitVisual.Puppeteer1) _flights[projectileId] = EmissionPoint;
+            if (showDollFlight && _kind >= BattleUnitVisual.Puppeteer1)
+                _flights[projectileId] = (EmissionPoint, _kind == BattleUnitVisual.Puppeteer1 ? pattern % 3 : 0);
         }
 
-        public BattleUnitArtShot CaptureShot(ulong projectileId)
-            => new(_catalog, _kind, _darkBold, BoundSpecId, Foot, transform.position + Vector3.up, ReserveShot(projectileId), ShotGeneration, _profile);
+        public BattleUnitArtShot CaptureShot(BattleProjectileNetworkState state)
+            => CaptureShot(state.RuntimeProjectileId, state.IsUnitSpecial,
+                state.AttackerAlienSpecId > 0 ? (int)state.UnitShotPattern : -1);
+
+        public BattleUnitArtShot CaptureShot(ulong projectileId, bool isSpecial = false, int pattern = -1)
+            => new(_catalog, _kind, _darkBold, BoundSpecId, Foot, transform.position + Vector3.up,
+                ++ObservedShotOrdinal, ShotGeneration, _profile, isSpecial, projectileId, pattern);
 
         public void ResetShotHistory()
         {
             // IDs restart at 1 in a new Runner session. Invalidate old optional
             // source references as well, so late cleanup cannot end a new flight.
             ShotGeneration++;
-            _flights.Clear(); _observedShots.Clear(); _shotOrdinals.Clear();
+            _flights.Clear();
             ObservedShotOrdinal = 0; _shotTime = -100f;
             _facing = BattleArtFacing.Front; _mirror = false;
-        }
-
-        private int ReserveShot(ulong projectileId)
-        {
-            if (!_shotOrdinals.TryGetValue(projectileId, out int ordinal))
-            { ordinal = ++ObservedShotOrdinal; _shotOrdinals.Add(projectileId, ordinal); }
-            return ordinal;
+            _returnStarted = float.NegativeInfinity;
         }
 
         public void EndFlight(ulong projectileId) => _flights.Remove(projectileId);
+        public void ReturnDollFrom(Vector3 impact)
+        {
+            if (_kind != BattleUnitVisual.Puppeteer2) return;
+            _returnFrom = impact;
+            _returnStarted = Time.time;
+        }
         public void UpdateFlight(ulong projectileId, Vector3 point)
-        { if (_flights.ContainsKey(projectileId)) _flights[projectileId] = point; }
+        {
+            if (_flights.TryGetValue(projectileId, out var flight)) _flights[projectileId] = (point, flight.doll);
+        }
 
         public Vector3 EmissionPoint
         {
@@ -152,7 +187,7 @@ namespace MyDefense.Battle.Presentation
                     : new Vector3(.23f, .56f, -.045f);
                 if (_facing == BattleArtFacing.Rear) local.z = .065f;
                 if (_mirror) local.x = -local.x;
-                return Foot + ArtRotation * (local * 1.6f);
+                return Foot + ArtRotation * (local * 1.46f);
             }
         }
 
@@ -165,8 +200,11 @@ namespace MyDefense.Battle.Presentation
                 : visual == BattleUnitVisual.Diad ? new Vector3(.05f, .54f, -.065f) : new Vector3(.23f, .56f, -.045f);
             if (rear) local.z = .065f;
             if (side && delta.x < 0f) local.x = -local.x;
-            return foot + ArtRotation * (local * 1.6f);
+            return foot + ArtRotation * (local * 1.46f);
         }
+
+        internal static Vector3 DollRestOffset(BattleUnitVisual kind, int index)
+            => new Vector3((index - (kind == BattleUnitVisual.Puppeteer1 ? 1 : 0)) * .36f, .055f, -.31f);
 
         private void LateUpdate()
         {
@@ -180,51 +218,113 @@ namespace MyDefense.Battle.Presentation
             float recoverEnd = attackEnd + (_profile != null ? _profile.recoverSeconds : .18f);
             BattleArtPose pose = age < windup ? BattleArtPose.Windup : age < attackEnd ? BattleArtPose.Attack
                 : age < recoverEnd ? BattleArtPose.Recover : BattleArtPose.Idle;
+            BattleArtPose previous = pose == BattleArtPose.Idle ? BattleArtPose.Recover : (BattleArtPose)((int)pose - 1);
+            float sinceChange = age - (pose == BattleArtPose.Idle ? recoverEnd : pose == BattleArtPose.Recover ? attackEnd :
+                pose == BattleArtPose.Attack ? windup : 0f);
+            float blend = 1f - Mathf.SmoothStep(0f, 1f, sinceChange / .045f);
+            float wind = age < windup ? Mathf.SmoothStep(0f, 1f, age / windup)
+                : 1f - Mathf.SmoothStep(0f, 1f, (age - windup) / .052f);
+            float release = age < windup ? 0 : Mathf.SmoothStep(0f, 1f, (age - windup) / .052f)
+                * (1f - Mathf.SmoothStep(0f, 1f, (age - windup - .052f) / Mathf.Max(.01f, recoverEnd - windup - .052f)));
+            float breath = Mathf.Sin(Time.time * 2.7f + _idlePhase);
+            Vector4 motion;
+            float reach = _strongShot ? 1.35f : 1f;
+            switch (_kind)
+            {
+                case BattleUnitVisual.Diad:
+                    float swing = ((_shotPattern & 1) == 0 ? 1f : -1f) * reach;
+                    motion = new Vector4((release * .082f - wind * .034f) * swing, .016f * breath,
+                        swing * (release * .10f - wind * .048f), 0f);
+                    break;
+                case BattleUnitVisual.Mecharon:
+                    motion = new Vector4((wind * .016f - release * .080f) * reach, -release * .072f,
+                        release * .032f, 0f);
+                    break;
+                case BattleUnitVisual.Puppeteer1:
+                    float hand = ((_shotPattern & 1) == 0 ? 1f : -1f);
+                    motion = new Vector4(hand * (release * .040f - wind * .018f), .009f * breath + wind * .022f,
+                        hand * (release * .095f - wind * .060f), 0f);
+                    break;
+                default: // The returning doll pulls the controller into a single longer cast.
+                    motion = new Vector4(reach * (release * .064f - wind * .028f), .009f * breath + wind * .032f,
+                        release * .074f - wind * .056f, 0f);
+                    break;
+            }
+            // A pristine idle or a freshly reset session has no recovery image to blend from.
+            if (age > recoverEnd + .045f || age < 0f) blend = 0f;
             Show(_body, _profile != null ? _profile.Body : _catalog.Unit(_kind), pose, _facing, Foot,
-                _profile != null ? _profile.worldHeight : (_kind == BattleUnitVisual.Mecharon ? .85f : .90f) * 1.6f, _mirror);
+                _profile != null ? _profile.worldHeight : (_kind == BattleUnitVisual.Mecharon ? 1.24f : 1.32f), _mirror,
+                previous, blend, motion);
+            if (_handGlow != null) _handGlow.enabled = false;
             for (int i = 0; i < _dolls.Length; i++)
             {
                 if (_dolls[i] == null) continue;
                 bool flying = false;
                 Vector3 flyingPoint = _aim;
                 foreach (var flight in _flights)
-                    if ((int)(flight.Key % (ulong)(_kind == BattleUnitVisual.Puppeteer1 ? 3 : 1)) == i)
-                    { flying = true; flyingPoint = flight.Value; }
-                Vector3 at = Foot + new Vector3((i - (_kind == BattleUnitVisual.Puppeteer1 ? 1 : 0)) * .36f,
-                    .055f, -.31f);
+                    if (flight.Value.doll == i)
+                    { flying = true; flyingPoint = flight.Value.position; }
+                Vector3 at = Foot + DollRestOffset(_kind, i);
+                float returnPhase = (Time.time - _returnStarted) / .36f;
+                bool returning = !flying && _kind == BattleUnitVisual.Puppeteer2 && returnPhase >= 0f && returnPhase < 1f;
+                if (returning)
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, returnPhase);
+                    at = Vector3.Lerp(_returnFrom, at, t) + Vector3.up * (.4f * Mathf.Sin(t * Mathf.PI));
+                }
                 if (flying) _dolls[i].Hide();
-                else Show(_dolls[i], _catalog.Doll, BattleArtPose.Idle, _facing, at, .455f, _mirror);
-                DrawRibbon(i, EmissionPoint, flying ? flyingPoint + Vector3.up * .15f : at + Vector3.up * .23f);
+                else Show(_dolls[i], _catalog.Doll, returning ? BattleArtPose.Recover : BattleArtPose.Idle,
+                    _facing, at, .455f, _mirror);
+                float tether = flying ? 1f : returning ? 1f - Mathf.SmoothStep(0f, 1f, returnPhase) : 0f;
+                for (int layer = 0; layer < 3; layer++) _strings[i, layer].enabled = tether > .01f;
+                _ribbonPulses[i].enabled = _ribbonEnds[i].enabled = tether > .01f;
+                if (tether > .01f)
+                    DrawRibbon(i, EmissionPoint, flying ? flyingPoint + ArtRotation * Vector3.up * .16f :
+                        at + ArtRotation * Vector3.up * .23f, tether);
             }
             if (_shadow != null)
             {
                 _shadow.color=new Color(1,1,1,_previewDim);
                 _shadow.transform.SetPositionAndRotation(Foot + Vector3.up * .003f, Quaternion.Euler(90f, 0f, 0f));
-                _shadow.transform.localScale = new Vector3(.88f, .48f, 1f);
+                _shadow.transform.localScale = _kind == BattleUnitVisual.Mecharon ? new Vector3(1.06f, .72f, 1f)
+                    : new Vector3(.88f, .59f, 1f);
             }
         }
 
-        private void Show(ArtNode node, BattleUnitPoseArt art, BattleArtPose pose,
-            BattleArtFacing facing, Vector3 position, float height, bool mirror)
+        private Sprite PoseSprite(BattleUnitPoseArt art, BattleArtPose pose, BattleArtFacing facing, float height)
         {
             var key = (art, pose, facing);
             if (!_sprites.TryGetValue(key, out Sprite sprite))
             {
                 bool register=art==_catalog.Unit(_kind)&&_kind==BattleUnitVisual.Mecharon&&(pose==BattleArtPose.Windup||pose==BattleArtPose.Recover);
                 sprite=BattleUnitPoseCache.Acquire(art,pose,facing,height,_darkBold,register,out Mesh mesh);
-                if (sprite == null) { node.Hide(); return; }
+                if (sprite == null) return null;
                 _sprites.Add(key, sprite);
                 _meshes.Add(sprite, mesh);
             }
-            node.Show(_meshes[sprite], sprite.texture, position, ArtRotation, mirror,_previewDim);
+            return sprite;
         }
 
-        private void DrawRibbon(int index, Vector3 start, Vector3 end)
+        private void Show(ArtNode node, BattleUnitPoseArt art, BattleArtPose pose,
+            BattleArtFacing facing, Vector3 position, float height, bool mirror, BattleArtPose previous = BattleArtPose.Idle,
+            float blend = 0f, Vector4 motion = default)
         {
+            Sprite sprite = PoseSprite(art, pose, facing, height);
+            if (sprite == null) { node.Hide(); return; }
+            Sprite old = blend > 0f ? PoseSprite(art, previous, facing, height) : null;
+            node.Show(_meshes[sprite], sprite.texture, position, ArtRotation, mirror, _previewDim, motion, old,
+                old != null ? _meshes[old] : null, blend);
+        }
+
+        private void DrawRibbon(int index, Vector3 start, Vector3 end, float weight)
+        {
+            Vector3 cross = Vector3.Cross(Vector3.up, end - start).normalized;
+            float slack = Mathf.Lerp(.12f, .035f, Mathf.Clamp01((end-start).magnitude / 2f));
             for (int i = 0; i < _curve.Length; i++)
             {
                 float t = (float)i / (_curve.Length - 1);
-                _curve[i] = Vector3.Lerp(start, end, t) + Vector3.up * (Mathf.Sin(t * Mathf.PI) * .22f);
+                float belly = Mathf.Sin(t * Mathf.PI);
+                _curve[i] = Vector3.Lerp(start, end, t) + belly * (cross * (.055f * Mathf.Sin(t * 5f - Time.time * 9f)) - Vector3.up * slack);
             }
             Camera camera = Camera.main;
             float pixel = camera != null && camera.orthographic
@@ -233,24 +333,27 @@ namespace MyDefense.Battle.Presentation
             {
                 LineRenderer line = _strings[index, layer];
                 line.SetPositions(_curve);
-                line.startWidth = line.endWidth = pixel * (layer == 0 ? 6.2f : layer == 1 ? 3.5f : 1.6f);
+                line.startWidth = pixel * (layer == 0 ? 3.1f : layer == 1 ? 1.8f : 1.0f);
+                line.endWidth = line.startWidth * .72f;
                 Color color = layer == 0 ? new Color(.61f, .16f, 1f, .34f)
                     : layer == 1 ? new Color(.055f, .018f, .10f, .96f) : new Color(.94f, .74f, 1f, .88f);
+                color.a *= weight * _previewDim;
                 line.startColor = line.endColor = color;
             }
             float flow = Mathf.Repeat(Time.time * .60f + index * .173f, 1f) * (_curve.Length - 1);
             int segment = Mathf.Min(_curve.Length - 2, Mathf.FloorToInt(flow));
             Vector3 spark = Vector3.Lerp(_curve[segment], _curve[segment + 1], flow - segment);
             Quaternion rotation = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
-            DrawGlyph(_ribbonPulses[index], spark, pixel * 7f, .93f, rotation);
-            DrawGlyph(_ribbonEnds[index], end, pixel * 9f, .78f, rotation);
-            if (index == 0) DrawGlyph(_handGlow, start, pixel * 12f, .86f, rotation);
+            DrawGlyph(_ribbonPulses[index], spark, pixel * 4f, .75f * weight * _previewDim, rotation);
+            DrawGlyph(_ribbonEnds[index], end, pixel * 5f, .66f * weight * _previewDim, rotation);
+            _handGlow.enabled = true;
+            DrawGlyph(_handGlow, start, pixel * 6f, .76f * weight * _previewDim, rotation);
         }
 
         private SpriteRenderer CreateGlyph(string name)
         {
             var glyph = new GameObject(name).AddComponent<SpriteRenderer>();
-            glyph.transform.SetParent(_stage, false); glyph.sprite = _handMagic; glyph.sortingOrder = 4;
+            glyph.transform.SetParent(_stage, false); glyph.sprite = _handMagic; glyph.sortingOrder = 4; glyph.enabled=false;
             return glyph;
         }
 
@@ -270,7 +373,7 @@ namespace MyDefense.Battle.Presentation
             for (int x = 0; x < 32; x++)
             {
                 float radius = new Vector2((x - 15.5f) / 15.5f, (y - 15.5f) / 15.5f).magnitude;
-                pixels[y * 32 + x] = new Color32(8, 7, 17, (byte)(Mathf.Pow(Mathf.Clamp01(1f - radius), 1.5f) * 110f));
+                pixels[y * 32 + x] = new Color32(5, 12, 22, (byte)((1f - Mathf.SmoothStep(0f, 1f, radius)) * 173f));
             }
             _shadowTexture.SetPixels32(pixels); _shadowTexture.Apply();
             _shadowSprite = Sprite.Create(_shadowTexture, new Rect(0, 0, 32, 32), Vector2.one * .5f, 32f);
@@ -309,10 +412,25 @@ namespace MyDefense.Battle.Presentation
                 _renderer.sharedMaterial = material;
             }
             public void Hide() => _renderer.enabled = false;
-            public void Show(Mesh mesh, Texture texture, Vector3 position, Quaternion rotation, bool mirror,float dim)
+            public void Show(Mesh mesh, Texture texture, Vector3 position, Quaternion rotation, bool mirror, float dim,
+                Vector4 motion, Sprite old, Mesh oldMesh, float blend)
             {
                 _filter.sharedMesh = mesh;
-                _properties.SetTexture("_MainTex", texture);_properties.SetFloat("_PresentationDim",dim); _renderer.SetPropertyBlock(_properties);
+                _properties.SetTexture("_MainTex", texture);
+                _properties.SetFloat("_PresentationDim",dim);
+                _properties.SetVector("_PoseMotion", motion);
+                _properties.SetFloat("_PreviousWeight", old != null ? blend : 0f);
+                if (old != null)
+                {
+                    Texture2D from = old.texture;
+                    Rect rect = old.rect;
+                    _properties.SetTexture("_PreviousTex", from);
+                    _properties.SetVector("_PreviousRect", new Vector4(rect.x / from.width, rect.y / from.height, rect.width / from.width, rect.height / from.height));
+                    Bounds current = mesh.bounds, prior = oldMesh.bounds;
+                    float ratio = prior.size.x / current.size.x;
+                    _properties.SetVector("_PreviousGeometry", new Vector4(ratio - 1f, prior.min.x - current.min.x * ratio, 0f, 0f));
+                }
+                _renderer.SetPropertyBlock(_properties);
                 _renderer.transform.SetPositionAndRotation(position, rotation);
                 _renderer.transform.localScale = new Vector3(mirror ? -1f : 1f, 1f, 1f);
                 _renderer.enabled = true;

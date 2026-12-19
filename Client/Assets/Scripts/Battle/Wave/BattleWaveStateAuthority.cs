@@ -46,20 +46,15 @@ namespace MyDefense.Battle
         private const byte MutationStateSealed = 4;
 
         /// <summary>
-        /// Inherited DNA remains active at every grade. Unlock eligibility governs
-        /// acquisition, never activation of an already-owned Alien's DNA.
+        /// An Alien on the board expresses its inherited DNA at every grade.
         /// </summary>
-        public static BattleMutationState ResolveMythicMutationState(long alienId, string inheritedMutation)
-        {
-            if (string.IsNullOrWhiteSpace(inheritedMutation) || inheritedMutation == "NONE") return BattleMutationState.NONE;
-            return BattleMutationState.ACTIVE;
-        }
+        public static BattleMutationState ResolveAlienMutationState(string mutation)
+            => string.IsNullOrWhiteSpace(mutation) || string.Equals(mutation, "NONE", StringComparison.OrdinalIgnoreCase)
+                ? BattleMutationState.NONE : BattleMutationState.ACTIVE;
 
-        public static bool CanApplyInjectorToTarget(byte grade, BattleMutationState mutationState, bool mythicEligible)
-        {
-            return grade <= 4 && (mutationState == BattleMutationState.NONE || mutationState == BattleMutationState.ACTIVE
+        public static bool CanApplyInjectorToTarget(byte grade, BattleMutationState mutationState)
+            => grade <= 4 && (mutationState == BattleMutationState.NONE || mutationState == BattleMutationState.ACTIVE
                 || mutationState == BattleMutationState.PENDING || mutationState == BattleMutationState.SEALED);
-        }
 
         public static bool AllowsKidnapInMatch(MyDefense.Shared.Contracts.MatchState state)
             => state == MyDefense.Shared.Contracts.MatchState.RUNNING;
@@ -407,8 +402,12 @@ namespace MyDefense.Battle
         public byte GetBoardMutationState(int playerSlot, int slotIndex)
         {
             if (!IsValidBoardIndex(slotIndex)) return MutationStateNone;
-            return playerSlot == 1 ? Player1BoardMutationStates[slotIndex]
+            byte state = playerSlot == 1 ? Player1BoardMutationStates[slotIndex]
                 : playerSlot == 2 ? Player2BoardMutationStates[slotIndex] : MutationStateNone;
+            // A rejoined player can still carry DNA written with the previous lifecycle.
+            return state == MutationStatePending || state == MutationStateSealed
+                ? (byte)ResolveAlienMutationState(GetBoardMutationType(playerSlot, slotIndex))
+                : state;
         }
 
         public bool IsBoardMutationSealed(int playerSlot, int slotIndex)
@@ -426,7 +425,8 @@ namespace MyDefense.Battle
             initialActivation = false;
             cost = 0;
             if (_executor == null || !IsValidBoardIndex(slotIndex) || !IsBoardOccupied(playerSlot, slotIndex)
-                || IsBoardInjector(playerSlot, slotIndex) || GetBoardGrade(playerSlot, slotIndex) != 4)
+                || IsBoardInjector(playerSlot, slotIndex) || GetBoardGrade(playerSlot, slotIndex) != 4
+                || GetBoardAlienId(playerSlot, slotIndex) <= 0)
                 return false;
 
             byte state = GetBoardMutationState(playerSlot, slotIndex);
@@ -595,6 +595,10 @@ namespace MyDefense.Battle
             return Mathf.Max(0, Mathf.CeilToInt(BossTimer.RemainingTime(Runner) ?? 0f));
         }
 
+        // Check again on receipt, including RPCs sent before the terminal transition.
+        private bool CanProcessBoardCommand => HasStateAuthority && _executor != null
+            && MatchState == MatchState.RUNNING && _executor.MatchState == MatchState.RUNNING;
+
         public bool IsPlayerActionAllowed(LaneType lane)
         {
             if (Alpha != null && (!Alpha.IsRegistered || !AllowsKidnapInMatch(MatchState))) return false;
@@ -602,8 +606,8 @@ namespace MyDefense.Battle
                 return false;
             return lane switch
             {
-                LaneType.Player1Lane => Player1BattleState != PlayerBattleState.ELIMINATED,
-                LaneType.Player2Lane => Player2BattleState != PlayerBattleState.ELIMINATED,
+                LaneType.Player1Lane => Player1BattleState == PlayerBattleState.ACTIVE,
+                LaneType.Player2Lane => Player2BattleState == PlayerBattleState.ACTIVE,
                 _ => false
             };
         }
@@ -844,7 +848,7 @@ namespace MyDefense.Battle
 
         private void ApplyMergeOrSwap(int playerSlot, int sourceSlotIndex, int targetSlotIndex)
         {
-            if (!IsValidBoardIndex(sourceSlotIndex) || !IsValidBoardIndex(targetSlotIndex)
+            if (!CanProcessBoardCommand || !IsValidBoardIndex(sourceSlotIndex) || !IsValidBoardIndex(targetSlotIndex)
                 || sourceSlotIndex == targetSlotIndex || IsMythicChoiceActive(playerSlot)) return;
 
             NetworkArray<NetworkBool> board = playerSlot == 1 ? Player1BoardOccupied : Player2BoardOccupied;
@@ -871,7 +875,8 @@ namespace MyDefense.Battle
 
         private void ApplyUseInjector(int playerSlot, int sourceSlotIndex, int targetSlotIndex)
         {
-            if (!IsValidBoardIndex(sourceSlotIndex) || !IsValidBoardIndex(targetSlotIndex) || sourceSlotIndex == targetSlotIndex) return;
+            if (!CanProcessBoardCommand || !IsValidBoardIndex(sourceSlotIndex)
+                || !IsValidBoardIndex(targetSlotIndex) || sourceSlotIndex == targetSlotIndex) return;
             LaneType lane = playerSlot == 1 ? LaneType.Player1Lane : playerSlot == 2 ? LaneType.Player2Lane : (LaneType)(-1);
             if (!IsPlayerActionAllowed(lane) || IsMythicChoiceActive(playerSlot)) return;
             NetworkArray<NetworkBool> board = playerSlot == 1 ? Player1BoardOccupied : Player2BoardOccupied;
@@ -881,13 +886,11 @@ namespace MyDefense.Battle
             NetworkArray<byte> mutationStates = playerSlot == 1 ? Player1BoardMutationStates : Player2BoardMutationStates;
             NetworkArray<byte> mutationRerolls = playerSlot == 1 ? Player1BoardMutationRerollCounts : Player2BoardMutationRerollCounts;
             string mutationType = mutations[sourceSlotIndex].ToString();
-            byte targetMutationState = mutationStates[targetSlotIndex];
-            bool mythicEligible = grades[targetSlotIndex] != 4
-                || (BattleMergeResultResolver.TryGetMythicMutationEligibility(alienIds[targetSlotIndex], out bool eligible) && eligible);
+            var targetMutationState = (BattleMutationState)GetBoardMutationState(playerSlot, targetSlotIndex);
             if (!board[sourceSlotIndex] || mutationStates[sourceSlotIndex] != MutationStateInjector
                 || string.IsNullOrWhiteSpace(mutationType) || !board[targetSlotIndex]
-                || alienIds[targetSlotIndex] <= 0 || grades[targetSlotIndex] > 4
-                || !CanApplyInjectorToTarget(grades[targetSlotIndex], (BattleMutationState)targetMutationState, mythicEligible)) return;
+                || alienIds[targetSlotIndex] <= 0
+                || !CanApplyInjectorToTarget(grades[targetSlotIndex], targetMutationState)) return;
             board.Set(sourceSlotIndex, false);
             alienIds.Set(sourceSlotIndex, 0);
             grades.Set(sourceSlotIndex, 0);
@@ -896,7 +899,6 @@ namespace MyDefense.Battle
             mutationRerolls.Set(sourceSlotIndex, 0);
             mutations.Set(targetSlotIndex, mutationType);
             mutationStates.Set(targetSlotIndex, MutationStateActive);
-            mutationRerolls.Set(targetSlotIndex, 0);
             RPC_MutationApplied(playerSlot, sourceSlotIndex, targetSlotIndex, mutationType);
             Debug.Log($"[Fusion] Mutation Injector applied: player={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, mutation={mutationType}.");
         }
@@ -929,7 +931,7 @@ namespace MyDefense.Battle
 
         private void ApplyMutationRequest(int playerSlot, int slotIndex)
         {
-            if (!HasStateAuthority || _executor == null || IsMythicChoiceActive(playerSlot)
+            if (!CanProcessBoardCommand || IsMythicChoiceActive(playerSlot)
                 || !TryGetMutationAction(playerSlot, slotIndex, out bool initialActivation, out int cost))
                 return;
 
@@ -970,7 +972,7 @@ namespace MyDefense.Battle
 
         private void ApplyMove(int playerSlot, int fromSlotIndex, int toSlotIndex)
         {
-            if (!IsValidBoardIndex(fromSlotIndex) || !IsValidBoardIndex(toSlotIndex)
+            if (!CanProcessBoardCommand || !IsValidBoardIndex(fromSlotIndex) || !IsValidBoardIndex(toSlotIndex)
                 || fromSlotIndex == toSlotIndex
                 || !IsPlayerActionAllowed(playerSlot == 1 ? LaneType.Player1Lane : playerSlot == 2 ? LaneType.Player2Lane : (LaneType)(-1))
                 || IsMythicChoiceActive(playerSlot))
@@ -1067,6 +1069,8 @@ namespace MyDefense.Battle
             string targetMutation = mutations[targetSlotIndex].ToString();
 
             ulong seed = (ulong)Runner.Tick.Raw ^ (ulong)(playerSlot * 397 + sourceSlotIndex * 17 + targetSlotIndex);
+            string inheritedMutation = ResolveInheritedMutation(sourceMutation, targetMutation, seed);
+            byte inheritedState = (byte)ResolveAlienMutationState(inheritedMutation);
             if (grades[sourceSlotIndex] == 3)
             {
                 long[] pool = GetMythicPool(playerSlot);
@@ -1079,9 +1083,8 @@ namespace MyDefense.Battle
                 if (playerSlot == 1) Player1HasRerollPool = pool.Length >= 6;
                 else Player2HasRerollPool = pool.Length >= 6;
                 SetMythicChoice(playerSlot, targetSlotIndex, candidates);
-                mutations.Set(targetSlotIndex, ResolveInheritedMutation(sourceMutation, targetMutation, seed));
-                mutationStates.Set(targetSlotIndex, string.IsNullOrWhiteSpace(mutations[targetSlotIndex].ToString())
-                    ? MutationStateNone : MutationStateActive);
+                mutations.Set(targetSlotIndex, inheritedMutation);
+                mutationStates.Set(targetSlotIndex, inheritedState);
                 mutationRerolls.Set(targetSlotIndex, 0);
                 board.Set(sourceSlotIndex, false);
                 alienIds.Set(sourceSlotIndex, 0);
@@ -1104,10 +1107,8 @@ namespace MyDefense.Battle
             mutationRerolls.Set(sourceSlotIndex, 0);
             alienIds.Set(targetSlotIndex, resultAlienId);
             grades.Set(targetSlotIndex, resultGrade);
-            string inheritedMutation = ResolveInheritedMutation(sourceMutation, targetMutation, seed);
             mutations.Set(targetSlotIndex, inheritedMutation);
-            mutationStates.Set(targetSlotIndex, string.IsNullOrWhiteSpace(inheritedMutation)
-                ? MutationStateNone : MutationStateActive);
+            mutationStates.Set(targetSlotIndex, inheritedState);
             mutationRerolls.Set(targetSlotIndex, 0);
             RPC_BoardChanged(playerSlot, sourceSlotIndex, targetSlotIndex, true, resultAlienId, resultGrade);
             Debug.Log($"[Fusion] Merge request authorized: slot={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, alienId={alienIds[targetSlotIndex]}, grade={grades[targetSlotIndex]}.");
@@ -1143,9 +1144,16 @@ namespace MyDefense.Battle
             return TickTimer.CreateFromSeconds(Runner, timeoutSeconds);
         }
 
+        private bool CanChangeMythicChoice(int playerSlot)
+        {
+            return CanProcessBoardCommand && (playerSlot == 1
+                ? IsPlayerActionAllowed(LaneType.Player1Lane)
+                : playerSlot == 2 && IsPlayerActionAllowed(LaneType.Player2Lane));
+        }
+
         private void UpdateMythicChoiceTimers()
         {
-            if (Runner == null || !Runner.IsRunning) return;
+            if (Runner == null || !Runner.IsRunning || !CanProcessBoardCommand) return;
             if (Player1MythicChoiceActive)
             {
                 if (Player1MythicChoiceTimer.IsRunning && Player1MythicChoiceTimer.Expired(Runner))
@@ -1169,7 +1177,7 @@ namespace MyDefense.Battle
 
         private void ApplyMythicChoice(int playerSlot, int candidateIndex)
         {
-            if (!HasStateAuthority)
+            if (!CanChangeMythicChoice(playerSlot))
                 return;
             if (candidateIndex < 0 || candidateIndex >= 3) return;
             NetworkArray<long> candidates = playerSlot == 1 ? Player1MythicChoiceCandidates : Player2MythicChoiceCandidates;
@@ -1188,7 +1196,7 @@ namespace MyDefense.Battle
             alienIds.Set(targetSlot, candidates[candidateIndex]);
             grades.Set(targetSlot, 4);
             string inheritedMutation = mutations[targetSlot].ToString();
-            mutationStates.Set(targetSlot, (byte)ResolveMythicMutationState(candidates[candidateIndex], inheritedMutation));
+            mutationStates.Set(targetSlot, (byte)ResolveAlienMutationState(inheritedMutation));
             mutationRerolls.Set(targetSlot, 0);
             if (playerSlot == 1)
             {
@@ -1206,7 +1214,7 @@ namespace MyDefense.Battle
 
         private void ApplyMythicReroll(int playerSlot)
         {
-            if (!HasStateAuthority)
+            if (!CanChangeMythicChoice(playerSlot))
                 return;
             if (!BattleMergeResultResolver.TryGetMythicRerollPolicy(out int freeLimit, out int paidLimit, out int paidCost, out _)) return;
             if (!IsMythicChoiceActive(playerSlot) || !HasMythicRerollPool(playerSlot)) return;
@@ -1263,14 +1271,14 @@ namespace MyDefense.Battle
         }
 
         /// <summary>
-        /// Carries pending Mutation DNA through a merge. When both materials
+        /// Carries Mutation DNA through a merge. When both materials
         /// carry different DNA, the State Authority chooses one deterministically
         /// from the merge seed (50/50) so peers never diverge.
         /// </summary>
         public static string ResolveInheritedMutation(string sourceMutation, string targetMutation, ulong seed)
         {
-            bool hasSource = !string.IsNullOrWhiteSpace(sourceMutation);
-            bool hasTarget = !string.IsNullOrWhiteSpace(targetMutation);
+            bool hasSource = ResolveAlienMutationState(sourceMutation) == BattleMutationState.ACTIVE;
+            bool hasTarget = ResolveAlienMutationState(targetMutation) == BattleMutationState.ACTIVE;
             if (!hasSource) return hasTarget ? targetMutation : string.Empty;
             if (!hasTarget || string.Equals(sourceMutation, targetMutation, System.StringComparison.Ordinal)) return sourceMutation;
             return (seed & 1UL) == 0UL ? sourceMutation : targetMutation;
@@ -1406,6 +1414,17 @@ namespace MyDefense.Battle
 
             if (identity.PlayerSlot != 1 && identity.PlayerSlot != 2)
                 return;
+            if (!CanProcessBoardCommand)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                Debug.Log(
+                    $"[Fusion] Kidnap rejected: MatchState must be RUNNING for slot {identity.PlayerSlot}. "
+                    + $"authority={MatchState}, executor={_executor.MatchState}, "
+                    + $"gold={GetInGameGoldForPlayerSlot(identity.PlayerSlot)}, "
+                    + $"kidnapCount={GetKidnapCount(identity.PlayerSlot)}.");
+#endif
+                return;
+            }
             if (IsMythicChoiceActive(identity.PlayerSlot))
                 return;
             LaneType lane = identity.PlayerSlot == 1 ? LaneType.Player1Lane : LaneType.Player2Lane;

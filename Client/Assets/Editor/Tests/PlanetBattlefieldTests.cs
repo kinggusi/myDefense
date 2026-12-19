@@ -35,6 +35,16 @@ namespace MyDefenseGame.Editor.Tests
                 PlanetContentProfile profile = Profile(map);
                 Assert.That(profile.ValidateBattlefieldTheme(out string error), Is.True, error);
                 Assert.That(profile.BackgroundSprite, Is.Null);
+                Assert.That(AssetDatabase.GetAssetPath(profile.EnvironmentMaterial.GetTexture("_OrbitalSky")),
+                    Is.EqualTo("Assets/Art/Battle/Planets/" + map + "_Background.png"),
+                    "The area behind the HUD must use the selected planet's own environment.");
+                var skyImport = (TextureImporter)AssetImporter.GetAtPath("Assets/Art/Battle/Planets/" + map + "_Background.png");
+                foreach (string platform in new[] { "Android", "iPhone" })
+                {
+                    var settings = skyImport.GetPlatformTextureSettings(platform);
+                    Assert.That(settings.overridden && settings.maxTextureSize <= 1024, Is.True);
+                    Assert.That(settings.format, Is.EqualTo(platform == "Android" ? TextureImporterFormat.ETC2_RGB4 : TextureImporterFormat.ASTC_6x6));
+                }
                 Assert.That(profile.EnvironmentMaterial.mainTexture, Is.SameAs(profile.BattlefieldTerrain));
                 Assert.That(terrains.Add(profile.BattlefieldTerrain), Is.True, "Terrain cannot silently reuse a different planet.");
                 string terrainPath=AssetDatabase.GetAssetPath(profile.BattlefieldTerrain);

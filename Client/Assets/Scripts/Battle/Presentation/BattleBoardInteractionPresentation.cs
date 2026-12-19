@@ -118,7 +118,11 @@ namespace MyDefense.Battle.Presentation
                         if(unit==null)continue;
                         var drag=unit.GetComponent<FusionKidnapUnitDrag>();if(drag==null||drag.PlayerSlot!=player)continue;
                         var art=unit.GetComponent<BattleUnitArtView>();
-                        if(art==null||!art.TryGetBodyBounds(out Bounds body))continue;
+                        if(art==null||!art.TryGetBodyBounds(out Bounds body))
+                        {
+                            var sprite = unit.GetComponent<BattleBoardDnaSprite>();
+                            if (sprite == null || !sprite.TryGetBodyBounds(out body)) continue;
+                        }
                         Rect bounds=ScreenRect(camera,body);if(!bounds.Contains(position))continue;
                         float distance=((Vector2)camera.WorldToScreenPoint(unit.transform.position)-position).sqrMagnitude;
                         if(distance<best){best=distance;_picked=drag;}
@@ -212,6 +216,8 @@ namespace MyDefense.Battle.Presentation
                 _root=(RectTransform)go.transform;_frame=go.GetComponent<BattleHudGraphic>();_frame.raycastTarget=false;
                 var text=new GameObject("Grade",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));text.transform.SetParent(go.transform,false);
                 _label=text.GetComponent<Text>();_label.font=font;_label.fontSize=12;_label.fontStyle=FontStyle.Bold;_label.alignment=TextAnchor.MiddleCenter;_label.raycastTarget=false;
+                _label.horizontalOverflow=HorizontalWrapMode.Overflow;
+                _label.verticalOverflow=VerticalWrapMode.Overflow;
                 var tr=(RectTransform)text.transform;tr.anchorMin=Vector2.zero;tr.anchorMax=Vector2.one;tr.offsetMin=tr.offsetMax=Vector2.zero;
                 var ring=new GameObject("Selected or merge tile",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));ring.transform.SetParent(parent,false);
                 _outline=(RectTransform)ring.transform;_ring=ring.GetComponent<BattleHudGraphic>();_ring.OutlineOnly=true;_ring.raycastTarget=false;
@@ -234,14 +240,17 @@ namespace MyDefense.Battle.Presentation
             {
                 Vector3 foot=root-Vector3.up*.735f;Vector3 screen=camera.WorldToScreenPoint(foot);
                 _root.gameObject.SetActive(screen.z>0&&camera.pixelRect.Contains(screen));
-                float width=grade>4?34:24;
-                Place(_root,new Rect(screen.x-width*.5f,screen.y-11,width,16));_label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);
+                Rect tile=ScreenRect(camera,new Bounds(foot,new Vector3(1.02f,.01f,1.02f)));
+                float width=Mathf.Min(grade>4?34f:24f,tile.width*.56f);
+                float height=Mathf.Clamp(tile.height*.30f,12f,16f);
+                _label.fontSize=Mathf.Clamp(Mathf.FloorToInt(height)-1,10,12);
+                Place(_root,new Rect(tile.xMin+1,tile.yMin+1,width,height));_label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);
                 _outline.gameObject.SetActive((selected||partner)&&screen.z>0);
                 _underlay.gameObject.SetActive((selected||partner)&&screen.z>0);_pill.gameObject.SetActive(partner);_inner.gameObject.SetActive(partner);
                 if(selected||partner)
                 {
-                    Bounds world=new Bounds(foot,new Vector3(1.02f,.01f,1.02f));Rect rect=ScreenRect(camera,world);Place(_outline,rect);
-                    Place(_underlay,rect);
+                    Place(_outline,tile);
+                    Place(_underlay,tile);
                     _ring.color=selected?new Color(.38f,.94f,1f):new Color(.42f,1f,.56f);
                 }
             }
@@ -267,17 +276,27 @@ namespace MyDefense.Battle.Presentation
             private readonly byte _grade;
             private readonly GameObject _ghost;
             private readonly BattleUnitArtView _art;
+            private readonly BattleBoardDnaSprite _dnaArt;
+            private readonly bool _usesDnaGhost;
             private readonly Renderer _legacy;
             private readonly MaterialPropertyBlock _original=new();
             private readonly Vector3 _origin;
-            public bool IsStale=>Drag==null||Drag.GetComponent<UnitData>() is not UnitData data||data.specId!=_species||data.grade!=FusionKidnapBoardView.GradeNameForPresentation(_grade);
+            public bool IsStale=>Drag==null||Drag.GetComponent<UnitData>() is not UnitData data||data.specId!=_species||data.grade!=FusionKidnapBoardView.GradeNameForPresentation(_grade)
+                || (_usesDnaGhost && (_dnaArt == null || !_dnaArt.ArtworkVisible));
             public RenderPreview(FusionKidnapUnitDrag drag,uint generation)
             {
                 Drag=drag;Generation=generation;SourceSlot=drag.SlotIndex;_origin=drag.transform.position;Position=_origin;
                 UnitData data=drag.GetComponent<UnitData>();_species=data==null?0:data.specId;_grade=GradeCode(data?.grade);
                 _art=drag.GetComponent<BattleUnitArtView>();
+                _dnaArt=drag.GetComponent<BattleBoardDnaSprite>();
                 _ghost=_art==null?null:_art.CreateRenderGhost();
                 if(_ghost!=null)_art.SetPreviewDim(.38f);
+                else if (_dnaArt != null && _dnaArt.ArtworkVisible)
+                {
+                    _ghost = _dnaArt.CreateDragGhost();
+                    _usesDnaGhost = _ghost != null;
+                    if (_usesDnaGhost) _dnaArt.SetPreviewDim(.38f);
+                }
                 else
                 {
                     MeshFilter source=drag.GetComponent<MeshFilter>();_legacy=drag.GetComponent<Renderer>();
@@ -294,7 +313,7 @@ namespace MyDefense.Battle.Presentation
                 }
             }
             public void Move(Vector3 position){if(_ghost!=null)_ghost.transform.position+=position-Position;Position=position;}
-            public void Dispose(){if(_art!=null)_art.SetPreviewDim(1);if(_legacy!=null&&!IsStale)_legacy.SetPropertyBlock(_original);if(_ghost!=null)_ghost.GetComponent<BattleRenderGhostLease>()?.ReleaseResources();BattleSpriteGeometry.Release(_ghost);}
+            public void Dispose(){if(_art!=null)_art.SetPreviewDim(1);if(_dnaArt!=null)_dnaArt.SetPreviewDim(1);if(_legacy!=null&&!IsStale)_legacy.SetPropertyBlock(_original);if(_ghost!=null)_ghost.GetComponent<BattleRenderGhostLease>()?.ReleaseResources();BattleSpriteGeometry.Release(_ghost);}
             private static byte GradeCode(string grade)=>grade switch{"EPIC"=>1,"UNIQUE"=>2,"LEGEND"=>3,"MYTHIC"=>4,_=>0};
         }
     }

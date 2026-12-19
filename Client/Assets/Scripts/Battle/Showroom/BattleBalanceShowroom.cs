@@ -567,7 +567,7 @@ namespace MyDefense.Battle.Showroom
             _metrics?.RegisterShot(projectile.RuntimeProjectileId, tune.generation, UnitLabel(player, tune), _measuring);
             var unit = _board.UnitAt(player, slot); var art = unit == null ? null : EnsureArtwork(unit.gameObject);
             if (art == null || !art.enabled) return;
-            var shot = art.CaptureShot(projectile.RuntimeProjectileId); _paintedShots[projectile.RuntimeProjectileId] = shot;
+            var shot = art.CaptureShot(projectile); _paintedShots[projectile.RuntimeProjectileId] = shot;
             (projectile.GetComponent<BattlePaintedProjectileView>() ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>()).Configure(projectile, art, shot);
         }
         private void Impact(BattleProjectileSpawner sender, ulong projectile, long attacker, Vector3 position)
@@ -624,13 +624,14 @@ namespace MyDefense.Battle.Showroom
                     CacheUnitPictures(unit.transform);
                 return art;
             }
-            if (_settings.previewVisual < 0)
+            var visual = (BattleUnitVisual)_settings.previewVisual;
+            if (_settings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(data.specId, out visual))
             { if (art != null) Destroy(art); return null; }
             var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
             if (catalog == null) return null;
             if (art == null) art = unit.AddComponent<BattleUnitArtView>();
-            if ((!art.IsArtworkActive || art.Profile != null || art.Visual != (BattleUnitVisual)_settings.previewVisual || art.BoundSpecId != data.specId)
-                && art.Configure(catalog, (BattleUnitVisual)_settings.previewVisual, false))
+            if ((!art.IsArtworkActive || art.Profile != null || art.Visual != visual || art.BoundSpecId != data.specId)
+                && art.Configure(catalog, visual, false))
                 CacheUnitPictures(unit.transform);
             return art;
         }

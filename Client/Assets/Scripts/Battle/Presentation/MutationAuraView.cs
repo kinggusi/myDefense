@@ -49,14 +49,10 @@ namespace MyDefense.Battle.Presentation
                 return;
 
             _elapsed += Time.deltaTime;
-            float pulse = _activeProfile.PulseAmplitude <= 0f
-                ? 0f
-                : Mathf.Sin(_elapsed * _activeProfile.PulseSpeed) * _activeProfile.PulseAmplitude;
             float bob = _activeProfile.BobAmplitude <= 0f
                 ? 0f
                 : Mathf.Sin(_elapsed * _activeProfile.BobSpeed) * _activeProfile.BobAmplitude;
             _auraRoot.localPosition = new Vector3(0f, -0.42f + bob, 0f);
-            _auraRoot.localScale = Vector3.one * (1f + pulse);
             _auraRoot.localRotation = Quaternion.Euler(
                 _activeProfile.TiltDegrees,
                 _elapsed * _activeProfile.RotationSpeed,
@@ -248,8 +244,6 @@ namespace MyDefense.Battle.Presentation
             public readonly string Marker;
             public readonly Color PrimaryColor;
             public readonly Color SecondaryColor;
-            public readonly float PulseAmplitude;
-            public readonly float PulseSpeed;
             public readonly float RotationSpeed;
             public readonly float BobAmplitude;
             public readonly float BobSpeed;
@@ -260,8 +254,6 @@ namespace MyDefense.Battle.Presentation
                 string marker,
                 Color primaryColor,
                 Color secondaryColor,
-                float pulseAmplitude,
-                float pulseSpeed,
                 float rotationSpeed,
                 float bobAmplitude,
                 float bobSpeed,
@@ -271,8 +263,6 @@ namespace MyDefense.Battle.Presentation
                 Marker = marker;
                 PrimaryColor = primaryColor;
                 SecondaryColor = secondaryColor;
-                PulseAmplitude = pulseAmplitude;
-                PulseSpeed = pulseSpeed;
                 RotationSpeed = rotationSpeed;
                 BobAmplitude = bobAmplitude;
                 BobSpeed = bobSpeed;
@@ -282,14 +272,14 @@ namespace MyDefense.Battle.Presentation
 
         private static readonly MutationVisualProfile[] Profiles =
         {
-            new("GIANT", "GIA", new Color(1f, 0.35f, 0.15f), new Color(1f, 0.72f, 0.18f), 0.10f, 2.2f, 22f, 0.01f, 1.2f),
-            new("BERSERK", "BER", new Color(0.75f, 0.05f, 0.05f), new Color(1f, 0.28f, 0.12f), 0.07f, 8.5f, 135f, 0.02f, 7f, 4f),
-            new("SWIFT", "SWI", new Color(0.1f, 0.85f, 1f), new Color(0.65f, 1f, 1f), 0.025f, 10f, 260f, 0.035f, 9f, -8f),
-            new("TOXIC", "TOX", new Color(0.25f, 1f, 0.2f), new Color(0.75f, 1f, 0.12f), 0.065f, 3.1f, 34f, 0.075f, 2.4f, 2f),
-            new("GREEDY", "GRE", new Color(1f, 0.8f, 0.05f), new Color(1f, 1f, 0.45f), 0.04f, 5f, 175f, 0.04f, 4f, 7f),
-            new("OBESE", "OBE", new Color(0.8f, 0.25f, 0.95f), new Color(1f, 0.55f, 0.9f), 0.13f, 1.7f, -28f, 0.018f, 1.4f),
-            new("FROZEN", "FRO", new Color(0.35f, 0.6f, 1f), new Color(0.75f, 0.95f, 1f), 0.018f, 1.2f, 12f, 0.008f, 1f, 12f),
-            new("BLANK", "BLK", new Color(0.55f, 0.55f, 0.55f), new Color(0.25f, 0.25f, 0.25f), 0f, 0f, 0f, 0f, 0f)
+            new("GIANT", "GIA", new Color(1f, 0.35f, 0.15f), new Color(1f, 0.72f, 0.18f), 22f, 0.01f, 1.2f),
+            new("BERSERK", "BER", new Color(0.75f, 0.05f, 0.05f), new Color(1f, 0.28f, 0.12f), 135f, 0.02f, 7f, 4f),
+            new("SWIFT", "SWI", new Color(0.1f, 0.85f, 1f), new Color(0.65f, 1f, 1f), 260f, 0.035f, 9f, -8f),
+            new("TOXIC", "TOX", new Color(0.25f, 1f, 0.2f), new Color(0.75f, 1f, 0.12f), 34f, 0.075f, 2.4f, 2f),
+            new("GREEDY", "GRE", new Color(1f, 0.8f, 0.05f), new Color(1f, 1f, 0.45f), 175f, 0.04f, 4f, 7f),
+            new("OBESE", "OBE", new Color(0.8f, 0.25f, 0.95f), new Color(1f, 0.55f, 0.9f), -28f, 0.018f, 1.4f),
+            new("FROZEN", "FRO", new Color(0.35f, 0.6f, 1f), new Color(0.75f, 0.95f, 1f), 12f, 0.008f, 1f, 12f),
+            new("BLANK", "BLK", new Color(0.55f, 0.55f, 0.55f), new Color(0.25f, 0.25f, 0.25f), 0f, 0f, 0f)
         };
     }
 }

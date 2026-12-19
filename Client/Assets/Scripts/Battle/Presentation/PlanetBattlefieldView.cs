@@ -95,6 +95,12 @@ namespace MyDefense.Battle.Presentation
                 float[] zs = { bottom - 1.1f, bottom, top, top + 1.1f };
                 FocusBounds = new Bounds(new Vector3((left + right) * .5f, .85f, (bottom + top) * .5f),
                     new Vector3(right - left + 2.2f, 1.7f, top - bottom + 2.2f));
+                if (terrain.HasProperty("_OrbitalSky") && terrain.GetTexture("_OrbitalSky") != null)
+                {
+                    terrain.SetVector("_ArenaXZ", new Vector4(FocusBounds.center.x, FocusBounds.center.z,
+                        FocusBounds.extents.x, FocusBounds.extents.z));
+                    terrain.EnableKeyword("BATTLE_ORBITAL_SKY");
+                }
                 float[] uv = { 0f, .12f, .88f, 1f };
                 for (int row = 0; row < 3; row++)
                 for (int col = 0; col < 3; col++)

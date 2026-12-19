@@ -466,10 +466,6 @@ namespace MyDefense.Battle.Showroom
 
             string mutation = DevelopmentMythicFixtureRules.Mutations[_settings.mutation];
             bool active = _settings.mutationState == 1 && mutation != DevelopmentMythicFixtureRules.NoneMutation;
-            if (active && _settings.grade != 4)
-                return Fail("Active Mutation is available on a Mythic preview.");
-            if (active && !DevelopmentMythicFixtureRules.TryNormalize(id, mutation, out _, out string reason))
-                return Fail(reason);
             if (_commonBattleMesh == null || _commonBattleMesh.sharedMesh == null
                 || _commonBattleRenderer == null || _commonBattleRenderer.sharedMaterials.Length == 0)
                 return Fail("The common Battle prefab or its mesh/material is missing.");

@@ -455,7 +455,6 @@ public class GameSession {
 
         // 전 등급 즉시 활성화. 기존 DNA도 인젝터 DNA로 교체하며 Gold는 소비하지 않는다.
         alien.setActiveMutationType(mutationType);
-        alien.setMutationRerollCount(0);
 
         // 8. boardObjects와 grid에서 Injector 제거 (공통 removeBoardObject 재사용)
         removeBoardObject(injectorId);

@@ -89,12 +89,23 @@ namespace MyDefense.Battle.Presentation
 
     public static class BattleSpriteGeometry
     {
+        // Directional sprites already contain the overhead perspective. Keep their painted plane
+        // facing the gameplay camera as the HUD, spectator or development view changes projection.
+        public static Quaternion ViewRotation
+        {
+            get
+            {
+                Camera camera = Camera.main;
+                return camera != null ? camera.transform.rotation * Quaternion.Euler(-25f, 0f, 0f) : Quaternion.Euler(25f, 0f, 0f);
+            }
+        }
         public static Mesh CreateRelief(Sprite pose)
         {
             const int segments = 12;
             int stride = segments + 1;
             var vertices = new Vector3[stride * stride];
             var uv = new Vector2[vertices.Length];
+            var poseUv = new Vector2[vertices.Length];
             var indices = new int[segments * segments * 6];
             float height = pose.rect.height / pose.pixelsPerUnit;
             for (int row = 0; row <= segments; row++)
@@ -102,6 +113,7 @@ namespace MyDefense.Battle.Presentation
             {
                 float u = (float)col / segments, v = (float)row / segments;
                 int i = row * stride + col;
+                poseUv[i] = new Vector2(u, v);
                 vertices[i] = new Vector3((u * pose.rect.width - pose.pivot.x) / pose.pixelsPerUnit,
                     (v * pose.rect.height - pose.pivot.y) / pose.pixelsPerUnit,
                     -height * .13f * Mathf.Sin(u * Mathf.PI) * Mathf.Sin(v * Mathf.PI));
@@ -117,7 +129,7 @@ namespace MyDefense.Battle.Presentation
                 indices[o++] = l + 1; indices[o++] = h; indices[o++] = h + 1;
             }
             var mesh = new Mesh { name = "Battle Artwork Relief" };
-            mesh.vertices = vertices; mesh.uv = uv; mesh.triangles = indices;
+            mesh.vertices = vertices; mesh.uv = uv; mesh.uv2 = poseUv; mesh.triangles = indices;
             mesh.RecalculateNormals(); mesh.RecalculateBounds();
             return mesh;
         }

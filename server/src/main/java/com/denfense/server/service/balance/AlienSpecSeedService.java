@@ -41,6 +41,12 @@ public class AlienSpecSeedService {
             long id = balance.alienId();
 
             if (existingIds.contains(id)) {
+                // Preserve account foreign keys and customized records when upgrading the original four Mythics.
+                if (id >= 29 && id <= 32 && "MYTHIC".equals(balance.grade())) {
+                    alienSpecRepository.renameReleasedPlaceholder(id, AlienSpec.Grade.MYTHIC,
+                            "MYTHIC " + (id - 28), "MYTHIC 등급의 강력한 왹져입니다.",
+                            balance.name(), balance.description());
+                }
                 skipped++;
                 continue;
             }

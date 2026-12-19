@@ -337,8 +337,8 @@
   },
   {
     "alienId" : 29,
-    "name" : "MYTHIC 1",
-    "description" : "MYTHIC 등급의 강력한 왹져입니다.",
+    "name" : "디아드",
+    "description" : "두 의식이 교대로 공격하며 보스에게 의식의 절단을 가합니다.",
     "grade" : "MYTHIC",
     "baseAttack" : 100,
     "baseMp" : 1000,
@@ -349,8 +349,8 @@
   },
   {
     "alienId" : 30,
-    "name" : "MYTHIC 2",
-    "description" : "MYTHIC 등급의 강력한 왹져입니다.",
+    "name" : "메카론",
+    "description" : "탑승 메카로 집중 포격하고 여러 적에게 확산 미사일을 발사합니다.",
     "grade" : "MYTHIC",
     "baseAttack" : 100,
     "baseMp" : 1000,
@@ -361,8 +361,8 @@
   },
   {
     "alienId" : 31,
-    "name" : "MYTHIC 3",
-    "description" : "MYTHIC 등급의 강력한 왹져입니다.",
+    "name" : "퍼펫티어 · 군단",
+    "description" : "인형 세 마리가 분산 공격하고 각 위치에서 동시에 폭발합니다.",
     "grade" : "MYTHIC",
     "baseAttack" : 100,
     "baseMp" : 1000,
@@ -373,8 +373,8 @@
   },
   {
     "alienId" : 32,
-    "name" : "MYTHIC 4",
-    "description" : "MYTHIC 등급의 강력한 왹져입니다.",
+    "name" : "퍼펫티어 · 귀환",
+    "description" : "인형을 던지고 회수하며 주기적으로 공중에서 폭발시킵니다.",
     "grade" : "MYTHIC",
     "baseAttack" : 100,
     "baseMp" : 1000,

@@ -34,8 +34,13 @@ namespace MyDefense.Battle.Presentation
 
         /// <summary>Current local-field socket from fixed artwork geometry, independent of LateUpdate order.</summary>
         public Vector3 ResolveHitPoint(Vector3 presentationRoot)
-            =>_released||_renderer==null?presentationRoot:new Vector3(presentationRoot.x,FootHeight,presentationRoot.z)
-                +Quaternion.Euler(25,0,0)*(Vector3.up*(_height*.52f));
+            =>_released||_renderer==null?presentationRoot:ResolveSocket(presentationRoot,_height,BattleSpriteGeometry.ViewRotation);
+
+        internal static float BodyHeight(string monsterId,float scale)
+            =>(monsterId=="ELITE_MONSTER"?1f:.78f)*Mathf.Max(.01f,scale);
+
+        internal static Vector3 ResolveSocket(Vector3 root,float height,Quaternion viewRotation)
+            =>new Vector3(root.x,FootHeight,root.z)+viewRotation*(Vector3.up*(height*.52f));
         public static Vector3 ResolveHitPoint(Transform target,Vector3 presentationRoot)
         {
             var view=target==null?null:target.GetComponent<BattleMonsterArtView>();
@@ -48,7 +53,7 @@ namespace MyDefense.Battle.Presentation
             if(atlas==null||!atlas.Available||catalog.Shader==null)return false;
             // Unity native-backed objects cannot be constructed by a MonoBehaviour field initializer.
             _properties??=new MaterialPropertyBlock();
-            ReleaseArtwork();_released=false;_state=state;_atlas=atlas;_height=(monsterId=="ELITE_MONSTER"?1f:.78f)*Mathf.Max(.01f,scale);
+            ReleaseArtwork();_released=false;_state=state;_atlas=atlas;_height=BodyHeight(monsterId,scale);
             _stat=GetComponent<MonsterStat>();_lastHp=_stat==null?0:_stat.CurrentHp;
             if(_stat!=null){_stat.OnHpChanged+=HealthChanged;_stat.OnHpInitialized+=HealthInitialized;}
             _legacy=GetComponent<Renderer>();if(_legacy!=null){_legacyEnabled=_legacy.enabled;_legacy.enabled=false;}
@@ -87,7 +92,7 @@ namespace MyDefense.Battle.Presentation
             int gait=IsDying?0:Mathf.FloorToInt(_distance)%4,index=gait*3+_direction;
             if(!_frames.TryGetValue(index,out var frame)){frame=BattlePresentationFrameCache.Acquire(_atlas,index,_height);if(frame==null)return;_frames.Add(index,frame);}
             _filter.sharedMesh=frame.Mesh;
-            _stage.SetPositionAndRotation(new Vector3(position.x,FootHeight,position.z),Quaternion.Euler(25,0,0));
+            _stage.SetPositionAndRotation(new Vector3(position.x,FootHeight,position.z),BattleSpriteGeometry.ViewRotation);
             Vector3 scale=transform.lossyScale;_stage.localScale=new Vector3((_mirror?-1:1)/Safe(scale.x),1/Safe(scale.y),1/Safe(scale.z));
             Opacity=IsDying?1-Mathf.Clamp01(now-_deathAt):Mathf.Clamp01((now-_revealAt)/.12f);
             if(IsDying&&_legacy!=null&&_legacy.sharedMaterial!=null)

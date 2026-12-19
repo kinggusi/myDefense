@@ -69,11 +69,27 @@ namespace MyDefense.Battle.Tests
             Assert.That(catalog.BossPatterns.GetByWave("WAVE_010").Count, Is.EqualTo(2));
             Assert.That(catalog.BossPatterns.GetByWave("WAVE_010")[0].PatternType, Is.EqualTo(BossPatternType.SET_PHASE));
             Assert.That(catalog.BossPatterns.GetByWave("WAVE_010")[1].PatternType, Is.EqualTo(BossPatternType.SET_MOVE_SPEED_MULTIPLIER));
-            Assert.That(catalog.Skills.All.Select(item => item.SkillId), Is.EquivalentTo(new[] { "SKILL_BASIC" }));
+            Assert.That(catalog.Skills.TryGet("SKILL_BASIC", out _), Is.True);
             Assert.That(catalog.AlienSkills.GetByAlien(1).Single().SkillId, Is.EqualTo("SKILL_BASIC"));
             Assert.That(catalog.AlienSkills.GetByAlien(48).Single().SkillId, Is.EqualTo("SKILL_BASIC"));
             Assert.That(catalog.Projectiles.All.Select(item => item.ProjectileId), Is.EquivalentTo(new[] { "PROJ_BASIC" }));
             Assert.That(catalog.SkillEffects.GetBySkill("SKILL_BASIC"), Has.Count.EqualTo(1));
+        }
+
+        [TestCase(29, "DIAD_ALTERNATE", "DIAD_SEVER", 8)]
+        [TestCase(30, "MECHARON_BARRAGE", "MECHARON_MISSILES", 7)]
+        [TestCase(31, "PUPPETEER_SWARM", "PUPPETEER_DETONATE", 10)]
+        [TestCase(32, "PUPPETEER_RETURN", "PUPPETEER_AIRBURST", 10)]
+        public void ReleasedMythicsHaveDistinctBasicAndTimedSkills(int alienId, string basic, string special, int seconds)
+        {
+            BattleBalanceCatalog catalog = ValidCatalog();
+            var links = catalog.AlienSkills.GetByAlien(alienId).OrderBy(link => link.SlotIndex).ToArray();
+            Assert.That(links.Select(link => link.SkillId), Is.EqualTo(new[] { basic, special }));
+            Assert.That(catalog.Skills.TryGet(special, out var skill), Is.True);
+            Assert.That(skill.TriggerType, Is.EqualTo(BattleSkillTriggerType.AUTO_COOLDOWN));
+            Assert.That(skill.CooldownSeconds, Is.EqualTo(seconds));
+            Assert.That(catalog.SkillEffects.GetBySkill(basic).Single().EffectType, Is.EqualTo(BattleSkillEffectType.DAMAGE));
+            Assert.That(catalog.SkillEffects.GetBySkill(special).First().EffectType, Is.EqualTo(BattleSkillEffectType.DAMAGE));
         }
 
         [Test]

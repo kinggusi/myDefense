@@ -50,9 +50,7 @@ namespace MyDefense.Battle.Presentation
         private readonly Dictionary<ulong, (BattleUnitArtShot shot, long attacker, float started)> _artShots = new();
         private readonly List<ulong> _expiredArtShots = new();
         private float _nextArtCleanup;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
         private BattleDevelopmentArtOverride _artOverride;
-#endif
         private readonly Dictionary<long,GameObject> _unitViews=new();
         private readonly List<GameObject> _visibleUnits=new();
         private readonly List<long> _staleViewKeys=new();
@@ -112,10 +110,10 @@ namespace MyDefense.Battle.Presentation
                 surface.Configure(_player1Grid, _player2Grid, artCatalog);
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            _artOverride = GetComponent<BattleDevelopmentArtOverride>() ?? gameObject.AddComponent<BattleDevelopmentArtOverride>();
             if (!UsesBalanceShowroomStats)
 #endif
                 ConnectRegisteredArtwork();
+            _artOverride = GetComponent<BattleDevelopmentArtOverride>() ?? gameObject.AddComponent<BattleDevelopmentArtOverride>();
             _authority.KidnapApplied += ApplyKidnap;
             _authority.InjectorApplied += ApplyInjector;
             _authority.MutationApplied += ApplyMutation;
@@ -220,6 +218,8 @@ namespace MyDefense.Battle.Presentation
             if (!DevelopmentOverrideActive) _artRegistry.BindBattle(unit);
         }
 
+        internal bool HasRegisteredShot(ulong projectileId) => _artShots.ContainsKey(projectileId);
+
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         // Change ownership synchronously: a shot or merge can arrive before the next Update.
         internal void OnDevelopmentArtworkChanged(bool active)
@@ -249,7 +249,7 @@ namespace MyDefense.Battle.Presentation
                 || !unit.TryGetComponent<BattleUnitArtView>(out var art)
                 || !art.IsArtworkActive || art.Profile == null || !art.Profile.useInBattle) return;
             // Snapshot at launch. Never re-resolve a potentially reused slot at impact.
-            var shot = art.CaptureShot(projectile.RuntimeProjectileId);
+            var shot = art.CaptureShot(projectile);
             if (!shot.Matches(art)) return;
             var painted = projectile.GetComponent<BattlePaintedProjectileView>()
                 ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
@@ -284,6 +284,13 @@ namespace MyDefense.Battle.Presentation
             if (tile == null) return;
             Transform unit = UnitAt(playerSlot,slotIndex);
             bool occupied = _authority.IsBoardOccupied(playerSlot, slotIndex);
+            if (occupied && unit != null &&
+                _authority.IsBoardInjector(playerSlot, slotIndex) != (unit.GetComponent<BattleInjectorCartridgeView>() != null))
+            {
+                // A consumed slot can be filled again between two received snapshots.
+                Object.Destroy(unit.gameObject);
+                return;
+            }
             // During a drag the source object is temporarily reparented to the
             // grid, so its source tile is intentionally empty. Do not create a
             // second visual while the pointer is holding the original unit.
@@ -359,6 +366,7 @@ namespace MyDefense.Battle.Presentation
             Renderer renderer = unit.GetComponent<Renderer>();
             if (renderer != null) renderer.material.color = playerSlot == 1 ? Color.cyan : Color.magenta;
             ConfigureUnitData(unit, playerSlot, slotIndex, alienId, grade);
+            if (unit.TryGetComponent(out UnitAttack attack)) attack.BindBoardAuthority(_authority);
             ApplyAttackSnapshot(unit, playerSlot, alienId);
             ApplyGradeVisual(unit.transform, grade, alienId);
             ApplyInitialActiveMutationVisual(unit);
@@ -370,38 +378,34 @@ namespace MyDefense.Battle.Presentation
 
         private void ApplyInjector(int playerSlot, int slotIndex, string mutationType)
         {
-            ApplyKidnapVisual(playerSlot, slotIndex, 0, byte.MaxValue, mutationType);
+            Transform tile = ResolveTile(GetGrid(playerSlot), slotIndex);
+            if (tile == null || tile.Find("FusionKidnapUnit") != null) return;
+            var unit = new GameObject("FusionKidnapUnit", typeof(BoxCollider), typeof(UnitData));
+            ApplyUnitTransform(unit.transform, tile);
+            unit.GetComponent<BoxCollider>().size = new Vector3(1.5f, 1.4f, 1.5f);
+            ConfigureUnitData(unit, playerSlot, slotIndex, 0, byte.MaxValue);
+            unit.AddComponent<BattleInjectorCartridgeView>().Bind(mutationType);
+            unit.AddComponent<FusionKidnapUnitDrag>().Initialize(this, _authority, playerSlot, slotIndex);
+            RegisterUnit(unit, playerSlot, slotIndex);
         }
 
         private void ApplyMutation(int playerSlot, int sourceSlotIndex, int targetSlotIndex, string mutationType)
         {
             Transform grid = playerSlot == 1 ? _player1Grid : _player2Grid;
             Transform source = ResolveTile(grid, sourceSlotIndex);
-            if (source != null && source.Find("FusionKidnapUnit") != null) Object.Destroy(source.Find("FusionKidnapUnit").gameObject);
-            Transform target = ResolveTile(grid, targetSlotIndex);
-            if (target != null && target.Find("FusionKidnapUnit") != null)
+            Transform cartridge = source != null ? source.Find("FusionKidnapUnit") : null;
+            if (cartridge != null && cartridge.GetComponent<BattleInjectorCartridgeView>() != null)
             {
-                GameObject targetUnit = target.Find("FusionKidnapUnit").gameObject;
-                SyncUnitRuntimeState(targetUnit, playerSlot, targetSlotIndex, _authority.GetBoardAlienId(playerSlot, targetSlotIndex));
+                Interaction?.Acknowledge(cartridge.gameObject, playerSlot, sourceSlotIndex, targetSlotIndex);
+                Object.Destroy(cartridge.gameObject);
             }
-        }
-
-        private void ApplyKidnapVisual(int playerSlot, int slotIndex, long alienId, byte grade, string mutationType)
-        {
-            Transform grid = playerSlot == 1 ? _player1Grid : _player2Grid;
-            Transform tile = ResolveTile(grid, slotIndex);
-            if (tile == null || tile.Find("FusionKidnapUnit") != null) return;
-            GameObject unit = CreateUnitVisual(playerSlot, slotIndex, alienId, grade);
-            unit.name = "FusionKidnapUnit";
-            unit.transform.SetParent(tile, false);
-            ApplyUnitTransform(unit.transform, tile);
-            Renderer renderer = unit.GetComponent<Renderer>();
-            if (renderer != null) renderer.material.color = new Color(1f, 0.55f, 0.1f);
-            ConfigureUnitData(unit, playerSlot, slotIndex, alienId, grade);
-            ApplyMutationVisual(unit, mutationType);
-            FusionKidnapUnitDrag drag = unit.AddComponent<FusionKidnapUnitDrag>();
-            drag.Initialize(this, _authority, playerSlot, slotIndex);
-            RegisterUnit(unit,playerSlot,slotIndex);
+            Transform target = ResolveTile(grid, targetSlotIndex);
+            if (target == null) return;
+            Transform targetUnit = target.Find("FusionKidnapUnit");
+            if (targetUnit != null)
+                SyncUnitRuntimeState(targetUnit.gameObject, playerSlot, targetSlotIndex, _authority.GetBoardAlienId(playerSlot, targetSlotIndex));
+            // Presentation of the approved RPC only. Snapshot reconciliation never replays consumption.
+            BattleDnaTransfer.Play(transform, source, target, targetUnit, mutationType);
         }
 
         private static void ApplyMutationVisual(GameObject unit, string mutationType)
@@ -575,7 +579,8 @@ namespace MyDefense.Battle.Presentation
                 StringComparison.Ordinal);
             if (activeMutationChanged)
                 ApplyMutationVisual(unit, data.activeMutationType);
-            if (snapshotChanged)
+            bool authorityChanged = unit.TryGetComponent(out UnitAttack attack) && attack.BindBoardAuthority(_authority);
+            if (snapshotChanged || authorityChanged)
             {
                 ApplyAttackSnapshot(unit, playerSlot, alienId);
                 UnitViewChanged?.Invoke(unit);

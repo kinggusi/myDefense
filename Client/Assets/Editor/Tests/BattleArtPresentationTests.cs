@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Reflection;
 using MyDefense.Battle.Combat;
+using MyDefense.Battle.Balance;
+using MyDefense.Battle.Balance.Canonical;
 using MyDefense.Battle.Presentation;
 using MyDefense.Battle.Runtime;
 using MyDefense.Shared.Contracts;
@@ -13,6 +15,209 @@ namespace MyDefenseGame.Editor.Tests
 {
     public sealed class BattleArtPresentationTests
     {
+        [Test]
+        public void RegisteredSwarmLaunchesFromEachDollAndRetainsTheControllersHandAnchor()
+        {
+            var profile = ScriptableObject.CreateInstance<UnitPresentationProfile>();
+            try
+            {
+                profile.animationArchetype = BattleUnitVisual.Puppeteer1;
+                profile.sideMuzzle = Vector3.up * 3f;
+                Vector3 foot = Vector3.forward;
+                Vector3 target = foot + Vector3.right;
+                for (int i = 0; i < 3; ++i)
+                {
+                    var shot = new BattleUnitArtShot(Catalog(), BattleUnitVisual.Puppeteer1, true,
+                        31, foot, foot, i + 1, 1, profile, pattern: i);
+                    var expected = foot + new Vector3((i - 1) * .36f, .22f, -.31f);
+                    Assert.That(Vector3.Distance(shot.ResolveEmissionPoint(target), expected), Is.LessThan(.0001f));
+                    Assert.That(Vector3.Distance(profile.Muzzle(foot, target), expected), Is.GreaterThan(1f));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(profile); }
+        }
+
+        [Test]
+        public void RegisteredPuppetRejectsOutOfBoundsDollFrames()
+        {
+            var catalog = UnityEngine.Object.Instantiate(Catalog());
+            var profile = ScriptableObject.CreateInstance<UnitPresentationProfile>();
+            try
+            {
+                profile.alienSpecId = 31;
+                profile.presentationKey = "puppeteer-test";
+                profile.animationArchetype = BattleUnitVisual.Puppeteer1;
+                profile.fallbackCatalog = catalog;
+                Assert.That(profile.IsValid(true, out _), Is.True);
+                var serialized = new SerializedObject(catalog);
+                var frame = serialized.FindProperty("_doll._poses.Array.data[0]._frames.Array.data[1]");
+                frame.rectIntValue = new RectInt(-1, 0, 24, 24);
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(profile.IsValid(true, out string reason), Is.False);
+                Assert.That(reason, Does.Contain("Doll"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(profile);
+                UnityEngine.Object.DestroyImmediate(catalog);
+            }
+        }
+
+        [Test]
+        public void RegisteredProfileKeepsCameraRelativeMuzzleAndSpecialShotArt()
+        {
+            var unit = NewVisualUnit(29);
+            var profile = ScriptableObject.CreateInstance<UnitPresentationProfile>();
+            Camera camera = Camera.main;
+            GameObject temporaryCamera = null;
+            if (camera == null)
+            {
+                temporaryCamera = new GameObject("Presentation test camera") { tag = "MainCamera" };
+                camera = temporaryCamera.AddComponent<Camera>();
+            }
+            Quaternion originalRotation = camera.transform.rotation;
+            Sprite projectile = null, expected = null;
+            try
+            {
+                camera.transform.rotation = Quaternion.Euler(70f, 12f, 0f);
+                profile.alienSpecId = 29;
+                profile.presentationKey = "diad-test";
+                profile.animationArchetype = BattleUnitVisual.Diad;
+                profile.fallbackCatalog = Catalog();
+                profile.useCustomEffects = true;
+                profile.effects = profile.fallbackCatalog.Effects(BattleUnitVisual.Mecharon);
+                profile.sideMuzzle = new Vector3(.52f, .31f, .18f);
+                var view = unit.AddComponent<BattleUnitArtView>();
+                Assert.That(view.Configure(profile, true), Is.True);
+                var shot = view.CaptureShot(37, isSpecial: true, pattern: 2);
+                Assert.That(shot.Matches(view), Is.True);
+                Assert.That(shot.Pattern, Is.EqualTo(2));
+                Assert.That(shot.IsSpecial, Is.True);
+                Assert.That(shot.Effects, Is.SameAs(profile.effects));
+                Vector3 expectedMuzzle = view.Foot + camera.transform.rotation
+                    * Quaternion.Euler(-25f, 0f, 0f) * profile.sideMuzzle;
+                Assert.That(Vector3.Distance(shot.ResolveEmissionPoint(view.Foot + Vector3.right), expectedMuzzle), Is.LessThan(.0001f));
+                projectile = shot.CreateProjectileSprite();
+                expected = profile.effects.Create(3);
+                Assert.That(projectile.texture, Is.SameAs(expected.texture));
+                Assert.That(projectile.rect, Is.EqualTo(expected.rect));
+            }
+            finally
+            {
+                camera.transform.rotation = originalRotation;
+                if (temporaryCamera != null) UnityEngine.Object.DestroyImmediate(temporaryCamera);
+                if (projectile != null) UnityEngine.Object.DestroyImmediate(projectile);
+                if (expected != null) UnityEngine.Object.DestroyImmediate(expected);
+                unit.GetComponent<BattleUnitArtView>()?.ReleaseArtwork();
+                UnityEngine.Object.DestroyImmediate(unit);
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
+        [Test]
+        public void LateJoinUsesAuthorityPatternDespiteDifferentPriorShots()
+        {
+            var left = NewVisualUnit(29);
+            var right = NewVisualUnit(29);
+            try
+            {
+                var host = left.AddComponent<BattleUnitArtView>();
+                var proxy = right.AddComponent<BattleUnitArtView>();
+                Assert.That(host.Configure(Catalog(), BattleUnitVisual.Diad, true), Is.True);
+                Assert.That(proxy.Configure(Catalog(), BattleUnitVisual.Diad, true), Is.True);
+                host.CaptureShot(13, true, 0);
+                for (int pattern = 0; pattern < 2; pattern++)
+                {
+                    var hostShot = host.CaptureShot((ulong)(14 + pattern), false, pattern);
+                    var proxyShot = proxy.CaptureShot((ulong)(14 + pattern), false, pattern);
+                    Assert.That(hostShot.Ordinal, Is.Not.EqualTo(proxyShot.Ordinal));
+                    var a = hostShot.CreateProjectileSprite();
+                    var b = proxyShot.CreateProjectileSprite();
+                    try { Assert.That(a.rect, Is.EqualTo(b.rect)); }
+                    finally { UnityEngine.Object.DestroyImmediate(a); UnityEngine.Object.DestroyImmediate(b); }
+                }
+            }
+            finally
+            {
+                left.GetComponent<BattleUnitArtView>()?.ReleaseArtwork();
+                right.GetComponent<BattleUnitArtView>()?.ReleaseArtwork();
+                UnityEngine.Object.DestroyImmediate(left);
+                UnityEngine.Object.DestroyImmediate(right);
+            }
+        }
+
+        [Test]
+        public void LongDollSessionRetainsOnlyFlightsInProgressAndIgnoresLateRenderAfterImpact()
+        {
+            var unit = NewVisualUnit(32);
+            try
+            {
+                var view = unit.AddComponent<BattleUnitArtView>();
+                Assert.That(view.Configure(Catalog(), BattleUnitVisual.Puppeteer2, true), Is.True);
+                var flights = (System.Collections.IDictionary)typeof(BattleUnitArtView)
+                    .GetField("_flights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
+                for (ulong id = 1; id <= 4096; id++)
+                {
+                    var stamp = view.CaptureShot(id);
+                    var rendererCopy = stamp;
+                    if ((id & 1) == 0) stamp.EndFlight(view); // Despawn precedes the hit RPC on this peer.
+                    stamp.Observe(view, Vector3.forward);
+                    stamp.EndFlight(view);
+                    rendererCopy.Observe(view, Vector3.back);
+                }
+                Assert.That(view.ObservedShotOrdinal, Is.EqualTo(4096));
+                Assert.That(flights.Count, Is.Zero);
+                Assert.That(typeof(BattleUnitArtView).GetField("_aim", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view),
+                    Is.EqualTo(Vector3.forward));
+            }
+            finally
+            {
+                unit.GetComponent<BattleUnitArtView>()?.ReleaseArtwork();
+                UnityEngine.Object.DestroyImmediate(unit);
+            }
+        }
+
+        [TestCase(29, BattleUnitVisual.Diad, "DIAD_ALTERNATE", "DIAD_SEVER", 1, 1f, 8f, 1, 1.8f, 2f, 0f, 0f)]
+        [TestCase(30, BattleUnitVisual.Mecharon, "MECHARON_BARRAGE", "MECHARON_MISSILES", 1, 1f, 7f, 3, .8f, 1f, 1.15f, .4f)]
+        [TestCase(31, BattleUnitVisual.Puppeteer1, "PUPPETEER_SWARM", "PUPPETEER_DETONATE", 3, .5f, 10f, 3, 1f, 1f, .9f, .5f)]
+        [TestCase(32, BattleUnitVisual.Puppeteer2, "PUPPETEER_RETURN", "PUPPETEER_AIRBURST", 1, 1f, 10f, 1, 1.4f, 1f, 1.5f, .8f)]
+        public void CanonicalMythicSpellsUseExistingAttackAndKeepMutationOnBasicOnly(int species, BattleUnitVisual visual,
+            string basicId, string specialId, int basicTargets, float basicCoefficient, float cooldown, int specialTargets,
+            float direct, float boss, float radius, float splash)
+        {
+            var canonical = CanonicalBalanceLoader.Load(new StreamingAssetsCanonicalBalanceFileSource(),
+                new ExistingMonsterPrefabRuntimeMapping());
+            Assert.That(CanonicalBattleAlienIdProvider.TryCreate(out var ids, out string error), Is.True, error);
+            var provider = CanonicalCompositeBattleBalanceProvider.Load(canonical, new ResourcesBattleBalanceTextSource(), ids);
+            Assert.That(provider.IsValid, Is.True, string.Join("\n", provider.ValidationErrors));
+            Assert.That(BattleUnitArtCatalog.TryGetCanonicalVisual(species, out var actual), Is.True);
+            Assert.That(actual, Is.EqualTo(visual));
+            Assert.That(Catalog().Available(actual, true), Is.True);
+            Assert.That(BattleUnitSkillCast.TryLoad(provider.Catalog, species, 0, out var basic), Is.True);
+            Assert.That(BattleUnitSkillCast.TryLoad(provider.Catalog, species, 1, out var special), Is.True);
+            Assert.That(basic.Skill.SkillId, Is.EqualTo(basicId));
+            Assert.That(basic.Skill.MaxTargetCount, Is.EqualTo(basicTargets));
+            Assert.That(special.Skill.SkillId, Is.EqualTo(specialId));
+            Assert.That(special.Skill.MaxTargetCount, Is.EqualTo(specialTargets));
+            Assert.That(special.Skill.CooldownSeconds, Is.EqualTo(cooldown));
+            var source = AlienAttackSnapshot.FromCalculatedStats(77, 137, 2, 3.85f, "GREEDY");
+            Assert.That(basic.TargetRange(source), Is.EqualTo(3.85f), "Canonical cast range must preserve the upgraded basic attack reach.");
+            Assert.That(3.75f, Is.LessThan(basic.TargetRange(source)));
+            Assert.That(special.TargetRange(source), Is.EqualTo(special.Skill.CastRange));
+            source.GoldPerHit = 5;
+            var first = basic.ForProjectile(source);
+            var second = special.ForProjectile(source);
+            Assert.That(first.GoldPerHit, Is.EqualTo(5));
+            Assert.That(first.Damage, Is.EqualTo(source.Damage * basicCoefficient).Within(.001f));
+            Assert.That(second.AttackerServerId, Is.EqualTo(source.AttackerServerId));
+            Assert.That(second.Damage, Is.EqualTo(source.Damage * direct).Within(.001f));
+            Assert.That(second.BossDamageMultiplier, Is.EqualTo(boss));
+            Assert.That(second.SplashRadius, Is.EqualTo(radius));
+            Assert.That(second.Damage * second.SplashDamageMultiplier, Is.EqualTo(source.Damage * splash).Within(.001f));
+            Assert.That(second.GoldPerHit, Is.Zero);
+            Assert.That(second.ActiveMutationType, Is.EqualTo("NONE"));
+        }
+
         [Test]
         public void AllOriginalAndDarkBoldUnitPosesUseCoveragePreservingMinificationWithoutChangingEffects()
         {
@@ -82,7 +287,7 @@ namespace MyDefenseGame.Editor.Tests
                 Quaternion rotation = root.transform.rotation;
                 view = root.AddComponent<BattleUnitArtView>();
                 Assert.That(view.Configure(Catalog(), visual, true), Is.True);
-                view.ObserveShot(41, new Vector3(-2f, 0f, 6f));
+                view.CaptureShot(41).Observe(view, new Vector3(-2f, 0f, 6f));
                 Invoke(view, "LateUpdate");
                 Assert.That(JsonUtility.ToJson(data), Is.EqualTo(identity));
                 var applied = (AlienAttackSnapshot)typeof(UnitAttack).GetField("attackSnapshot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(attack);
@@ -261,7 +466,7 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(shot.Visual, Is.EqualTo(BattleUnitVisual.Diad), "The projectile retains its old cosmetic identity.");
                 BattleProjectileSpawner sender = senderObject.AddComponent<BattleProjectileSpawner>();
                 int count = UnityEngine.Object.FindObjectsByType<BattleArtImpact>(FindObjectsSortMode.None).Length;
-                InvokeWith(controller, "ObserveHit", sender, 999UL, data.serverId, Vector3.one);
+                InvokeWith(controller, "ObserveHit", sender, 999UL, data.serverId, 0L, false, Vector3.one, false);
                 Assert.That(controller.SkippedUnstampedImpacts, Is.EqualTo(1));
                 Assert.That(controller.ObservedImpacts, Is.Zero);
                 Assert.That(UnityEngine.Object.FindObjectsByType<BattleArtImpact>(FindObjectsSortMode.None).Length, Is.EqualTo(count),
@@ -317,28 +522,80 @@ namespace MyDefenseGame.Editor.Tests
             }
         }
 
-        [Test]
-        public void PuppetControlPulsesAndContactsReuseOneOwnedHandMagicSpriteAcrossFrames()
+        [TestCase(BattleUnitVisual.Puppeteer1)]
+        [TestCase(BattleUnitVisual.Puppeteer2)]
+        public void PuppetControlOnlyConnectsTheAttackingDollAndEndsAfterRecovery(BattleUnitVisual kind)
         {
             var source = NewVisualUnit(29);
             BattleUnitArtView view = source.AddComponent<BattleUnitArtView>();
             try
             {
-                Assert.That(view.Configure(Catalog(), BattleUnitVisual.Puppeteer1, true), Is.True);
+                Assert.That(view.Configure(Catalog(), kind, true), Is.True);
                 var glyphs = source.GetComponentsInChildren<SpriteRenderer>().Where(renderer => renderer.name != "Contact shadow").ToArray();
-                Assert.That(glyphs.Length, Is.EqualTo(7), "One hand, three flowing pulses and three doll endpoints.");
+                Assert.That(glyphs.Length, Is.EqualTo(kind == BattleUnitVisual.Puppeteer1 ? 7 : 3));
+                var lines = source.GetComponentsInChildren<LineRenderer>();
                 Sprite handMagic = glyphs[0].sprite;
                 Assert.That(handMagic, Is.Not.Null);
                 Assert.That(glyphs.All(renderer => renderer.sprite == handMagic), Is.True);
-                for (int frame = 0; frame < 8; frame++) Invoke(view, "LateUpdate");
+                Invoke(view, "LateUpdate");
+                Assert.That(lines.Any(line => line.enabled) || glyphs.Any(glyph => glyph.enabled), Is.False);
+                var shot = view.CaptureShot(11UL, false, 1);
+                Vector3 target = view.Foot + Vector3.right * 2f;
+                shot.Observe(view, target);
+                view.UpdateFlight(11UL, target);
+                Invoke(view, "LateUpdate");
+                var active = lines.Where(line => line.enabled).ToArray();
+                Assert.That(active.Length, Is.EqualTo(3));
+                Assert.That(active[0].GetPosition(0), Is.EqualTo(view.EmissionPoint));
+                Assert.That(Vector3.Distance(active[0].GetPosition(active[0].positionCount - 1), target), Is.EqualTo(.16f).Within(.001f));
+                Assert.That(glyphs.Count(renderer => renderer.enabled), Is.EqualTo(3));
+                shot.EndFlight(view);
+                if (kind == BattleUnitVisual.Puppeteer2)
+                {
+                    view.ReturnDollFrom(target);
+                    Invoke(view, "LateUpdate");
+                    Assert.That(lines.Count(line => line.enabled), Is.EqualTo(3));
+                    typeof(BattleUnitArtView).GetField("_returnStarted", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .SetValue(view, Time.time - .40f);
+                }
+                Invoke(view, "LateUpdate");
+                Assert.That(lines.Any(line => line.enabled) || glyphs.Any(glyph => glyph.enabled), Is.False);
                 Assert.That(source.GetComponentsInChildren<SpriteRenderer>().Where(renderer => renderer.name != "Contact shadow"),
                     Is.EquivalentTo(glyphs), "No per-frame SpriteRenderer/GameObject allocation.");
-                Assert.That(glyphs.All(renderer => renderer.sprite == handMagic && renderer.color.a >= .75f), Is.True);
                 view.ReleaseArtwork();
                 Assert.That(handMagic == null, Is.True, "The shared glyph within this actor is owned and released exactly once.");
-                Assert.That(Catalog().Effects(BattleUnitVisual.Puppeteer1).Available, Is.True);
+                Assert.That(Catalog().Effects(kind).Available, Is.True);
             }
             finally { view.ReleaseArtwork(); UnityEngine.Object.DestroyImmediate(source); }
+        }
+
+        [TestCase(BattleUnitVisual.Diad)]
+        [TestCase(BattleUnitVisual.Mecharon)]
+        [TestCase(BattleUnitVisual.Puppeteer1)]
+        [TestCase(BattleUnitVisual.Puppeteer2)]
+        public void AttackPosesBlendWhileFeetRemainOnTheTileSurface(BattleUnitVisual kind)
+        {
+            var source = NewVisualUnit(29);
+            var tile = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            tile.name = "Tile_11";
+            tile.transform.localScale = new Vector3(1f, .3f, 1f);
+            source.transform.SetParent(tile.transform, true);
+            BattleUnitArtView view = source.AddComponent<BattleUnitArtView>();
+            try
+            {
+                Assert.That(view.Configure(Catalog(), kind, true), Is.True);
+                view.CaptureShot(12UL).Observe(view, view.Foot + Vector3.right);
+                typeof(BattleUnitArtView).GetField("_shotTime", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(view, Time.time - .067f);
+                Invoke(view, "LateUpdate");
+                var body = source.GetComponentsInChildren<MeshRenderer>().Single(renderer => renderer.name == "Unit");
+                var properties = new MaterialPropertyBlock();
+                body.GetPropertyBlock(properties);
+                Assert.That(properties.GetFloat("_PreviousWeight"), Is.InRange(.01f, .99f));
+                Assert.That(properties.GetVector("_PoseMotion").sqrMagnitude, Is.GreaterThan(0f));
+                Assert.That(body.transform.position.y, Is.EqualTo(tile.GetComponent<Renderer>().bounds.max.y + .010f).Within(.001f));
+            }
+            finally { view.ReleaseArtwork(); UnityEngine.Object.DestroyImmediate(tile); }
         }
 
         [Test]
@@ -358,7 +615,7 @@ namespace MyDefenseGame.Editor.Tests
                 controller.SetSelection(BattleDevelopmentArtOverride.Selection.Mixed);
                 var views = sources.Select(source => (BattleUnitArtView)InvokeWith(controller, "EnsureView", source.GetComponent<UnitData>())).ToArray();
                 BattleUnitArtShot[] before = views.Select(view => view.CaptureShot(1UL)).ToArray();
-                foreach (BattleUnitArtView view in views) view.ObserveShot(1UL, Vector3.left);
+                for (int i = 0; i < views.Length; i++) before[i].Observe(views[i], Vector3.left);
                 var launches = (System.Collections.IDictionary)typeof(BattleDevelopmentArtOverride)
                     .GetField("_shots", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(controller);
                 Type entryType = launches.GetType().GetGenericArguments()[1];
@@ -370,7 +627,7 @@ namespace MyDefenseGame.Editor.Tests
                 object delivered = typeof(BattleProjectileSpawner).GetField("_presentedHits", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sender);
                 delivered.GetType().GetMethod("Add").Invoke(delivered, new object[] { ("session-A",1UL,default(Fusion.NetworkId),7UL) });
                 object queue = typeof(BattleProjectileSpawner).GetField("_presentationHits", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sender);
-                queue.GetType().GetMethod("Enqueue").Invoke(queue, new object[] { (1UL,9L,default(Fusion.NetworkId),"session-A",7UL) });
+                queue.GetType().GetMethod("Enqueue").Invoke(queue, new[] { System.Activator.CreateInstance(queue.GetType().GetGenericArguments()[0]) });
                 Invoke(sender, "ResetPresentationSession"); // The actual Spawned/Despawned common path.
                 Assert.That(launches.Count, Is.Zero); Assert.That(pending.Count, Is.Zero);
                 Assert.That(delivered.GetType().GetProperty("Count").GetValue(delivered), Is.EqualTo(0));
@@ -379,9 +636,10 @@ namespace MyDefenseGame.Editor.Tests
                 {
                     Assert.That(views[i].IsArtworkActive, Is.True, "Reset keeps artwork resources and the unit itself.");
                     Assert.That(before[i].Matches(views[i]), Is.False, "Late old-session cleanup cannot touch the new flight with the same ID.");
-                    Assert.That(views[i].CaptureShot(1UL).Ordinal, Is.EqualTo(1));
+                    var restarted = views[i].CaptureShot(1UL);
+                    Assert.That(restarted.Ordinal, Is.EqualTo(1));
                     Vector3 target = new(9f, 0f, 6f);
-                    views[i].ObserveShot(1UL, target);
+                    restarted.Observe(views[i], target);
                     Assert.That(typeof(BattleUnitArtView).GetField("_aim", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(views[i]),
                         Is.EqualTo(target), "ID 1 is a fresh animation in the new session.");
                 }

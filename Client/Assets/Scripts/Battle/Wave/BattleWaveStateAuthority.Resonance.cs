@@ -51,7 +51,7 @@ namespace MyDefense.Battle
 
         private void ApplyResonanceUpgrade(int playerSlot, CanonicalResonanceTrack track)
         {
-            if (!HasStateAuthority || _executor == null || (playerSlot != 1 && playerSlot != 2)
+            if (!CanProcessBoardCommand || (playerSlot != 1 && playerSlot != 2)
                 || !IsSupportedResonanceTrack(track))
                 return;
 

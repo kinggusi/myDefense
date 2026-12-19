@@ -1,15 +1,15 @@
 {
   "schemaVersion" : 1,
-  "balanceVersion" : "1-e37af4a5ff9b7204",
-  "contentHash" : "e37af4a5ff9b72048fc59868a9ed3068781c96829bb2cbf3bafe346aede2ecda",
+  "balanceVersion" : "1-5301f04ed4e8faf7",
+  "contentHash" : "5301f04ed4e8faf789e1b03fc4692c68f97d1ba3733af39cf657664c02a501d3",
   "files" : [ {
     "name" : "alien-level-stat.json",
     "sha256" : "2afc3bb0d4e009c185e35cf76e56cf942e7925b288f77577eb20722b906a6f8f",
     "size" : 7394
   }, {
     "name" : "alien-spec.json",
-    "sha256" : "76d7ed0322a7bb38e8216a4d6b6332fcd8f245ec699534da00c5894cb0f6acc4",
-    "size" : 13904
+    "sha256" : "e47e7b867109c75ca83d6f14c793686a488717467c2a4096c635fab0163ece8b",
+    "size" : 14100
   }, {
     "name" : "alien-upgrade-cost.json",
     "sha256" : "744959e553ffe411dcb7ada363083a209ff3261fe30fa4e51766c4190ad4813a",

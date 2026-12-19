@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Threading.Tasks;
 using Fusion;
@@ -121,3 +122,4 @@ namespace MyDefense.Battle.Tests
         }
     }
 }
+#endif

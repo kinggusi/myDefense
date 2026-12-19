@@ -110,7 +110,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("NONE + NONE 합성은 결과 pendingMutationType이 NONE이다")
+    @DisplayName("NONE + NONE 합성은 결과 activeMutationType이 NONE이다")
     void merge_noneAndNone_yieldsNone() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.NONE, MutationType.NONE, 0, 1, 1);
@@ -123,7 +123,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("BERSERK + NONE 합성은 결과 pendingMutationType이 BERSERK이다")
+    @DisplayName("BERSERK + NONE 합성은 결과 activeMutationType이 BERSERK이다")
     void merge_berserkAndNone_yieldsBerserk() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.BERSERK, MutationType.NONE, 0, 1, 1);
@@ -136,7 +136,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("NONE + BERSERK 합성은 결과 pendingMutationType이 BERSERK이다")
+    @DisplayName("NONE + BERSERK 합성은 결과 activeMutationType이 BERSERK이다")
     void merge_noneAndBerserk_yieldsBerserk() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.NONE, MutationType.NONE, 0, 1, 1);
@@ -149,7 +149,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("SWIFT + SWIFT 합성은 결과 pendingMutationType이 SWIFT이다")
+    @DisplayName("SWIFT + SWIFT 합성은 결과 activeMutationType이 SWIFT이다")
     void merge_swiftAndSwift_yieldsSwift() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.SWIFT, MutationType.NONE, 0, 1, 1);
@@ -162,7 +162,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("BERSERK + SWIFT 합성은 결과 pendingMutationType이 BERSERK 또는 SWIFT 중 하나이다")
+    @DisplayName("BERSERK + SWIFT 합성은 결과 activeMutationType이 BERSERK 또는 SWIFT 중 하나이다")
     void merge_differentMutations_yieldsOne() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.BERSERK, MutationType.NONE, 0, 1, 1);
@@ -175,7 +175,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("BLANK(꽝) + NONE 합성은 결과 pendingMutationType이 BLANK이다")
+    @DisplayName("BLANK(꽝) + NONE 합성은 결과 activeMutationType이 BLANK이다")
     void merge_blankAndNone_yieldsBlank() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.BLANK, MutationType.NONE, 0, 1, 1);
@@ -201,7 +201,7 @@ class InGameServiceTest {
     }
 
     @Test
-    @DisplayName("합성 완료 시 결과 유닛의 위치는 target 유닛의 위치와 같고, 재료는 삭제되고 active는 NONE, reroll은 0이다")
+    @DisplayName("합성 완료 시 결과는 대상 위치와 DNA 하나를 계승하고 재변이 횟수는 0이다")
     void merge_keepsTargetPositionAndRerollCount() {
         GameSession session = sessionManager.getSession(testUser.getId());
         InGameAlien source = session.spawnAlien(normalAlienSpec, MutationType.BERSERK, MutationType.NONE, 0, 1, 1);

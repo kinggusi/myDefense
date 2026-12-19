@@ -39,7 +39,7 @@ namespace MyDefense.Battle.Presentation
                 ReleaseBattle(unit);
                 return null;
             }
-            if (art != null && art.enabled && art.IsArtworkActive && art.Profile == null)
+            if (art != null && art.enabled && art.IsArtworkActive && art.Profile == null && art.BoundSpecId == data.specId)
                 return null; // A live, explicit development override owns this view.
             if (art == null) art = unit.AddComponent<BattleUnitArtView>();
             art.enabled = true;
