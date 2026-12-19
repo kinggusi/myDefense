@@ -12,6 +12,39 @@ namespace MyDefense.Clans
         public static string RoleName(string role) => role=="LEADER"?"클랜장":role=="DEPUTY"?"부클랜장":"멤버";
         public static string ModeName(string mode) => mode=="OPEN"?"자유 가입":"승인제";
         public static bool Officer(string role) => role=="LEADER"||role=="DEPUTY";
+        public static int CodePointLength(string value)
+        {
+            int count=0;
+            for(int i=0;i<(value?.Length??0);i++,count++)
+                if(char.IsHighSurrogate(value[i])&&i+1<value.Length&&char.IsLowSurrogate(value[i+1]))i++;
+            return count;
+        }
+        public static string FormError(ClanPolicyDto policy,bool editing,string name,string description,string notice)
+        {
+            if(!ValidPolicy(policy))return "클랜 정책을 다시 확인해 주세요.";
+            if(!editing)
+            {
+                string normalized;
+                try{normalized=(name??"").Normalize(System.Text.NormalizationForm.FormKC).Trim();}
+                catch(ArgumentException){return "클랜 이름의 문자를 확인해 주세요.";}
+                int count=CodePointLength(normalized);
+                if(count<policy.nameMinimum||count>policy.nameMaximum)return $"클랜 이름은 {policy.nameMinimum}~{policy.nameMaximum}자로 입력해 주세요.";
+                for(int i=0;i<normalized.Length;i++)
+                {
+                    var category=CharUnicodeInfo.GetUnicodeCategory(normalized,i);
+                    bool letter=category>=UnicodeCategory.UppercaseLetter&&category<=UnicodeCategory.OtherLetter;
+                    bool number=category>=UnicodeCategory.DecimalDigitNumber&&category<=UnicodeCategory.OtherNumber;
+                    if(!letter&&!number&&normalized[i]!=' '&&normalized[i]!='_'&&normalized[i]!='-')return "이름에는 글자·숫자·공백·_·-만 사용할 수 있어요.";
+                    if(char.IsHighSurrogate(normalized[i]))i++;
+                }
+            }
+            if(CodePointLength(description)>policy.descriptionMaximum)return $"소개는 {policy.descriptionMaximum}자까지 입력해 주세요.";
+            if(CodePointLength(notice)>policy.noticeMaximum)return $"공지는 {policy.noticeMaximum}자까지 입력해 주세요.";
+            foreach(string value in new[]{description??"",notice??""})
+                for(int i=0;i<value.Length;i++)
+                    if(char.IsControl(value[i])||CharUnicodeInfo.GetUnicodeCategory(value,i)==UnicodeCategory.Format||value[i]=='<'||value[i]=='>')return "소개와 공지는 제어문자 없이 한 줄로 입력해 주세요.";
+            return null;
+        }
         public static bool ValidPolicy(ClanPolicyDto p) => p!=null&&p.minimumLevel>0&&p.creationGold>=0&&p.maximumMembers>1
             &&p.rejoinCooldownSeconds>=0&&p.nameMinimum>0&&p.nameMaximum>=p.nameMinimum&&p.nameMaximum<=40
             &&p.descriptionMaximum>=0&&p.descriptionMaximum<=250&&p.noticeMaximum>=0&&p.noticeMaximum<=1000;

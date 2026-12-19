@@ -71,6 +71,7 @@ public enum ErrorCode {
     QUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "퀘스트 또는 누적 보상을 찾을 수 없습니다."),
     QUEST_NOT_COMPLETED(HttpStatus.CONFLICT, "아직 완료하지 않은 퀘스트입니다."),
     QUEST_MILESTONE_LOCKED(HttpStatus.CONFLICT, "활동도가 부족해 누적 보상을 받을 수 없습니다."),
+    QUEST_BALANCE_CAP(HttpStatus.CONFLICT, "재화 보유 한도를 초과합니다. 재화를 사용한 뒤 다시 받아 주세요."),
     QUEST_REQUEST_CONFLICT(HttpStatus.CONFLICT, "동일한 퀘스트 보상 요청 ID가 충돌했습니다."),
     ACHIEVEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "업적을 찾을 수 없습니다."),
     ACHIEVEMENT_NOT_COMPLETED(HttpStatus.CONFLICT, "아직 완료하지 않은 업적입니다."),

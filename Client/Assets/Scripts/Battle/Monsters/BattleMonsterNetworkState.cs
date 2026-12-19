@@ -37,6 +37,10 @@ namespace MyDefense.Battle
         [Networked] private long MutationDotAttackerId { get; set; }
         [Networked] private NetworkString<_16> MutationDotType { get; set; }
         [Networked] private TickTimer MutationSlowTimer { get; set; }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Authority-local attribution only. Never use a recycled board slot to identify a DoT source.
+        private ulong _mutationDotProjectileId;
+#endif
 
         private MonsterStat _monsterStat;
         private BattleWaveStateAuthority _waveAuthority;
@@ -80,13 +84,27 @@ namespace MyDefense.Battle
                 MutationSlowTimer = default;
                 MutationMoveSpeedMultiplier = 1f;
             }
-            if (!MutationDotTimer.IsRunning || !MutationDotTimer.Expired(Runner) || MutationDotTicksRemaining <= 0)
-                return;
+            if (CurrentDotDeadline() == DotDeadline.Due)
+                ApplyDueDotTick();
+        }
 
+        private enum DotDeadline { Idle, Waiting, Due }
+
+        private DotDeadline CurrentDotDeadline() =>
+            ResolveDotDeadline(MutationDotTimer.IsRunning, MutationDotTimer.Expired(Runner), MutationDotTicksRemaining);
+
+        private static DotDeadline ResolveDotDeadline(bool running, bool expired, int ticksRemaining) =>
+            !running || ticksRemaining <= 0 ? DotDeadline.Idle : expired ? DotDeadline.Due : DotDeadline.Waiting;
+
+        private void ApplyDueDotTick()
+        {
             _monsterStat ??= GetComponent<MonsterStat>();
             _monsterStat?.ApplyDamage(new DamagePayload
             {
                 BattleSessionId = BattleSessionId.ToString(),
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                RuntimeProjectileId = _mutationDotProjectileId,
+#endif
                 TargetRuntimeId = RuntimeMonsterId,
                 AttackerId = MutationDotAttackerId,
                 Amount = MutationDotDamage,
@@ -106,6 +124,9 @@ namespace MyDefense.Battle
             MutationDotTimer = tickPlan.ScheduleTimer
                 ? TickTimer.CreateFromSeconds(Runner, MutationDotIntervalSeconds)
                 : default;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!tickPlan.ScheduleTimer) _mutationDotProjectileId = 0;
+#endif
         }
 
         public void ApplyMutationEffect(
@@ -115,18 +136,33 @@ namespace MyDefense.Battle
             float slowMultiplier,
             float slowDurationSeconds,
             long attackerId,
-            string mutationType)
+            string mutationType,
+            ulong sourceProjectileId = 0)
         {
             if (!HasStateAuthority || Runner == null || !Runner.IsRunning || IsDead)
                 return;
             if (dotDamage > 0f && dotTicks > 0 && dotIntervalSeconds > 0f)
             {
+                // A projectile may run before this monster on the expiry tick. Pay
+                // the old attacker's tick before replacing the single DoT payload.
+                DotDeadline deadline = CurrentDotDeadline();
+                if (deadline == DotDeadline.Due)
+                {
+                    ApplyDueDotTick();
+                    if (IsDead || _monsterStat == null || _monsterStat.IsDead) return;
+                    deadline = CurrentDotDeadline();
+                }
                 MutationDotDamage = dotDamage;
                 MutationDotTicksRemaining = dotTicks;
                 MutationDotIntervalSeconds = dotIntervalSeconds;
                 MutationDotAttackerId = attackerId;
                 MutationDotType = mutationType ?? "NONE";
-                MutationDotTimer = TickTimer.CreateFromSeconds(Runner, dotIntervalSeconds);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                _mutationDotProjectileId = sourceProjectileId;
+#endif
+                // All attackers refresh duration, never postpone a pending tick.
+                if (deadline == DotDeadline.Idle)
+                    MutationDotTimer = TickTimer.CreateFromSeconds(Runner, dotIntervalSeconds);
             }
             if (slowMultiplier > 0f && slowMultiplier < 1f && slowDurationSeconds > 0f)
             {
@@ -423,6 +459,9 @@ namespace MyDefense.Battle
             MutationDotIntervalSeconds = 0f;
             MutationDotAttackerId = 0;
             MutationDotType = "NONE";
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _mutationDotProjectileId = 0;
+#endif
             MutationSlowTimer = default;
             MutationMoveSpeedMultiplier = 1f;
         }

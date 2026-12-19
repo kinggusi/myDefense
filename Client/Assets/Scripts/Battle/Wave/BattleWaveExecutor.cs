@@ -1238,6 +1238,8 @@ namespace MyDefense.Battle
 
         private void StartConfiguredWaves()
         {
+            if (TryGetComponent<BattleRunnerLifecycle>(out var lifecycle) && lifecycle.Alpha != null && !lifecycle.Alpha.IsRegistered)
+                return;
             // Once this object is networked, only the Fusion State Authority may
             // start the wave loop.  Keep the offline/editor path available for
             // existing tests and local tooling where no runner is attached.
@@ -1299,6 +1301,19 @@ namespace MyDefense.Battle
         {
             StartConfiguredWaves();
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public bool BalanceShowroomWavesStarted => _configuredWaveExecutionStarted;
+        public bool StartBalanceShowroomWaves()
+        {
+            var authority = GetComponent<BattleWaveStateAuthority>();
+            if (authority == null || !authority.IsBalanceShowroomSession
+                || _configuredWaveExecutionStarted || _matchState != MatchState.RUNNING || _p1ValidationArmed) return false;
+            // Same canonical loop as Battle, without P1VAL's intentional one-wave restriction.
+            _autoStartOnPlay = true; _continuousWaves = true;
+            StartConfiguredWaves(); return _configuredWaveExecutionStarted;
+        }
+#endif
 
         private void Update()
         {
@@ -1374,6 +1389,8 @@ namespace MyDefense.Battle
         [ContextMenu("Start Next Wave")]
         public void StartNextWave()
         {
+            if (TryGetComponent<BattleRunnerLifecycle>(out var lifecycle) && lifecycle.Alpha != null && !lifecycle.Alpha.IsRegistered)
+                return;
             if (!HasWaveAuthority()) return;
             if (!EnsureBalanceInitialized()) return;
             if (!TryBeginNextWave()) return;

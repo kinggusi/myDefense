@@ -102,4 +102,8 @@ public final class BattleSettlementDtos {
     public record Response(String battleSessionId, String status,
                            boolean alreadyProcessed, List<Reward> rewards) {
     }
+
+    public record Receipt(String battleSessionId, long userId, String status, String mapId,
+                          String result, int finalWave, List<Reward> rewards) {
+    }
 }

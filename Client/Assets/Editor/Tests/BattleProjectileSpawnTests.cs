@@ -216,6 +216,38 @@ public sealed class BattleProjectileSpawnTests
     }
 
     [Test]
+    public void DotRefreshRetainsPendingDeadlineAndPaysExpiredTickBeforeReplacingSource()
+    {
+        var resolve = typeof(MyDefense.Battle.BattleMonsterNetworkState).GetMethod(
+            "ResolveDotDeadline", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(resolve, Is.Not.Null);
+        string Deadline(bool running, bool expired, int ticks) =>
+            resolve.Invoke(null, new object[] { running, expired, ticks }).ToString();
+
+        Assert.That(Deadline(false, false, 0), Is.EqualTo("Idle"));
+        // A refresh is independent of attacker identity and remaining duration.
+        for (int ticks = 1; ticks <= 3; ticks++)
+        {
+            Assert.That(Deadline(true, false, ticks), Is.EqualTo("Waiting"));
+            Assert.That(Deadline(true, true, ticks), Is.EqualTo("Due"));
+        }
+        Assert.That(Deadline(true, true, 0), Is.EqualTo("Idle"));
+    }
+
+    [TestCase(3, 2, true)]
+    [TestCase(1, 0, false)]
+    public void DotTickPolicy_SchedulesOneMoreIntervalOnlyWhileTicksRemain(int before, int after, bool schedule)
+    {
+        var resolve = typeof(MyDefense.Battle.BattleMonsterNetworkState).GetMethod(
+            "ResolveDotTickAfterDamage", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(resolve, Is.Not.Null);
+        object plan = resolve.Invoke(null, new object[] { false, before });
+        Assert.That(PlanValue<int>(plan, "RemainingTicks"), Is.EqualTo(after));
+        Assert.That(PlanValue<bool>(plan, "ScheduleTimer"), Is.EqualTo(schedule));
+        Assert.That(PlanValue<bool>(plan, "ClearAllEffects"), Is.False);
+    }
+
+    [Test]
     public void DotTickPolicy_LethalTickClearsRemainingTicksAndDoesNotScheduleTimer()
     {
         MethodInfo resolve = typeof(MyDefense.Battle.BattleMonsterNetworkState).GetMethod(

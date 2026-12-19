@@ -53,7 +53,7 @@ public sealed partial class ShopCatalogView
         view.scroll=viewport.gameObject.AddComponent<ScrollRect>();view.scroll.viewport=viewport;view.scroll.content=view.content;
         view.scroll.horizontal=false;view.scroll.vertical=true;view.scroll.movementType=ScrollRect.MovementType.Clamped;view.scroll.scrollSensitivity=32;
         view.rerollButton=Button(root,"AdReroll","광고 리롤",.51f,.135f,.94f,.175f);
-        view.rerollText=view.rerollButton.GetComponentInChildren<Text>();
+        view.rerollText=view.rerollButton.GetComponentInChildren<Text>(true);
         view.midnightLayout=true;
         view.EnsureMidnightLayout();
         return view;
@@ -76,7 +76,7 @@ public sealed partial class ShopCatalogView
             refreshButton.gameObject.SetActive(recoveryRefreshVisible);
             MidnightLobbyPresentation.Top((RectTransform)refreshButton.transform,.88f,.96f,250,320);
             var refreshFrame=refreshButton.GetComponent<LobbyNeonGraphic>();if(refreshFrame!=null)refreshFrame.color=new Color(1,1,1,0);
-            var refreshLabel=refreshButton.GetComponentInChildren<Text>();if(refreshLabel!=null){refreshLabel.text="↻";MidnightLobbyTheme.Typography(refreshLabel,40);refreshLabel.color=MidnightLobbyTheme.Muted;}
+            var refreshLabel=refreshButton.GetComponentInChildren<Text>(true);if(refreshLabel!=null){refreshLabel.text="↻";MidnightLobbyTheme.Typography(refreshLabel,40);refreshLabel.color=MidnightLobbyTheme.Muted;}
         }
         if(scroll!=null)
         {
@@ -84,7 +84,7 @@ public sealed partial class ShopCatalogView
             rect.offsetMin=new Vector2(0,355);rect.offsetMax=new Vector2(0,-350);
             var image=scroll.GetComponent<Image>();if(image!=null)image.color=new Color(0,0,0,.001f);
         }
-        if(rerollButton!=null&&!adInHeader){var rect=(RectTransform)rerollButton.transform;rect.anchorMin=new Vector2(.06f,0);rect.anchorMax=new Vector2(.94f,0);rect.offsetMin=new Vector2(0,232);rect.offsetMax=new Vector2(0,292);}
+        if(rerollButton!=null&&!adInHeader)rerollButton.gameObject.SetActive(false);
         var reset=transform.Find("ResetNotice");if(reset!=null)reset.gameObject.SetActive(false);
         var layout=content.GetComponent<VerticalLayoutGroup>();if(layout!=null){layout.spacing=20;layout.padding=new RectOffset(8,8,8,35);}
         if(midnightCanvas==null)midnightCanvas=GetComponentInParent<Canvas>();
@@ -106,10 +106,11 @@ public sealed partial class ShopCatalogView
         if(gachas.Length>0)
         {
             var hero=Row("GachaObservatory",890);
-            var artBox=Rect("CrystalArtworkBox",hero);Stretch(artBox,.39f,.26f,1.03f,1.16f);
+            var artBox=Rect("CrystalArtworkBox",hero);Stretch(artBox,.465f,.26f,1f,1.16f);
             EnsureHeroArtworkLayer(artBox);
-            var title=Label(hero,"HeroTitle","왹져 뽑기",120,.025f,.72f,.62f,.94f,TextAnchor.MiddleLeft);MidnightLobbyTheme.DisplayTypography(title,120);
-            Label(hero,"HeroDescription","신규 왹져 획득!\n다양한 왹져를\n만나보세요!",31,.035f,.55f,.43f,.73f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Ink;
+            var title=Label(hero,"HeroTitle","왹져 뽑기",100,.025f,.72f,.45f,.91f,TextAnchor.MiddleLeft);
+            MidnightLobbyTheme.DisplayTypography(title,100);title.resizeTextMinSize=60;
+            Label(hero,"HeroDescription","새로운 왹져를\n만나보세요!",34,.035f,.57f,.44f,.71f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Ink;
             if(ten!=null)
             {
                 var chip=Rect("DiscountBadge",hero);Stretch(chip,.015f,.205f,.30f,.265f);Frame(chip,LobbyNeonGraphic.FrameStyle.Button);
@@ -159,7 +160,7 @@ public sealed partial class ShopCatalogView
                     Frame(card,LobbyNeonGraphic.FrameStyle.Panel);card.GetComponent<LobbyNeonGraphic>().raycastTarget=true;
                     card.GetComponent<LobbyNeonGraphic>().UseMidnightAccent(new Color(.085f,.125f,.20f,.97f));
                     if(!string.IsNullOrEmpty(offer.grade))card.GetComponent<LobbyNeonGraphic>().SetGrade(offer.grade);
-                    var icon=Rect("Icon",card);Stretch(icon,.055f,.44f,.945f,.94f);
+                    var icon=Rect("Icon",card);Stretch(icon,.055f,.515f,.945f,.90f);
                     if(offer.rewardType=="DNA"||offer.rewardType=="GROWTH_CELL"||offer.rewardType=="GOLD")
                         MidnightShopIconAtlas.Place(icon,offer.rewardType=="DNA"?MidnightShopIconAtlas.Icon.Dna:offer.rewardType=="GROWTH_CELL"?MidnightShopIconAtlas.Icon.Cells:MidnightShopIconAtlas.Icon.Coin);
                     else
@@ -171,20 +172,21 @@ public sealed partial class ShopCatalogView
                     bool discounted=offer.regularPrice>offer.price;
                     string product=offer.rewardType=="GOLD"?"골드":offer.rewardType=="DNA"?"왹져DNA":offer.rewardType=="GROWTH_CELL"?"성장세포":AlienName?.Invoke(offer.alienId)??"유닛 조각";
                     if(offer.category=="DAILY")Label(card,"DailyBadge","일일",19,.06f,.90f,.94f,.98f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Muted;
-                    Label(card,"Name",$"{product}\nx{offer.rewardAmount:N0}",28,.06f,.29f,.94f,.49f);
-                    if(discounted)Label(card,"RegularPrice",$"정상가 {offer.regularPrice:N0}",20,.05f,.24f,.95f,.30f).color=MidnightLobbyTheme.Muted;
-                    if(offer.purchased||group.Key!="SUPPLY")
-                        Label(card,"Limit",offer.purchased?"구매 완료":offer.remainingPurchases<0?"":$"남은 {offer.remainingPurchases}회",20,.04f,.18f,.96f,.24f).color=MidnightLobbyTheme.Muted;
-                    var buy=Button(card,"Buy",offer.purchased?"완료":$"{offer.price:N0}",.05f,.025f,.95f,.185f);
-                    PriceButton(buy,offer.currencyType,32);
+                    Label(card,"Name",$"{product}\nx{offer.rewardAmount:N0}",28,.06f,.31f,.94f,.51f).resizeTextMinSize=17;
+                    if(discounted)Label(card,"RegularPrice",$"정상가 {offer.regularPrice:N0}",20,.05f,.25f,.95f,.31f).color=MidnightLobbyTheme.Muted;
+                    if(!offer.purchased&&group.Key!="SUPPLY"&&offer.remainingPurchases>=0)
+                        Label(card,"Limit",$"남은 {offer.remainingPurchases}회",20,.04f,.19f,.96f,.25f).color=MidnightLobbyTheme.Muted;
+                    var buy=Button(card,"Buy",offer.purchased?"구매 완료":$"{offer.price:N0}",.05f,.025f,.95f,.185f);
+                    if(offer.purchased)MidnightLobbyTheme.Typography(buy.GetComponentInChildren<Text>(true),27);
+                    else PriceButton(buy,offer.currencyType,32);
                     buy.GetComponent<LobbyNeonGraphic>().UseMidnightShopButton(LobbyNeonGraphic.ShopButtonShape.Compact);
                     buy.onClick.AddListener(()=>purchase(offer));buy.interactable=offer.CanBuy&&!busy;buyButtons.Add(buy);cards[offer.offerId]=card;
                 }
             }
         }
-        rerollText.text=catalog.adAvailable?$"광고 리롤 {catalog.rerollsRemaining}회":"광고 연결 준비 중";
+        rerollButton.gameObject.SetActive(adInHeader);
+        rerollText.text=catalog.adAvailable?$"광고 리롤 {catalog.rerollsRemaining}회":"광고 준비 중";
         rerollButton.interactable=!busy&&catalog.adAvailable&&catalog.rerollsRemaining>0;
-        if(!adInHeader){var rect=(RectTransform)rerollButton.transform;rect.anchorMin=new Vector2(.06f,0);rect.anchorMax=new Vector2(.94f,0);}
         ShowRecoveryRefresh(false);statusText.text="";RefreshMidnightStatus();ApplyMidnightSafeBottom(Mathf.Max(0,midnightSafeBottom));
     }
     private RectTransform Row(string name,float height)
@@ -212,7 +214,7 @@ public sealed partial class ShopCatalogView
     private static void AccentButton(Button button)
     {
         var frame=button.GetComponent<LobbyNeonGraphic>();if(frame!=null){frame.UseMidnightPrimary();frame.color=Color.white;}
-        var label=button.GetComponentInChildren<Text>();if(label!=null)label.color=new Color(.025f,.065f,.10f);
+        var label=button.GetComponentInChildren<Text>(true);if(label!=null)label.color=new Color(.025f,.065f,.10f);
     }
     private void RefreshMidnightStatus()
     {
@@ -225,9 +227,16 @@ public sealed partial class ShopCatalogView
     }
     private static void PriceButton(Button button,string currency,int fontSize)
     {
-        var label=button.GetComponentInChildren<Text>();MidnightLobbyTheme.Typography(label,fontSize);
-        LobbyFinalPresentation.Place(label.rectTransform,.24f,.06f,.96f,.94f);
-        var icon=Rect("CurrencyIcon",button.transform);Stretch(icon,.065f,.21f,.23f,.79f);
+        var label=button.GetComponentInChildren<Text>(true);MidnightLobbyTheme.Typography(label,fontSize);
+        // Keep the currency and actual price centered as one group, including short amounts.
+        bool gacha=fontSize==48;
+        label.resizeTextMinSize=gacha?30:18;
+        var group=button.gameObject.AddComponent<HorizontalLayoutGroup>();
+        group.childAlignment=TextAnchor.MiddleCenter;group.spacing=gacha?14:8;
+        group.childForceExpandWidth=false;group.childControlWidth=true;group.childControlHeight=true;
+        int inset=gacha?44:16;group.padding=new RectOffset(inset,inset,0,0);
+        var icon=Rect("CurrencyIcon",button.transform);icon.SetAsFirstSibling();
+        var size=icon.gameObject.AddComponent<LayoutElement>();size.minWidth=size.preferredWidth=gacha?70:38;
         MidnightIconAtlas.Place(icon,currency=="GOLD"?MidnightIconAtlas.Icon.Coin:MidnightIconAtlas.Icon.Diamond);
     }
 }

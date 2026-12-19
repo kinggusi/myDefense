@@ -141,6 +141,9 @@ namespace MyDefense.Battle.Presentation
 
         private void ContinueDrag(Vector2 screenPosition)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_authority != null && _authority.IsBalanceShowroomSession && (Camera.main == null || !Camera.main.pixelRect.Contains(screenPosition))) { CancelPointer(); return; }
+#endif
             if(_view?.Interaction!=null&&!_view.Interaction.CanManipulate(_playerSlot)){CancelPointer();return;}
             if (BattleHudPresentation.BlocksWorldInput(screenPosition)) { CancelPointer(); return; }
             if (!_dragging || Camera.main == null)
@@ -162,6 +165,9 @@ namespace MyDefense.Battle.Presentation
         private void EndDrag(Vector2 screenPosition)
         {
             if (!_dragging) return;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_authority != null && _authority.IsBalanceShowroomSession && (Camera.main == null || !Camera.main.pixelRect.Contains(screenPosition))) { CancelPointer(); return; }
+#endif
             if(_view?.Interaction!=null&&!_view.Interaction.CanManipulate(_playerSlot)){CancelPointer();return;}
             if (BattleHudPresentation.BlocksWorldInput(screenPosition))
             { CancelPointer(); return; }

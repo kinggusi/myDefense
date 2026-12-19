@@ -58,9 +58,26 @@ public sealed class LobbyMidnightUiTests
             Assert.Less(Mathf.Max(progressPlate.color.r,progressPlate.color.g,progressPlate.color.b),.1f);
             Assert.AreEqual(MidnightLobbyTheme.Ink,progressPlate.GetComponentInChildren<Text>().color);
             var battle=main.Find("MidnightBattleUnavailable").GetComponent<Button>();Assert.IsFalse(battle.interactable);Assert.AreEqual(0,battle.onClick.GetPersistentEventCount());
+            foreach (var id in new[] { "AlphaPreviousPlanet", "AlphaNextPlanet", "AlphaFriendMatch" })
+                Assert.IsFalse(main.Find(id).GetComponent<Button>().interactable, "Account progress must be validated before matching.");
             Assert.IsTrue(battle.GetComponent<LobbyNeonGraphic>().HasMidnightMainHex);Assert.AreEqual(105,battle.GetComponentInChildren<Text>().resizeTextMaxSize);
             Assert.AreEqual(120,lobby.viewObjects[2].transform.Find("MidnightTitle").GetComponent<Text>().resizeTextMaxSize);
             Assert.That(progressPlate.GetComponentInChildren<Text>().text,Does.Contain("준비 중"));
+            var background=(RectTransform)root.transform.Find("MidnightBackground");
+            var backgroundBefore=new RectSnapshot(background);
+            var fit=typeof(MidnightLobbyPresentation).GetMethod("FitShell",Private);
+            var safe=new MidnightSafeInsets(new Rect(24,60,1020,2180),1080,2340,2);
+            var tab=(RectTransform)lobby.viewObjects[2].transform;
+            Vector2 tabMin=tab.offsetMin,tabMax=tab.offsetMax,barMin=bar.offsetMin,barMax=bar.offsetMax;
+            for(int i=0;i<2;i++)fit.Invoke(skin,new object[]{safe});
+            Assert.That(Vector2.Distance(tab.offsetMin,tabMin+new Vector2(12,0)),Is.LessThan(.01f));
+            Assert.That(Vector2.Distance(tab.offsetMax,tabMax-new Vector2(18,50)),Is.LessThan(.01f));
+            Assert.That(Vector2.Distance(bar.offsetMin,barMin+new Vector2(12,-50)),Is.LessThan(.01f));
+            Assert.That(Vector2.Distance(bar.offsetMax,barMax-new Vector2(18,50)),Is.LessThan(.01f));
+            backgroundBefore.AssertUnchanged(background);
+            fit.Invoke(skin,new object[]{default(MidnightSafeInsets)});
+            Assert.That(Vector2.Distance(tab.offsetMin,tabMin)+Vector2.Distance(tab.offsetMax,tabMax),Is.LessThan(.01f));
+            Assert.That(Vector2.Distance(bar.offsetMin,barMin)+Vector2.Distance(bar.offsetMax,barMax),Is.LessThan(.01f));
         }
         finally{UnityEngine.Object.DestroyImmediate(root);}
     }
@@ -316,14 +333,14 @@ public sealed class LobbyMidnightUiTests
         }
         finally{UnityEngine.Object.DestroyImmediate(root);}
     }
-    [TestCase(1440)][TestCase(1920)][TestCase(2340)]
-    public void CompactHeaderPreservesDataCallbacksAndFitsNineDigitWallet(int height)
+    [TestCase(1080,1440)][TestCase(1080,1920)][TestCase(978,2340)][TestCase(880,2400)]
+    public void CompactHeaderPreservesDataCallbacksAndFitsNineDigitWallet(int width,int height)
     {
         var root=new GameObject("CompactHeader",typeof(RectTransform),typeof(Canvas));
         try
         {
-            root.GetComponent<Canvas>().renderMode=RenderMode.WorldSpace;((RectTransform)root.transform).sizeDelta=new Vector2(1080,height);
-            var bar=ShopCatalogView.Rect("tab_bar",root.transform);bar.sizeDelta=new Vector2(1080,116);
+            root.GetComponent<Canvas>().renderMode=RenderMode.WorldSpace;((RectTransform)root.transform).sizeDelta=new Vector2(width,height);
+            var bar=ShopCatalogView.Rect("tab_bar",root.transform);bar.sizeDelta=new Vector2(width,116);
             var profile=ShopCatalogView.Rect("LobbyProfileStatus",bar);profile.gameObject.AddComponent<LobbyNeonGraphic>();
             var owner=new GameObject("Manager",typeof(LobbyManager));owner.transform.SetParent(root.transform);var lobby=owner.GetComponent<LobbyManager>();
             lobby.text_UserName=Tmp(profile,"Name","Guest-999999");lobby.text_UserLevel=Tmp(profile,"Level","123");
@@ -346,13 +363,37 @@ public sealed class LobbyMidnightUiTests
             for(int i=0;i<3;i++)
             {
                 Assert.AreEqual("999,999,999",texts[i].text);texts[i].ForceMeshUpdate(true,true);
-                Assert.IsFalse(texts[i].isTextOverflowing,"Nine-digit wallet must fit without ellipsis.");
-                Assert.Greater(texts[i].rectTransform.rect.width,90);Assert.AreSame(texts[i],i==0?lobby.text_Heart:i==1?lobby.text_Gold:lobby.text_Diamond);
-                var hit=(RectTransform)buttons[i].transform;Assert.AreEqual(new Vector2(44,88),hit.sizeDelta);
-                Assert.AreEqual(new Vector2(44,44),((RectTransform)buttons[i].targetGraphic.transform).sizeDelta);
+                Assert.IsFalse(texts[i].isTextOverflowing||texts[i].isTextTruncated,"Nine-digit wallet must fit without ellipsis.");
+                Assert.Greater(texts[i].rectTransform.rect.width,width*.09f);Assert.AreSame(texts[i],i==0?lobby.text_Heart:i==1?lobby.text_Gold:lobby.text_Diamond);
+                var hit=(RectTransform)buttons[i].transform;
+                Assert.That(hit.rect.width,Is.InRange(53f,68f));Assert.AreEqual(88,hit.rect.height);
+                Assert.LessOrEqual(texts[i].rectTransform.offsetMax.x,-hit.rect.width-4f);
+                var visual=(RectTransform)buttons[i].targetGraphic.transform;
+                Assert.AreEqual(new Vector2(44,44),visual.rect.size);
+                Assert.That(Vector3.Distance(visual.TransformPoint(visual.rect.center),hit.TransformPoint(hit.rect.center)),Is.LessThan(.01f));
+                Assert.IsFalse(buttons[i].targetGraphic.raycastTarget);
                 Assert.IsTrue(hit.GetComponent<Image>().raycastTarget);buttons[i].onClick.Invoke();
             }
             Assert.AreEqual(3,clicks);
+        }
+        finally{UnityEngine.Object.DestroyImmediate(root);}
+    }
+    [TestCase(818)][TestCase(910)][TestCase(1050)]
+    public void BreedingGridAndOverlayFitFourColumnsWithoutStackingInsets(int width)
+    {
+        var root=new GameObject("CandidateGrid",typeof(RectTransform),typeof(GridLayoutGroup));
+        try
+        {
+            var rect=(RectTransform)root.transform;
+            var safe=new MidnightSafeInsets(new Rect(24,60,1020,2180),1080,2340,2);
+            for(int i=0;i<2;i++)safe.Fit(rect,new Vector2(0,24),new Vector2(0,-160));
+            Assert.AreEqual(new Vector2(12,54),rect.offsetMin);
+            Assert.AreEqual(new Vector2(-18,-210),rect.offsetMax);
+            rect.sizeDelta=new Vector2(width,500);
+            var grid=root.GetComponent<GridLayoutGroup>();grid.padding=new RectOffset(14,14,14,14);grid.spacing=new Vector2(14,14);
+            MythicBreedingUiView.FitCandidateGrid(grid);
+            Assert.LessOrEqual(grid.cellSize.x*4+grid.padding.horizontal+grid.spacing.x*3,width);
+            Assert.That(grid.cellSize.x,Is.InRange(187f,220f));Assert.AreEqual(145,grid.cellSize.y);
         }
         finally{UnityEngine.Object.DestroyImmediate(root);}
     }
@@ -530,13 +571,17 @@ public sealed class LobbyMidnightUiTests
         try
         {
             var rect=(RectTransform)body.transform;rect.sizeDelta=new Vector2(1080,height-595);
-            string[] names={"MidnightBattleUnavailable","MidnightMode","MidnightBattleNotice","MidnightDailyUnavailable","TutorialEntry"};
+            string[] names={"MidnightBattleUnavailable","MidnightMode","MidnightBattleNotice","MidnightDailyUnavailable","TutorialEntry","AlphaFriendMatch"};
             foreach(var name in names)ShopCatalogView.Rect(name,rect);
             MidnightLobbyPresentation.LayoutMainControls(rect);
             var battle=(RectTransform)rect.Find(names[0]);var mode=(RectTransform)rect.Find(names[1]);var notice=(RectTransform)rect.Find(names[2]);var daily=(RectTransform)rect.Find(names[3]);
             Assert.That(battle.rect.height,Is.GreaterThan(100).And.LessThanOrEqualTo(200));
             Assert.Greater(mode.offsetMin.y,battle.offsetMax.y);Assert.Greater(notice.offsetMin.y,daily.offsetMax.y);
             Assert.LessOrEqual(notice.offsetMax.y,battle.offsetMin.y);
+            var friend=(RectTransform)rect.Find("AlphaFriendMatch");
+            Assert.Greater(friend.offsetMin.y,battle.offsetMax.y);
+            Assert.Less(mode.anchorMax.x,friend.anchorMin.x);
+            Assert.Less(friend.offsetMax.y,rect.rect.height*.595f);
         }
         finally{UnityEngine.Object.DestroyImmediate(body);}
     }
@@ -576,6 +621,10 @@ public sealed class LobbyMidnightUiTests
             card.text_Pieces=ShopCatalogView.Label(root.transform,"Count","127/5",26,0,0,1,1);
             MidnightLobbyTheme.StyleCard(card);MidnightLobbyTheme.StyleCard(card);
             Assert.AreSame(sprite,card.portraitImage.sprite);Assert.AreEqual("127/5",card.text_Pieces.text);
+            var shortWidth=card.text_Pieces.rectTransform.anchorMin.x;
+            card.text_Pieces.text="1234567/50";MidnightLobbyTheme.StyleCard(card);
+            Assert.Less(card.text_Pieces.rectTransform.anchorMin.x,shortWidth);
+            Assert.AreEqual("1234567/50",card.text_Pieces.text);
             Assert.IsTrue(card.portraitImage.preserveAspect);Assert.IsFalse(card.portraitImage.raycastTarget);
         }
         finally{UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(sprite);UnityEngine.Object.DestroyImmediate(texture);}
@@ -638,6 +687,24 @@ public sealed class LobbyMidnightUiTests
         Assert.AreEqual(6,outline.Length);Assert.Greater(outline[0].x,30);Assert.Less(outline[3].x,420);
         Assert.AreEqual(8,MidnightSurfaceMesh.Outline(bounds,12,true).Length);
     }
+    [Test] public void HiddenShopCanRenderNewPricesAndCompletedPurchasesBeforeItReopens()
+    {
+        var root=new GameObject("HiddenShop",typeof(RectTransform),typeof(Canvas));
+        try
+        {
+            root.SetActive(false);
+            var view=(ShopCatalogView)typeof(ShopCatalogView).GetMethod("BuildMidnight",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{root.transform});
+            var catalog=ShopCatalogFixture.Example();
+            catalog.offers[5].purchased=true;catalog.offers[5].remainingPurchases=0;
+            typeof(ShopCatalogView).GetMethod("RenderMidnight",Private).Invoke(view,new object[]{catalog,(Action<ShopOffer>)(_=>{})});
+            root.SetActive(true);
+            var ten=view.content.Find("GachaObservatory/Offer_GACHA_TEN");
+            Assert.That(ten.GetComponentInChildren<Text>().text,Does.Contain(catalog.offers[1].price.ToString("N0")));
+            Assert.AreEqual("구매 완료",view.content.Find("ProductRow_SUPPLY_0/Offer_DAILY_NORMAL/Buy/Label").GetComponent<Text>().text);
+            Assert.IsTrue(view.rerollButton.gameObject.activeInHierarchy);
+        }
+        finally{UnityEngine.Object.DestroyImmediate(root);}
+    }
     [Test] public void HeroCutoutIsContainedAndDoesNotInterceptShopInput()
     {
         var root=new GameObject("HeroContain",typeof(RectTransform),typeof(Canvas));
@@ -646,6 +713,8 @@ public sealed class LobbyMidnightUiTests
             var view=(ShopCatalogView)typeof(ShopCatalogView).GetMethod("BuildMidnight",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{root.transform});
             typeof(ShopCatalogView).GetMethod("RenderMidnight",Private).Invoke(view,new object[]{ShopCatalogFixture.Example(),(Action<ShopOffer>)(_=>{})});
             var art=view.transform.Find("MidnightHeroArtworkClip/ArtworkBox/CrystalArtwork").GetComponent<RawImage>();
+            var hero=view.content.Find("GachaObservatory");
+            Assert.Less(((RectTransform)hero.Find("HeroTitle")).anchorMax.x,((RectTransform)hero.Find("CrystalArtworkBox")).anchorMin.x);
             Assert.NotNull(art.texture);Assert.IsFalse(art.raycastTarget);Assert.IsFalse(art.GetComponent<MidnightArtworkCrop>().enabled);
             Assert.AreEqual(new Rect(0,0,1,1),art.uvRect);Assert.AreEqual(AspectRatioFitter.AspectMode.FitInParent,art.GetComponent<AspectRatioFitter>().aspectMode);
             Assert.That(art.GetComponent<AspectRatioFitter>().aspectRatio,Is.EqualTo(2f/3f).Within(.001f));
@@ -846,9 +915,15 @@ public sealed class LobbyMidnightUiTests
             {
                 var card=view.content.GetComponentsInChildren<LobbyNeonGraphic>().First(g=>g.name=="Offer_"+offer.offerId);
                 var limit=card.transform.Find("Limit");
-                if(offer.purchased)Assert.AreEqual("구매 완료",limit.GetComponent<Text>().text);
-                else Assert.IsNull(limit,"Only the visual remaining-count label is removed from supply.");
+                Assert.IsNull(limit,"Supply status appears only on the button.");
+                Assert.Less(((RectTransform)card.transform.Find("Name")).anchorMax.y,((RectTransform)card.transform.Find("Icon")).anchorMin.y);
                 var button=card.transform.Find("Buy").GetComponent<Button>();Assert.AreEqual(offer.CanBuy,button.interactable);
+                if(offer.purchased)
+                {
+                    Assert.AreEqual("구매 완료",button.GetComponentInChildren<Text>().text);
+                    Assert.IsNull(button.transform.Find("CurrencyIcon"));
+                }
+                else Assert.AreEqual(TextAnchor.MiddleCenter,button.GetComponent<HorizontalLayoutGroup>().childAlignment);
                 if(offer.CanBuy){button.onClick.Invoke();Assert.AreSame(offer,selected);}
                 Assert.AreEqual(original[offer.offerId],offer.remainingPurchases);
             }

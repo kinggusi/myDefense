@@ -15,6 +15,54 @@ public sealed class UpgradeLabUiTests
         ((RectTransform)canvasObject.transform).sizeDelta=new Vector2(1080,1920);
     }
     [TearDown]public void TearDown()=>Object.DestroyImmediate(canvasObject);
+    [TestCase("{")][TestCase("null")][TestCase("{}")]
+    public void MalformedStatusReleasesRequestAndAllowsClosing(string json)
+    {
+        var view=UpgradeLabPreviewMenu.CreatePreview(canvasObject.transform,0);
+        var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var flow=(AlienUpgradeFlow)typeof(AlienDetailController).GetField("flow",flags).GetValue(view);
+        flow.BeginStatusRequest(1);
+        typeof(AlienDetailController).GetMethod("HandleStatusResponse",flags).Invoke(view,new object[]{json,1L});
+        Assert.IsFalse(flow.IsRequesting);Assert.IsTrue(flow.CanClose);Assert.IsTrue(view.backButton.interactable);
+        Assert.IsFalse(string.IsNullOrEmpty(flow.ErrorMessage));
+    }
+    [Test]
+    public void NewUnitStatusFailureCannotReusePreviousUnitsUpgradeEligibility()
+    {
+        var view=UpgradeLabPreviewMenu.CreatePreview(canvasObject.transform,0);
+        var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var flow=(AlienUpgradeFlow)typeof(AlienDetailController).GetField("flow",flags).GetValue(view);
+        flow.CompleteStatus(UpgradeLabPreviewMenu.FixtureFor(0));Assert.IsTrue(flow.View.CanUpgrade);
+        flow.BeginStatusRequest(2);
+        typeof(AlienDetailController).GetMethod("HandleStatusResponse",flags).Invoke(view,new object[]{"{}",2L});
+        Assert.IsFalse(flow.CanStartUpgrade());Assert.IsFalse(view.upgradeButton.interactable);Assert.IsTrue(flow.CanClose);
+    }
+    [TestCase("requiredGold")][TestCase("gold")][TestCase("canUpgrade")][TestCase("owned")][TestCase("currentAtk")]
+    public void MissingStatusFieldsCannotBecomeFreeUpgrade(string field)
+    {
+        var view=UpgradeLabPreviewMenu.CreatePreview(canvasObject.transform,0);
+        var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var flow=(AlienUpgradeFlow)typeof(AlienDetailController).GetField("flow",flags).GetValue(view);
+        var dto=UpgradeLabPreviewMenu.FixtureFor(0);var json=Newtonsoft.Json.Linq.JObject.Parse(JsonUtility.ToJson(dto));json.Remove(field);
+        flow.BeginStatusRequest(dto.alienId);
+        typeof(AlienDetailController).GetMethod("HandleStatusResponse",flags).Invoke(view,new object[]{json.ToString(),dto.alienId});
+        Assert.IsFalse(flow.CanStartUpgrade());Assert.IsTrue(flow.CanClose);
+    }
+    [Test]
+    public void LateStatusForReplacedAccountReleasesLockWithoutChangingStats()
+    {
+        var view=UpgradeLabPreviewMenu.CreatePreview(canvasObject.transform,0);
+        var other=new GameObject("DifferentSession").AddComponent<MyDefense.Auth.AuthSession>();
+        try
+        {
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var flow=(AlienUpgradeFlow)typeof(AlienDetailController).GetField("flow",flags).GetValue(view);
+            double attack=flow.View.Attack;flow.BeginStatusRequest(1);
+            bool accepted=(bool)typeof(AlienDetailController).GetMethod("AcceptRequest",flags).Invoke(view,new object[]{0,other,0});
+            Assert.IsFalse(accepted);Assert.IsFalse(flow.IsRequesting);Assert.IsTrue(flow.CanClose);Assert.AreEqual(attack,flow.View.Attack);
+        }
+        finally{Object.DestroyImmediate(other.gameObject);}
+    }
 
     [TestCase(1440,false)][TestCase(1920,false)][TestCase(2340,false)]
     [TestCase(1440,true)][TestCase(1920,true)][TestCase(2340,true)]

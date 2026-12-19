@@ -208,7 +208,8 @@ public class ClanService {
     private void leave(Clan clan,ClanAccountState state,Instant now) {state.leave(now.plus(policy.rejoinCooldown()));clan.memberRemoved();}
     private void requireActive(Clan clan) {if(!clan.isActive())throw conflict("CLAN_DISBANDED","해산된 클랜입니다.");}
     private void member(ClanAccountState state,Clan clan) {if(state==null||!Objects.equals(state.getClanId(),clan.getId()))throw forbidden();}
-    private void officer(ClanAccountState state,Clan clan) {member(state,clan);if(state.getRole()==Role.MEMBER)throw forbidden();}
+    private boolean isOfficer(Role role) {return role==Role.LEADER||role==Role.DEPUTY;}
+    private void officer(ClanAccountState state,Clan clan) {member(state,clan);if(!isOfficer(state.getRole()))throw forbidden();}
     private void leader(ClanAccountState state,Clan clan) {member(state,clan);if(state.getRole()!=Role.LEADER||state.getUserId()!=clan.getLeaderId())throw forbidden();}
     private Long effectivePending(ClanAccountState state) {
         if(state.getPendingClanId()==null)return null;
@@ -225,15 +226,18 @@ public class ClanService {
     private Summary summary(Clan clan) {return new Summary(clan.getId(),clan.getName(),clan.getDescription(),clan.getJoinMode(),clan.getMemberCount(),policy.maximumMembers());}
     private Detail detailFor(Clan clan,ClanAccountState viewer) {
         boolean member=Objects.equals(viewer.getClanId(),clan.getId());
-        boolean officer=member&&viewer.getRole()!=Role.MEMBER;
-        var members=states.findByClanIdOrderByUserIdAsc(clan.getId()).stream().map(s->new Member(s.getUserId(),displayName(s.getUserId()),s.getRole(),s.getJoinedAt())).toList();
-        var applicants=officer?states.findTop100ByPendingClanIdOrderByUserIdAsc(clan.getId()).stream()
-                .map(s->new Applicant(s.getUserId(),displayName(s.getUserId()))).toList():List.<Applicant>of();
+        boolean officer=member&&isOfficer(viewer.getRole());
+        var roster=states.findByClanIdOrderByUserIdAsc(clan.getId());
+        var pending=officer?states.findTop100ByPendingClanIdOrderByUserIdAsc(clan.getId()):List.<ClanAccountState>of();
+        Set<Long> visibleIds=new HashSet<>();
+        roster.forEach(s->visibleIds.add(s.getUserId()));
+        pending.forEach(s->visibleIds.add(s.getUserId()));
+        var names=auth.displayNames(visibleIds);
+        var members=roster.stream()
+                .map(s->new Member(s.getUserId(),names.get(s.getUserId()),s.getRole(),s.getJoinedAt())).toList();
+        var applicants=pending.stream()
+                .map(s->new Applicant(s.getUserId(),names.get(s.getUserId()))).toList();
         return new Detail(summary(clan),clan.getRevision(),member?clan.getNotice():null,members,applicants);
-    }
-    private String displayName(long id) {
-        var info=auth.userInfo(id); // Reuse the login/profile guest classification; never expose credentials/provider IDs.
-        return info.isGuest()?"Guest-"+id:info.username();
     }
     private String normalize(String input) {return Normalizer.normalize(input,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);}
     private String validatedName(String input) {

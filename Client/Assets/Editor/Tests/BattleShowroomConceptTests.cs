@@ -551,8 +551,9 @@ namespace MyDefenseGame.Editor.Tests
             }
         }
 
-        [Test]
-        public void PlacedActorsPreservePlaybackFitTopRowAndKeepReadableBoundedRibbonPools()
+        [TestCase(0.9f)]
+        [TestCase(9f / 16f)]
+        public void PlacedActorsPreservePlaybackFitTopRowAndKeepReadableBoundedRibbonPools(float aspect)
         {
             var scene = EditorSceneManager.OpenPreviewScene(BattleShowroomScenes.Character);
             try
@@ -582,7 +583,8 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(playback.Action, Is.EqualTo(BattleShowroomConceptAction.Basic));
                 Assert.That(playback.ActiveDollCount, Is.EqualTo(3));
                 Assert.That(owner.GetPlacedUnit(0).Facing, Is.EqualTo(BattleShowroomFacing.Rear));
-                owner.FrameTileCamera(0.9f, 1f, 60f);
+                camera.aspect = aspect;
+                owner.FrameTileCamera(aspect, 1f, 60f);
                 foreach (int slot in new[] { 0, 5 })
                 {
                     BattleShowroomConceptPreview edge = owner.GetPlacedUnit(slot);

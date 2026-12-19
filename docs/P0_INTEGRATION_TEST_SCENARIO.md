@@ -17,7 +17,7 @@ E:\study\MyDefenseGame\Client\_localbuild\FusionClient\Client.exe
 ```
 
 5. Editor Console에서 Player 1/2 등록과 Battle session 초기화 로그를 확인한다.
-6. 개발 Smoke Test에서 두 화면의 시작 Gold가 각각 `100,000`이며, 상대의 소비가 내 Gold를 차감하지 않는지 확인한다. 정식 시작 Gold는 canonical Balance 외부화 후 별도 검증한다.
+6. 별도 개발용 초기값을 지정하지 않은 일반 전투는 양쪽 시작 Gold가 각각 `500`이며, 상대의 소비가 내 Gold를 차감하지 않는지 확인한다. Daily는 P1 500, P2 0이다. 자유 실험의 설정값은 기준에서 제외한다.
 
 ## 2. 세션·필드·Wave (P0-2, P0-3)
 

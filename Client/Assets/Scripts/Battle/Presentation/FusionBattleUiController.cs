@@ -171,6 +171,8 @@ namespace MyDefense.Battle.Presentation
             {
                 DrawResonancePanel(playerSlot);
                 DrawMutationPanel(playerSlot);
+                if (!string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice))
+                    GUI.Box(new Rect(10f, Screen.height * .4f, Screen.width - 20f, 42f), _stateAuthority.LocalMythicNotice);
                 return;
             }
 
@@ -198,6 +200,11 @@ namespace MyDefense.Battle.Presentation
             BattleMergeResultResolver.TryGetMythicRerollPolicy(
                 out int freeLimit, out int paidLimit, out int paidCost, out _);
             Rect rerollButton = new Rect(panel.x + 25f, panel.y + 425f, width - 50f, 55f);
+            if (!_stateAuthority.HasMythicRerollPool(playerSlot))
+            {
+                GUI.Label(rerollButton, "후보 리롤 불가 · 신화 6종 해금 필요", _choiceTitleStyle);
+                return;
+            }
             if (GUI.Button(rerollButton,
                     $"Reroll (free {freeUsed}/{freeLimit}, paid {paidUsed}/{paidLimit}, {paidCost:N0} Gold)", _choiceButtonStyle))
             {
@@ -384,6 +391,8 @@ namespace MyDefense.Battle.Presentation
                 : display.Map.StartsWith("DAILY_",System.StringComparison.Ordinal) ? "솔로 전투 진행 중" : "협동 전투 진행 중";
             bool canAct = TryGetActivePlayer(out _);
             display.ChoiceActive = _stateAuthority.IsMythicChoiceActive(local);
+            if (canAct && !display.ChoiceActive && !string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice))
+                display.Status = _stateAuthority.LocalMythicNotice;
             display.CanChoose = display.ChoiceActive && canAct;
             if(display.ChoiceActive)display.ChoiceHint=$"후보 3종 중 하나를 선택하세요 · {_stateAuthority.GetMythicChoiceRemainingSeconds(local)}초";
             bool hasEmpty = false;
@@ -403,8 +412,11 @@ namespace MyDefense.Battle.Presentation
                 return (f,p,c);
             });
             int freeLimit=policy.free,paidLimit=policy.paid,paidCost=policy.cost;
-            display.Reroll = $"후보 리롤  ·  무료 {free}/{freeLimit}  ·  유료 {paid}/{paidLimit} ({paidCost:N0} G)";
-            display.CanReroll = display.CanChoose && (free < freeLimit || (paid < paidLimit && display.Gold >= paidCost));
+            bool hasRerollPool = _stateAuthority.HasMythicRerollPool(local);
+            display.Reroll = hasRerollPool
+                ? $"후보 리롤  ·  무료 {free}/{freeLimit}  ·  유료 {paid}/{paidLimit} ({paidCost:N0} G)"
+                : "후보 리롤 불가 · 신화 6종 해금 필요";
+            display.CanReroll = display.CanChoose && hasRerollPool && (free < freeLimit || (paid < paidLimit && display.Gold >= paidCost));
             FillResonance(display,local,CanonicalResonanceTrack.NORMAL,canAct && !display.ChoiceActive);
             FillResonance(display,local,CanonicalResonanceTrack.MYTHIC,canAct && !display.ChoiceActive);
             int selected = _boardView == null ? -1 : _boardView.EnsureSelectedLocalMythicSlot(local);

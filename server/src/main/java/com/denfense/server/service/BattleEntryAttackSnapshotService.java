@@ -39,8 +39,17 @@ public class BattleEntryAttackSnapshotService {
         String normalizedPlayerId = playerId == null ? "" : playerId.trim();
         Map<Long, Integer> ownedLevels = loadOwnedLevels(normalizedPlayerId);
 
-        List<BattleAttackSnapshotDtos.AlienAttack> aliens = balanceRegistry.getAllAlienSpecs().stream()
+        List<AlienSpecBalance> specs = balanceRegistry.getAllAlienSpecs().stream()
                 .sorted(Comparator.comparingLong(AlienSpecBalance::alienId))
+                .toList();
+        // The attack catalog includes level-one defaults even for unowned species.
+        // Only a persistent ownership row can unlock a Mythic for this player.
+        List<Long> unlockedMythicIds = specs.stream()
+                .filter(spec -> "MYTHIC".equals(spec.grade()) && ownedLevels.containsKey(spec.alienId()))
+                .map(AlienSpecBalance::alienId)
+                .distinct()
+                .toList();
+        List<BattleAttackSnapshotDtos.AlienAttack> aliens = specs.stream()
                 .map(spec -> toSnapshot(spec, ownedLevels.getOrDefault(spec.alienId(), 1)))
                 .toList();
 
@@ -48,7 +57,8 @@ public class BattleEntryAttackSnapshotService {
                 normalizedPlayerId,
                 balanceVersionRegistry.getBalanceVersion(),
                 balanceVersionRegistry.getContentHash(),
-                List.copyOf(aliens));
+                aliens,
+                unlockedMythicIds);
     }
 
     private Map<Long, Integer> loadOwnedLevels(String playerId) {

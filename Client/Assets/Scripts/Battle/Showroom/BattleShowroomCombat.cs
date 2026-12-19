@@ -351,6 +351,8 @@ namespace MyDefense.Battle.Showroom
             else if (!_authority.InitializeSession(context, new BattlePlayerIdentityMap(PlayerId, OppositeFieldId)))
                 throw new InvalidOperationException("The offline Battle context could not initialize.");
 
+            if (!_authority.EnableShowroomMythicPool())
+                throw new InvalidOperationException("Offline Mythic pool is unavailable.");
             if (!_authority.InitializeInGameGold(gold, _dailyContent != null ? 0 : gold))
                 throw new InvalidOperationException("Offline starting Gold was rejected.");
             if (initialWave != 0)

@@ -1,14 +1,42 @@
 using UnityEngine;
 using UnityEngine.UI;
 
+/// <summary>Insets in reference-canvas units. Only foreground content is inset.</summary>
+public readonly struct MidnightSafeInsets
+{
+    public readonly float Left, Bottom, Right, Top;
+    public MidnightSafeInsets(Rect safe, float width, float height, float scale)
+    {
+        this=default;
+        if(!(scale>0 && safe.width>0 && safe.height>0 && width>0 && height>0))return;
+        // A stale rectangle can be reported for one frame during a resolution change.
+        if(safe.xMin<0 || safe.yMin<0 || safe.xMax>width || safe.yMax>height)return;
+        Left=safe.xMin/scale; Bottom=safe.yMin/scale;
+        Right=(width-safe.xMax)/scale; Top=(height-safe.yMax)/scale;
+    }
+    public static MidnightSafeInsets Read(Canvas canvas) =>
+        !Application.isPlaying || canvas==null || canvas.renderMode==RenderMode.WorldSpace
+            ? default : new MidnightSafeInsets(Screen.safeArea,Screen.width,Screen.height,canvas.scaleFactor);
+
+    // Apply relative to authored bounds, never to the previous frame's safe offsets.
+    public void Fit(RectTransform rect, Vector2 originalMin, Vector2 originalMax)
+    {
+        if(rect==null)return;
+        var min=originalMin+new Vector2(Left,Bottom);
+        var max=originalMax-new Vector2(Right,Top);
+        if((rect.offsetMin-min).sqrMagnitude>.0001f)rect.offsetMin=min;
+        if((rect.offsetMax-max).sqrMagnitude>.0001f)rect.offsetMax=max;
+    }
+}
+
 /// <summary>Presentation only. Never changes transactions, listeners, selection, or availability.</summary>
 public static class MidnightSecondaryPresentation
 {
     public static readonly Color Navy = new Color(.045f,.07f,.12f,1f);
-    public static float SafeBottom(Component view)
+    public static void FitOverlay(RectTransform root,ref Canvas canvas,float bottom,float top)
     {
-        var canvas=view.GetComponentInParent<Canvas>();
-        return Application.isPlaying?Screen.safeArea.yMin/Mathf.Max(.01f,canvas==null?1:canvas.scaleFactor):0;
+        if(canvas==null)canvas=root.GetComponentInParent<Canvas>();
+        MidnightSafeInsets.Read(canvas).Fit(root,new Vector2(0,bottom),new Vector2(0,-top));
     }
     public static void Panel(GameObject owner, bool opaque = false)
     {

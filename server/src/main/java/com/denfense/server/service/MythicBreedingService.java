@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -121,13 +122,16 @@ public class MythicBreedingService {
             return new MythicBreedingDtos.AccelerateResponse(slotNo, prior.getResponseStatus(), prior.getRequestedUnits(),
                     prior.getAppliedUnits(), prior.getSpentDiamond(), prior.getRemainingDiamond(), prior.getReadyAtAfter());
         }
+        // Acceleration receipts are stored separately. Replay the original
+        // operation first, but never accept its key for a different operation.
+        if (requestRepository.findByUserAndRequestId(user, req.requestId()).isPresent())
+            throw new BusinessException(ErrorCode.MYTHIC_BREEDING_REQUEST_CONFLICT);
         Instant now = now();
         if (slot.isReady(now)) slot.markReady();
         if (slot.getStatus() != MythicBreedingSlotStatus.BREEDING || slot.getReadyAt() == null)
             throw new BusinessException(ErrorCode.MYTHIC_BREEDING_ACCELERATION_INVALID);
         int secondsPerUnit = balance.getConfig().accelerationUnitSeconds();
-        long remainingSeconds = Math.max(0, java.time.Duration.between(now, slot.getReadyAt()).getSeconds());
-        int remainingUnits = (int) Math.max(1, (remainingSeconds + secondsPerUnit - 1) / secondsPerUnit);
+        int remainingUnits = remainingUnits(now, slot.getReadyAt(), secondsPerUnit);
         int appliedUnits = Math.min(req.units(), remainingUnits);
         int spentDiamond = Math.multiplyExact(appliedUnits, balance.getConfig().accelerationUnitDiamondCost());
         user.spendDiamond(spentDiamond);
@@ -139,6 +143,15 @@ public class MythicBreedingService {
         return new MythicBreedingDtos.AccelerateResponse(slotNo, slot.getStatus().name(), req.units(), appliedUnits,
                 spentDiamond, user.getDiamond(), acceleratedReadyAt);
     }
+    static int remainingUnits(Instant now, Instant readyAt, int secondsPerUnit) {
+        if (!readyAt.isAfter(now)) return 0;
+        // Round up the full duration, including a fractional final second.
+        Duration remaining = Duration.between(now, readyAt);
+        long seconds = remaining.getSeconds();
+        long units = seconds / secondsPerUnit;
+        if (seconds % secondsPerUnit != 0 || remaining.getNano() != 0) units++;
+        return Math.toIntExact(units);
+    }
     private User findUser(String name){return userRepository.findByUsername(name).orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));}
     private User lockUser(String name){return userRepository.findByUsernameForUpdate(name).orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));}
     private List<MythicBreedingSlot> ensureSlots(User u){var all=slotRepository.findAllByUserOrderBySlotNo(u); for(int i=all.size()+1;i<=balance.getConfig().slotCount();i++) all.add(slotRepository.save(new MythicBreedingSlot(u,i,i==1?MythicBreedingSlotStatus.AVAILABLE:MythicBreedingSlotStatus.LOCKED,i==1?MythicBreedingUnlockSource.DEFAULT:null))); if(u.getAccountLevel()>=balance.getConfig().slot2UnlockLevel()){all.stream().filter(s->s.getSlotNo()==2&&s.getStatus()==MythicBreedingSlotStatus.LOCKED).findFirst().ifPresent(s->s.unlock(MythicBreedingUnlockSource.LEVEL,"LEVEL:"+u.getId()));} return all;}
@@ -147,7 +160,11 @@ public class MythicBreedingService {
     private String parentPayload(long a,long b){return Math.min(a,b)+":"+Math.max(a,b);}
     private MythicBreedingRequest findPrior(User user,String requestId,MythicBreedingRequestOperation operation,int slotNo,String payload){
         MythicBreedingRequest prior=requestRepository.findByUserAndRequestId(user,requestId).orElse(null);
-        if(prior==null)return null;
+        if (prior == null) {
+            if (accelerationRepository.findByUserAndRequestId(user, requestId).isPresent())
+                throw new BusinessException(ErrorCode.MYTHIC_BREEDING_REQUEST_CONFLICT);
+            return null;
+        }
         if(prior.getOperation()!=operation||prior.getSlotNo()!=slotNo||!prior.getPayloadKey().equals(payload))
             throw new BusinessException(ErrorCode.MYTHIC_BREEDING_REQUEST_CONFLICT);
         return prior;

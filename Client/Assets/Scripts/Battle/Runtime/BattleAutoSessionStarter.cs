@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using MyDefense.Battle.Runtime;
 
 namespace MyDefense.Battle
@@ -17,9 +18,71 @@ namespace MyDefense.Battle
 
         private BattleRunnerLifecycle _lifecycle;
         private Task _startTask;
+        private static AlphaBattleTicket _pending, _returned;
+        private static AlphaBattleSession _active;
+        private static string _returnStatus;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetLobbyTransfer()
+        {
+            _pending = _returned = null;
+            _active = null;
+            _returnStatus = null;
+        }
+
+        public static bool TryEnterFromLobby(string mapId, string battleSessionId, bool host, string requestId, out string error)
+        {
+            error = "이미 전투로 이동 중입니다.";
+            if (_pending != null || _active != null || _returned != null) return false;
+            error = "로컬 개발 계정과 매칭 정보를 확인해 주세요.";
+            if (!AlphaBattleTicket.TryCreate(mapId, battleSessionId, host, requestId, out var ticket)) return false;
+            error = "전투 또는 로비 씬을 불러올 수 없습니다.";
+            if (!Application.CanStreamedLevelBeLoaded("Battle") || !Application.CanStreamedLevelBeLoaded("SampleScene")
+                || SceneManager.GetActiveScene().name != "SampleScene") return false;
+            _pending = ticket;
+            try
+            {
+                if (SceneManager.LoadSceneAsync("Battle", LoadSceneMode.Single) != null)
+                {
+                    error = null;
+                    return true;
+                }
+            }
+            catch (Exception) { /* Leave the matching ticket with the lobby for cancellation. */ }
+            _pending = null;
+            return false;
+        }
+
+        public static bool TryTakeLobbyReturn(out string requestId, out string battleSessionId, out string mapId, out string status)
+        {
+            requestId = battleSessionId = mapId = status = null;
+            var ticket = _returned;
+            if (ticket == null || SceneManager.GetActiveScene().name != "SampleScene") return false;
+            _returned = null;
+            if (!ticket.IsCurrent) return false;
+            requestId = ticket.RequestId;
+            battleSessionId = ticket.Session;
+            mapId = ticket.Map;
+            status = _returnStatus;
+            return true;
+        }
 
         private void OnEnable()
         {
+            if (_pending != null && gameObject.scene.name == "Battle")
+            {
+                var ticket = _pending;
+                _pending = null;
+                _active = new GameObject("AlphaBattleSession").AddComponent<AlphaBattleSession>();
+                _active.Begin(ticket, GetComponent<BattleRunnerLifecycle>(), status =>
+                {
+                    _returned = ticket;
+                    _returnStatus = status;
+                    _active = null;
+                });
+                return;
+            }
+            if (_active != null || _returned != null) return;
             if (_startOnEnable)
                 _startTask = StartSessionAsync();
         }

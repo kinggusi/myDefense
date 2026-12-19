@@ -327,7 +327,8 @@ namespace MyDefense.Battle.Combat
                     SlowMultiplier,
                     SlowDurationSeconds,
                     AttackerServerId,
-                    ActiveMutationType.ToString());
+                    ActiveMutationType.ToString(),
+                    RuntimeProjectileId);
             }
             if (transaction.SplashCount > 0)
                 ApplySplashDamage(monster, payload);

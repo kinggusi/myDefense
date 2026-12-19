@@ -30,6 +30,15 @@ namespace MyDefense.Battle.Runtime
         public IReadOnlyList<BattlePlayerIdentity> Players => _byPlayer.Values.OrderBy(identity => identity.PlayerSlot).ToList();
         public event Action PlayersChanged;
 
+        internal void ReserveAlphaSlots(string host, string client)
+        {
+            if (_byPlayer.Count != 0 || _reservedSlots.Count != 0 || string.IsNullOrWhiteSpace(host)
+                || string.IsNullOrWhiteSpace(client) || host == client)
+                throw new InvalidOperationException("Expected two distinct matched identities and an empty roster.");
+            _reservedSlots.Add(host, 1);
+            _reservedSlots.Add(client, 2);
+        }
+
         public bool TryAdd(PlayerRef playerRef, string userId, out BattlePlayerIdentity identity)
         {
             identity = null;

@@ -27,6 +27,34 @@ public sealed class ClanClientTests
         StringAssert.DoesNotContain("clanId",json);StringAssert.DoesNotContain("targetUserId",json);
         var c=ClanClientContract.ReadCommand(json);Assert.AreEqual(75000,c.expectedCreationGold);Assert.AreEqual("우주 클랜",c.name);
     }
+    [TestCase("")][TestCase("   ")]
+    public void InvalidCreateKeepsFormAndDoesNotBlockLaterValidCreate(string invalid)
+    {
+        controller.Create();
+        var input=view.GetComponentsInChildren<InputField>(true).First(x=>x.name=="NameInput");
+        input.text=invalid;FindButton("Save").onClick.Invoke();
+        Assert.IsTrue(view.HasModal);Assert.IsEmpty(transport.posts);Assert.IsFalse(controller.HasPending);
+        input.text="정상 클랜";FindButton("Save").onClick.Invoke();FindButton("Confirm").onClick.Invoke();
+        Assert.AreEqual(1,transport.posts.Count);Assert.IsTrue(controller.HasPending);
+    }
+    [Test]
+    public void ClanFormDraftSurvivesCloseAndIsClearedOnAccountBinding()
+    {
+        controller.Create();var input=view.GetComponentsInChildren<InputField>(true).First(x=>x.name=="NameInput");
+        input.text="작성 중";view.CloseModal();controller.Create();
+        Assert.AreEqual("작성 중",view.GetComponentsInChildren<InputField>(true).First(x=>x.name=="NameInput").text);
+        controller.Attach(view,transport,store,null);controller.SetLobbyTab(3);controller.Create();
+        Assert.AreEqual("",view.GetComponentsInChildren<InputField>(true).First(x=>x.name=="NameInput").text);
+    }
+    [Test]
+    public void FormLengthUsesCodePointsRatherThanUtf16()
+    {
+        var p=ClanUiFixture.Policy();p.descriptionMaximum=2;
+        Assert.IsNull(ClanClientContract.FormError(p,false,"정상","🚀🚀",""));
+        Assert.IsNotNull(ClanClientContract.FormError(p,false,"정상","🚀🚀가",""));
+        Assert.IsNotNull(ClanClientContract.FormError(p,false,new string('가',p.nameMaximum+1),"",""));
+        Assert.IsNotNull(ClanClientContract.FormError(p,false,"금지!","",""));
+    }
     [TestCase("JOIN")][TestCase("APPLY")][TestCase("CANCEL_APPLICATION")][TestCase("LEAVE")]
     public void BasicCommandsOmitRevisionAndQuote(string operation)
     {
@@ -75,6 +103,40 @@ public sealed class ClanClientTests
         Assert.IsTrue(ClanClientContract.Eligible(transport.state,p));
         transport.state.rejoinAvailableAt="2026-11-03T00:00:00Z";transport.state.serverTime="2026-11-02T00:00:00Z";
         Assert.AreEqual(86390,ClanClientContract.CooldownSeconds(transport.state,10));
+    }
+    [TestCase("OPEN","JOIN")][TestCase("APPROVAL","APPLY")]
+    public void CooldownExpiresInOpenDetailWithoutLosingSearchOrSubmitting(string mode,string operation)
+    {
+        transport.state.rejoinAvailableAt="2026-11-02T00:01:00Z";
+        transport.detail=ClanUiFixture.Example(4).clan;transport.detail.clan.joinMode=mode;
+        controller.Refresh();controller.Action(operation,7,0);Assert.IsFalse(view.HasModal);
+        view.searchInput.text="별빛";
+        controller.Detail(transport.detail.clan);
+        var join=FindButton("Join");var create=FindButton("Create");
+        Assert.IsFalse(join.interactable);Assert.IsFalse(create.interactable);
+        Assert.That(join.GetComponentInChildren<Text>().text,Does.Contain("재가입"));
+        const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        typeof(ClanController).GetField("statusAt",flags).SetValue(controller,Time.realtimeSinceStartupAsDouble-60);
+        typeof(ClanController).GetField("nextCooldownCheck",flags).SetValue(controller,-1d);
+        typeof(ClanController).GetMethod("Update",flags).Invoke(controller,null);
+        Assert.IsTrue(join.interactable);Assert.IsTrue(create.interactable);
+        Assert.AreEqual(ClanClientContract.ActionName(operation),join.GetComponentInChildren<Text>().text);
+        Assert.AreEqual("별빛",view.searchInput.text);Assert.IsTrue(view.HasModal);
+        view.CloseModal();controller.Detail(transport.detail.clan);
+        Assert.IsTrue(FindButton("Join").interactable,"Reopening the detail must use elapsed server time too.");
+        Assert.IsEmpty(transport.posts);
+    }
+    [TestCase(true,false,true)][TestCase(false,true,true)][TestCase(false,false,false)]
+    public void CooldownExpiryDoesNotOverrideOtherRestrictions(bool full,bool pending,bool fresh)
+    {
+        var state=transport.state;state.rejoinAvailableAt="2026-11-02T00:00:05Z";
+        state.pendingClanId=pending?7:0;
+        var detail=ClanUiFixture.Example(4).clan;
+        if(full)detail.clan.memberCount=detail.clan.maximumMembers;
+        view.ShowDetail(detail,state,ClanUiFixture.Policy(),true,_=>{},4.99);
+        Assert.IsFalse(FindButton("Join").interactable);
+        view.RefreshEligibility(state,ClanUiFixture.Policy(),fresh,5,true);
+        Assert.IsFalse(FindButton("Join").interactable);
     }
     [Test] public void DeputyCannotManageDeputyOrLeaderOrSelf()
     {
@@ -254,6 +316,42 @@ public sealed class ClanClientTests
         Assert.IsTrue(text.GetComponentInParent<ScrollRect>().vertical);
         FindButton("Close").onClick.Invoke();Assert.IsFalse(view.HasModal);
     }
+    [TestCase(978,2119,12)][TestCase(1080,1920,120)][TestCase(880,1120,250)][TestCase(1536,840,250)]
+    public void DetailKeepsOpaqueBlockerAndFixedActionsWhileReadingFullDescription(int width,int height,int length)
+    {
+        root.GetComponent<Canvas>().renderMode=RenderMode.WorldSpace;
+        ((RectTransform)root.transform).sizeDelta=new Vector2(width,height);
+        var detail=ClanUiFixture.Example(4).clan;
+        detail.clan.description=new string('가',length-1)+"끝";
+        var policy=ClanUiFixture.Policy();policy.descriptionMaximum=250;
+        view.ShowDetail(detail,transport.state,policy,true,_=>{});
+        var blocker=view.safeRoot.Find("ClanModal").GetComponent<Image>();
+        Assert.IsTrue(blocker.raycastTarget);Assert.AreEqual(1f,blocker.color.a);
+        Assert.AreEqual(view.safeRoot.rect.size,blocker.rectTransform.rect.size);
+        var panel=(RectTransform)blocker.transform.Find("Panel");
+        LayoutRebuilder.ForceRebuildLayoutImmediate(panel);Canvas.ForceUpdateCanvases();
+        Assert.LessOrEqual(panel.rect.height*panel.localScale.y,Mathf.Min(840,view.safeRoot.rect.height*.95f)+.01f);
+        if(height==840)
+        {
+            Assert.AreEqual(450,view.safeRoot.rect.height);
+            Assert.That(panel.localScale.y,Is.EqualTo(.7125f).Within(.001f));
+        }
+        else Assert.AreEqual(Vector3.one,panel.localScale);
+        if(length==12)Assert.That(panel.rect.height,Is.EqualTo(600).Within(.01f));
+        var reader=panel.GetComponentInChildren<ScrollRect>();
+        var join=(RectTransform)FindButton("Join").transform;
+        Assert.IsTrue(reader.vertical);Assert.IsFalse(reader.horizontal);
+        Assert.NotNull(reader.viewport.GetComponent<RectMask2D>());
+        Assert.AreEqual(detail.clan.description,reader.content.GetComponent<Text>().text);
+        Assert.Greater(reader.viewport.rect.height*panel.localScale.y,75);
+        Assert.Greater(reader.viewport.TransformPoint(reader.viewport.rect.min).y,join.TransformPoint(join.rect.max).y);
+        var before=join.position;
+        if(length==250)Assert.Greater(reader.content.rect.height,reader.viewport.rect.height);
+        reader.verticalNormalizedPosition=0;
+        Assert.GreaterOrEqual(reader.content.TransformPoint(reader.content.rect.min).y,reader.viewport.TransformPoint(reader.viewport.rect.min).y-.1f);
+        Assert.AreEqual(before,join.position);
+        FindButton("Close").onClick.Invoke();Assert.IsFalse(view.HasModal);Assert.IsEmpty(transport.posts);
+    }
     [Test] public void ManagementHasOneSettingsEntryAndCanReturnToHome()
     {
         transport.state=ClanUiFixture.Example(4);controller.Refresh();FindButton("Manage").onClick.Invoke();
@@ -297,6 +395,7 @@ public sealed class ClanClientTests
     private sealed class BrokenStore:IClanPendingStore {public string Load()=>"bad-json";public void Save(string value)=>throw new Exception();public void Clear()=>throw new Exception();}
     private sealed class FakeTransport:IClanTransport
     {
+        public ClanDetail detail;
         public ClanStatus state=ClanUiFixture.Example(0);public bool failReads;public long UserId=>100;public bool IsCurrent=>true;
         public readonly List<string> posts=new List<string>();private Action<AuthHttpResult> post;
         public void Send(string path,string method,string json,Action<AuthHttpResult> done)
@@ -305,6 +404,7 @@ public sealed class ClanClientTests
             if(failReads){done(new AuthHttpResult{Status=500,Error="failure"});return;}
             if(path.EndsWith("/policy"))done(Ok(ClanUiFixture.Policy()));
             else if(path.EndsWith("/me"))done(Ok(state));
+            else if(detail!=null&&path.EndsWith("/"+detail.clan.clanId))done(Ok(detail));
             else done(Ok(new ClanSearch{clans=Array.Empty<ClanSummary>(),page=0,pageSize=20}));
         }
         public void Complete(AuthHttpResult response){var callback=post;post=null;callback(response);}

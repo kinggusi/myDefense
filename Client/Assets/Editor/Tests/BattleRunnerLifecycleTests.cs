@@ -1,11 +1,121 @@
 using System;
+using System.Linq;
+using System.Reflection;
+using Fusion;
 using MyDefense.Battle.Runtime;
+using MyDefense.Shared.Contracts;
 using NUnit.Framework;
+using Assert = NUnit.Framework.Assert;
+using Object = UnityEngine.Object;
 
 namespace MyDefense.Battle.Tests
 {
     public sealed class BattleRunnerLifecycleTests
     {
+        [Test]
+        public void AlphaEntryRequiresServerRoomAndRequestFormatAndCanonicalPlanet()
+        {
+            var validate = typeof(BattleRunnerLifecycle).Assembly.GetType("MyDefense.Battle.Runtime.AlphaBattleTicket")
+                .GetMethod("ValidIds", BindingFlags.Static | BindingFlags.NonPublic);
+            bool Allowed(string map, string room, string request) =>
+                (bool)validate.Invoke(null, new object[] { map, room, request });
+            string room = "A" + Guid.NewGuid().ToString("N"), request = Guid.NewGuid().ToString("D");
+            Assert.True(Allowed("NEPTUNE", room, request));
+            Assert.False(Allowed("NEPTUNE", room, Guid.Empty.ToString("D")));
+            Assert.False(Allowed("NEPTUNE", room, "bad/../request"));
+            Assert.False(Allowed("UNKNOWN", room, request));
+            Assert.False(Allowed("NEPTUNE", "MyDefense-Dev", request));
+            Assert.False(Allowed("NEPTUNE", null, request));
+        }
+
+        [Test]
+        public void AlphaGuestClientJoiningFirstUsesSlotTwoAndRejectsUnmatchedIdentity()
+        {
+            var roster = new BattlePlayerRoster();
+            string client = "guest-" + Guid.NewGuid().ToString("N");
+            typeof(BattlePlayerRoster).GetMethod("ReserveAlphaSlots", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(roster, new object[] { "host", client });
+            Assert.False(roster.CanAddUser("other"));
+            Assert.True(roster.TryAdd(PlayerRef.FromIndex(1), client, out var second));
+            Assert.That(second.PlayerSlot, Is.EqualTo(2));
+            Assert.True(roster.TryAdd(PlayerRef.FromIndex(0), "host", out var first));
+            Assert.That(first.PlayerSlot, Is.EqualTo(1));
+            Assert.True(roster.Disconnect(second.PlayerRef));
+            Assert.False(roster.CanAddUser("other"));
+            Assert.True(roster.TryAdd(PlayerRef.FromIndex(3), client, out var reconnected));
+            Assert.That(reconnected.PlayerSlot, Is.EqualTo(2));
+            roster.Clear();
+            Assert.True(roster.CanAddUser("other"));
+        }
+
+        [TestCase("same", "WAITING", 1, true)]
+        [TestCase("same", "REGISTERED", 2, true)]
+        [TestCase("same", "REGISTERED", 1, false)]
+        [TestCase("other", "REGISTERED", 2, false)]
+        [TestCase("same", "CANCELLED", 2, false)]
+        public void AlphaReadyRequiresExactSessionAndPlayerCount(string room, string status, int players, bool valid)
+        {
+            var response = new BattleSessionRosterRegisterResponse { battleSessionId = room, status = status, playerCount = players };
+            var check = typeof(BattleRunnerLifecycle).Assembly.GetType("MyDefense.Battle.Runtime.AlphaBattleSession")
+                .GetMethod("ValidReady", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(check.Invoke(null, new object[] { response, "same" }), Is.EqualTo(valid));
+        }
+
+        [TestCase(PageSizes._32Kb, 256, PageSizes._32Kb, 1024)]
+        [TestCase(PageSizes._256Kb, 16, PageSizes._256Kb, 128)]
+        [TestCase(PageSizes._1Kb, 4096, PageSizes._8Kb, 4096)]
+        public void DenseWaveHeapOnlyChangesTheRunnerCopy(PageSizes size, int count, PageSizes expectedSize, int expectedCount)
+        {
+            var global = NetworkProjectConfigAsset.Global;
+            var source = Object.Instantiate(global);
+            NetworkProjectConfigAsset copy = null;
+            try
+            {
+                source.Config.Heap.PageShift = size;
+                source.Config.Heap.PageCount = count;
+                source.Config.Heap.GlobalsSize = 2048;
+                var extra = new NetworkPrefabSourceStatic { AssetGuid = NetworkObjectGuid.Parse(Guid.NewGuid().ToString("N")) };
+                var extraId = source.Config.PrefabTable.AddSource(extra);
+                copy = BattleRunnerLifecycle.CreateCooperativeConfigOverride(source);
+                Assert.That(copy, Is.Not.Null);
+                Assert.That(copy.Config.Heap, Is.Not.SameAs(source.Config.Heap));
+                Assert.That(source.Config.Heap.PageShift, Is.EqualTo(size));
+                Assert.That(source.Config.Heap.PageCount, Is.EqualTo(count));
+                Assert.That(copy.Config.Heap.PageShift, Is.EqualTo(expectedSize));
+                Assert.That(copy.Config.Heap.PageCount, Is.EqualTo(expectedCount));
+                Assert.That(copy.Config.Heap.GlobalsSize, Is.EqualTo(2048));
+                Assert.That(copy.Config.PrefabTable.GetId(extra.AssetGuid), Is.EqualTo(extraId));
+                foreach (var (id, prefab) in global.Config.PrefabTable.GetEntries())
+                    Assert.That(copy.Config.PrefabTable.GetId(prefab.AssetGuid), Is.EqualTo(id));
+                foreach (var meta in global.BehaviourMeta)
+                    Assert.That(copy.Config.GetExecutionOrder(meta.Type), Is.EqualTo(meta.ExecutionOrder));
+                Assert.That(copy.Config.AssembliesToWeave, Is.EqualTo(source.Config.AssembliesToWeave));
+                Assert.That(NetworkProjectConfigAsset.Global, Is.SameAs(global));
+            }
+            finally
+            {
+                Object.DestroyImmediate(copy);
+                Object.DestroyImmediate(source);
+            }
+            Assert.That(NetworkProjectConfigAsset.Global, Is.SameAs(global));
+            Assert.That(global.Config.PrefabTable.GetEntries().Any(), Is.True);
+        }
+
+        [TestCase(1024)]
+        [TestCase(2048)]
+        public void ExistingEnoughCapacityUsesOriginalFusionSettings(int pages)
+        {
+            var source = Object.Instantiate(NetworkProjectConfigAsset.Global);
+            try
+            {
+                source.Config.Heap.PageShift = PageSizes._32Kb;
+                source.Config.Heap.PageCount = pages;
+                Assert.That(BattleRunnerLifecycle.CreateCooperativeConfigOverride(source), Is.Null);
+                Assert.That(source.Config.Heap.PageCount, Is.EqualTo(pages));
+            }
+            finally { Object.DestroyImmediate(source); }
+        }
+
         [Test]
         public void LifecycleStartsStopped()
         {

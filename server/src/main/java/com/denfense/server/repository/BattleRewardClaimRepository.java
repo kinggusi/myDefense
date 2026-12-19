@@ -9,4 +9,5 @@ import java.util.Optional;
 public interface BattleRewardClaimRepository extends JpaRepository<BattleRewardClaim, Long> {
     Optional<BattleRewardClaim> findByUserIdAndRewardKey(Long userId, String rewardKey);
     List<BattleRewardClaim> findByBattleSessionIdOrderByIdAsc(String battleSessionId);
+    List<BattleRewardClaim> findByBattleSessionIdAndUserIdOrderByIdAsc(String battleSessionId, Long userId);
 }

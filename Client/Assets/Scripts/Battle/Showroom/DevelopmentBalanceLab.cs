@@ -437,7 +437,7 @@ namespace MyDefense.Battle.Showroom
             {
                 ulong id = (ulong)++_spawned;
                 var definition = _monsters.monsters.First(m => m.monsterId == _runningSettings.monsterId);
-                bool boss = string.Equals(definition.monsterType, "BOSS", StringComparison.OrdinalIgnoreCase);
+                bool boss = BattleBalanceShowroomSettings.IsBossType(definition.monsterType);
                 LaneType lane = boss ? LaneType.BossSharedLane : LaneType.Player1Lane;
                 var path = PathManager.Instance?.GetPath(lane);
                 if (path == null || path.Count < 2) throw new InvalidOperationException("몬스터 이동 경로가 없습니다.");
@@ -471,7 +471,7 @@ namespace MyDefense.Battle.Showroom
                 view = unit.AddComponent<BattleUnitArtView>();
                 if (!view.Configure(catalog, (BattleUnitVisual)_runningSettings.previewVisual, _runningSettings.darkBold)) throw new InvalidOperationException("선택한 개발 예시 외형이 없습니다.");
             }
-            else if (_profiles.TryGet(_runningSettings.alienId, out UnitPresentationProfile profile))
+            else if (_profiles.TryGet(_runningSettings.alienId, _measurement.Result.grade, out UnitPresentationProfile profile))
             {
                 view = unit.AddComponent<BattleUnitArtView>();
                 if (!view.Configure(profile, _runningSettings.darkBold)) throw new InvalidOperationException("등록 외형의 포즈/DarkBold를 확인하세요.");

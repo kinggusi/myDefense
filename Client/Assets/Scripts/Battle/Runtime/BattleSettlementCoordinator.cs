@@ -30,6 +30,7 @@ namespace MyDefense.Battle.Runtime
 
         public bool IsConfigured => _configured;
         public bool IsSubmitted => _submitted;
+        public bool IsRequestInFlight => _requestInFlight;
         public bool HasPendingSettlement => _pendingSummary != null;
         public string LastError { get; private set; }
 
@@ -130,6 +131,21 @@ namespace MyDefense.Battle.Runtime
             Debug.Log($"[BattleSettlement] request-json={requestJson}");
 #endif
             _requestInFlight = true;
+            LastError = null;
+            if (_rosterRegistration is AlphaBattleSession alpha)
+            {
+                StartCoroutine(alpha.Ticket.Send("/settlement", requestJson, result =>
+                {
+                    if (!_configured || _pendingSummary != summary) return;
+                    if (result.Success) HandleResponse(summary, result.Body);
+                    else
+                    {
+                        _requestInFlight = false;
+                        LastError = "정산 요청 실패: " + result.Status;
+                    }
+                }));
+                return;
+            }
             NetworkManager.Instance.PostJson(
                 SettlementPath,
                 requestJson,

@@ -51,11 +51,7 @@ public class BattleSettlementService {
 
         BattleSettlement byRequest = settlements.findByRequestId(request.requestId()).orElse(null);
         if (byRequest != null) {
-            if (!byRequest.getBattleSessionId().equals(request.battleSessionId())
-                    || !byRequest.getSummaryHash().equals(request.summaryHash())
-                    || !Objects.equals(byRequest.getMapId(), request.mapId())) {
-                throw new BusinessException(ErrorCode.BATTLE_REQUEST_CONFLICT);
-            }
+            validateRequestReplay(byRequest, request);
             return response(byRequest, true, request);
         }
 
@@ -79,7 +75,10 @@ public class BattleSettlementService {
             settlement = write.settlement();
         } catch (DataIntegrityViolationException exception) {
             BattleSettlement winner = lookup.byRequest(request.requestId());
-            if (winner != null) return response(winner, true, request);
+            if (winner != null) {
+                validateRequestReplay(winner, request);
+                return response(winner, true, request);
+            }
             winner = lookup.bySession(request.battleSessionId());
             if (winner != null) {
                 if (!winner.getSummaryHash().equals(request.summaryHash())
@@ -93,11 +92,20 @@ public class BattleSettlementService {
         return response(settlement, false, request);
     }
 
+    private void validateRequestReplay(BattleSettlement existing, BattleSettlementDtos.Request request) {
+        if (!existing.getBattleSessionId().equals(request.battleSessionId())
+                || !existing.getSummaryHash().equals(request.summaryHash())
+                || !Objects.equals(existing.getMapId(), request.mapId())) {
+            throw new BusinessException(ErrorCode.BATTLE_REQUEST_CONFLICT);
+        }
+    }
+
     private void validateRecoveredSettlement(
             BattleSettlement existing,
             BattleSettlementDtos.Request request
     ) {
-        boolean payloadMatches = existing.getSummaryHash().equals(request.summaryHash())
+        boolean payloadMatches = existing.getBattleSessionId().equals(request.battleSessionId())
+                && existing.getSummaryHash().equals(request.summaryHash())
                 && Objects.equals(existing.getMapId(), request.mapId());
         if (existing.getRequestId().equals(request.requestId())) {
             if (!payloadMatches) throw new BusinessException(ErrorCode.BATTLE_REQUEST_CONFLICT);

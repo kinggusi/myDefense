@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using Fusion;
 using MyDefense.Battle.Balance.Canonical;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Runtime;
 using MyDefense.Shared.Contracts;
 using UnityEngine;
@@ -13,9 +14,8 @@ using Unity.Profiling;
 namespace MyDefense.Battle.Presentation
 {
     /// <summary>
-    /// Development visualization for the authoritative Kidnap board state.
-    /// It intentionally uses primitive geometry until the networked Alien
-    /// object/prefab path is introduced by the next Battle task.
+    /// Presents the authoritative Kidnap board using the shared unit prefab.
+    /// Optional local artwork never changes the unit identity or attack snapshot.
     /// </summary>
     public sealed class FusionKidnapBoardView : MonoBehaviour
     {
@@ -27,13 +27,32 @@ namespace MyDefense.Battle.Presentation
         private GameObject _unitPrefab;
         private bool _unitPrefabResolved;
         private readonly Dictionary<int, Dictionary<long, BattleAlienAttackSnapshotJson>> _attackCatalogs = new();
-        private readonly HashSet<int> _loadingAttackCatalogs = new();
-        private readonly HashSet<int> _failedAttackCatalogs = new();
-        private readonly Dictionary<int, string> _loadedPlayerIds = new();
-        private readonly Dictionary<int, string> _requestedPlayerIds = new();
+        private sealed class EntryRequest
+        {
+            public BattleSessionContext Session;
+            public string PlayerId;
+            public float RetryAt = float.PositiveInfinity;
+            public int Retries;
+
+            public void ScheduleRetry(long status)
+            {
+                float delay = EntryRetryDelay(status, Retries);
+                if (delay <= 0f) return;
+                Retries++;
+                RetryAt = Time.unscaledTime + delay;
+            }
+        }
+        private readonly Dictionary<int, EntryRequest> _entryRequests = new();
         private int _selectedLocalMythicSlot = -1;
         private bool _soloPlayerOneMode;
         private BattleWaveExecutor _dailyWaveExecutor;
+        private UnitPresentationRegistry _artRegistry;
+        private readonly Dictionary<ulong, (BattleUnitArtShot shot, long attacker, float started)> _artShots = new();
+        private readonly List<ulong> _expiredArtShots = new();
+        private float _nextArtCleanup;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private BattleDevelopmentArtOverride _artOverride;
+#endif
         private readonly Dictionary<long,GameObject> _unitViews=new();
         private readonly List<GameObject> _visibleUnits=new();
         private readonly List<long> _staleViewKeys=new();
@@ -46,6 +65,21 @@ namespace MyDefense.Battle.Presentation
         private static readonly ProfilerMarker ReconcileMarker=new("Battle.Board.Reconcile");
 
         public int SelectedLocalMythicSlot => _selectedLocalMythicSlot;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Only the isolated Fusion Single balance showroom may replace account lookups.
+        public Func<int, int, long, BattleAlienAttackSnapshotJson> BalanceShowroomStats;
+        private bool UsesBalanceShowroomStats => _authority != null && _authority.IsBalanceShowroomSession;
+        public void RefreshBalanceShowroomStats()
+        {
+            if (!UsesBalanceShowroomStats) return;
+            ApplyCatalogToExistingUnits(1); ApplyCatalogToExistingUnits(2);
+        }
+        public void ConfigureBalanceShowroomPrefab(GameObject prefab)
+        {
+            if (!UsesBalanceShowroomStats || prefab == null || prefab.GetComponent<UnitAttack>() == null) return;
+            _unitPrefab = prefab; _unitPrefabResolved = true;
+        }
+#endif
 
         public void SetSoloPlayerOneMode(bool enabled)
         {
@@ -58,11 +92,15 @@ namespace MyDefense.Battle.Presentation
         private void OnEnable()
         {
             Active = this;
-            _authority = FindFirstObjectByType<BattleWaveStateAuthority>();
+            _authority = GetComponent<BattleWaveStateAuthority>();
             if (_authority == null) return;
             _player1Grid = GameObject.Find("GridManager")?.transform;
             _player2Grid = GameObject.Find("EnemyGridParent")?.transform;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _unitPrefab = UsesBalanceShowroomStats ? null : ResolveUnitPrefab();
+#else
             _unitPrefab = ResolveUnitPrefab();
+#endif
             _unitPrefabResolved = true;
             Interaction=GetComponent<BattleBoardInteractionPresentation>();
             if(Interaction==null)Interaction=gameObject.AddComponent<BattleBoardInteractionPresentation>();
@@ -74,9 +112,10 @@ namespace MyDefense.Battle.Presentation
                 surface.Configure(_player1Grid, _player2Grid, artCatalog);
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (GetComponent<BattleDevelopmentArtOverride>() == null)
-                gameObject.AddComponent<BattleDevelopmentArtOverride>();
+            _artOverride = GetComponent<BattleDevelopmentArtOverride>() ?? gameObject.AddComponent<BattleDevelopmentArtOverride>();
+            if (!UsesBalanceShowroomStats)
 #endif
+                ConnectRegisteredArtwork();
             _authority.KidnapApplied += ApplyKidnap;
             _authority.InjectorApplied += ApplyInjector;
             _authority.MutationApplied += ApplyMutation;
@@ -88,6 +127,10 @@ namespace MyDefense.Battle.Presentation
 
         private void OnDisable()
         {
+            StopAllCoroutines();
+            _entryRequests.Clear();
+            _attackCatalogs.Clear();
+            DisconnectRegisteredArtwork();
             if (Active == this)
                 Active = null;
             if (_authority != null)
@@ -114,6 +157,7 @@ namespace MyDefense.Battle.Presentation
             foreach(var pair in _unitViews)if(pair.Value==null)_staleViewKeys.Add(pair.Key);
             foreach(long key in _staleViewKeys)_unitViews.Remove(key);
             _visibleUnits.RemoveAll(unit=>unit==null);
+            if (_artRegistry != null) RefreshArtworkState();
 
             BindDailyWaveEvents();
 
@@ -129,6 +173,108 @@ namespace MyDefense.Battle.Presentation
                 if (!_soloPlayerOneMode)
                     ReconcileSlot(2, slotIndex);
             }
+        }
+
+        private void ConnectRegisteredArtwork()
+        {
+            var registry = UnitPresentationRegistry.Load();
+            foreach (var profile in registry.Profiles)
+            {
+                if (!profile.useInBattle) continue;
+                _artRegistry = registry;
+                UnitViewChanged += BindRegisteredArtwork;
+                BattleProjectileNetworkState.PresentationSpawned += OnArtworkLaunch;
+                BattleProjectileSpawner.PresentationPrimaryHit += OnArtworkHit;
+                BattleProjectileSpawner.PresentationSessionReset += OnArtworkReset;
+                break;
+            }
+        }
+
+        private void DisconnectRegisteredArtwork()
+        {
+            if (_artRegistry == null) return;
+            UnitViewChanged -= BindRegisteredArtwork;
+            BattleProjectileNetworkState.PresentationSpawned -= OnArtworkLaunch;
+            BattleProjectileSpawner.PresentationPrimaryHit -= OnArtworkHit;
+            BattleProjectileSpawner.PresentationSessionReset -= OnArtworkReset;
+            foreach (var unit in _visibleUnits) UnitPresentationRegistry.ReleaseBattle(unit);
+            _artShots.Clear();
+            _artRegistry = null;
+        }
+
+        private bool DevelopmentOverrideActive
+        {
+            get
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                return _artOverride != null && _artOverride.isActiveAndEnabled
+                    && _artOverride.CurrentSelection != BattleDevelopmentArtOverride.Selection.Off;
+#else
+                return false;
+#endif
+            }
+        }
+
+        private void BindRegisteredArtwork(GameObject unit)
+        {
+            if (!DevelopmentOverrideActive) _artRegistry.BindBattle(unit);
+        }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Change ownership synchronously: a shot or merge can arrive before the next Update.
+        internal void OnDevelopmentArtworkChanged(bool active)
+        {
+            if (_artRegistry == null) return;
+            _artShots.Clear();
+            foreach (var unit in _visibleUnits)
+                if (active) UnitPresentationRegistry.ReleaseBattle(unit);
+                else _artRegistry.BindBattle(unit);
+        }
+#endif
+        private void RefreshArtworkState()
+        {
+            if (_artShots.Count == 0 || Time.unscaledTime < _nextArtCleanup) return;
+            _nextArtCleanup = Time.unscaledTime + 1f;
+            _expiredArtShots.Clear();
+            foreach (var pair in _artShots)
+                if (Time.unscaledTime - pair.Value.started > 12f) _expiredArtShots.Add(pair.Key);
+            foreach (ulong id in _expiredArtShots) _artShots.Remove(id);
+        }
+
+        private void OnArtworkLaunch(BattleProjectileNetworkState projectile)
+        {
+            if (DevelopmentOverrideActive || projectile == null || _authority == null
+                || projectile.Runner != _authority.Runner || projectile.gameObject.scene != gameObject.scene
+                || !TryGetUnitTransform(projectile.AttackerServerId, out var unit)
+                || !unit.TryGetComponent<BattleUnitArtView>(out var art)
+                || !art.IsArtworkActive || art.Profile == null || !art.Profile.useInBattle) return;
+            // Snapshot at launch. Never re-resolve a potentially reused slot at impact.
+            var shot = art.CaptureShot(projectile.RuntimeProjectileId);
+            if (!shot.Matches(art)) return;
+            var painted = projectile.GetComponent<BattlePaintedProjectileView>()
+                ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
+            painted.Configure(projectile, art, shot);
+            _artShots[projectile.RuntimeProjectileId] = (shot, projectile.AttackerServerId, Time.unscaledTime);
+        }
+
+        private void OnArtworkHit(BattleProjectileSpawner sender, ulong id, long attacker, Vector3 position)
+        {
+            if (DevelopmentOverrideActive || sender == null || _authority == null || sender.Runner != _authority.Runner
+                || sender.gameObject.scene != gameObject.scene
+                || !_artShots.TryGetValue(id, out var stamp) || stamp.attacker != attacker) return;
+            _artShots.Remove(id);
+            BattleArtImpact.Play(stamp.shot.Effects, stamp.shot.Visual >= BattleUnitVisual.Puppeteer1 ? 2 : 4,
+                position + Vector3.up * .1f, .72f, .30f);
+        }
+
+        private void OnArtworkReset(BattleProjectileSpawner sender)
+        {
+            if (sender == null || sender.gameObject.scene != gameObject.scene || _authority == null
+                || sender.Runner != _authority.Runner) return;
+            _artShots.Clear();
+            foreach (var unit in _visibleUnits)
+                if (unit != null && unit.TryGetComponent<BattleUnitArtView>(out var art) && art.Profile != null)
+                    art.ResetShotHistory();
         }
 
         private void ReconcileSlot(int playerSlot, int slotIndex)
@@ -714,62 +860,98 @@ namespace MyDefense.Battle.Presentation
             return Mathf.Abs(divisor) > 0.0001f ? value / divisor : value;
         }
 
-        private void EnsureAttackCatalog(int playerSlot, string playerId)
+        private static float EntryRetryDelay(long status, int retries)
         {
-            if (!_authority.IsAuthoritative || string.IsNullOrWhiteSpace(playerId))
-                return;
-            if (!_requestedPlayerIds.TryGetValue(playerSlot, out string requestedPlayerId)
-                || !string.Equals(requestedPlayerId, playerId, StringComparison.Ordinal))
-            {
-                _requestedPlayerIds[playerSlot] = playerId;
-                _failedAttackCatalogs.Remove(playerSlot);
-            }
-            if (_loadedPlayerIds.TryGetValue(playerSlot, out string loadedPlayerId)
-                && string.Equals(loadedPlayerId, playerId, StringComparison.Ordinal))
-                return;
-            if (_failedAttackCatalogs.Contains(playerSlot))
-                return;
-            if (_loadingAttackCatalogs.Contains(playerSlot))
-                return;
-
-            _loadingAttackCatalogs.Add(playerSlot);
-            StartCoroutine(LoadAttackCatalog(playerSlot, playerId));
+            if (retries >= 2 || !(status == 0 || status == 408 || status == 429 || status >= 500)) return 0f;
+            return retries == 0 ? 5f : 10f;
         }
 
-        private IEnumerator LoadAttackCatalog(int playerSlot, string playerId)
+        private void EnsureAttackCatalog(int playerSlot, string playerId)
         {
-            string url = RuntimeEnvironmentConfig.ApiBaseUrl
-                + "/battle/entry/attack-snapshots?playerId="
-                + UnityWebRequest.EscapeURL(playerId);
-            using UnityWebRequest request = UnityWebRequest.Get(url);
-            request.timeout = 10;
-            yield return request.SendWebRequest();
-
-            _loadingAttackCatalogs.Remove(playerSlot);
-            if (request.result != UnityWebRequest.Result.Success)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (UsesBalanceShowroomStats) return;
+#endif
+            if (!_authority.IsAuthoritative) return;
+            BattleSessionContext session = _authority.Executor?.RuntimeSession;
+            bool matches = _authority.MatchesEntryPlayer(session, playerSlot, playerId);
+            if (matches && _entryRequests.TryGetValue(playerSlot, out var current)
+                && current.Session == session && current.PlayerId == playerId)
             {
-                _failedAttackCatalogs.Add(playerSlot);
-                Debug.LogError($"[FusionKidnapBoardView] Attack snapshot load failed for player {playerSlot}: {request.error}");
+                if (Time.unscaledTime < current.RetryAt) return;
+                current.RetryAt = float.PositiveInfinity;
+                StartCoroutine(LoadAttackCatalog(playerSlot, current));
+                return;
+            }
+            _entryRequests.Remove(playerSlot);
+            if (_attackCatalogs.Remove(playerSlot))
+                ApplyCatalogToExistingUnits(playerSlot);
+            if (!matches) return;
+            var entry = new EntryRequest { Session = session, PlayerId = playerId };
+            _entryRequests[playerSlot] = entry;
+            StartCoroutine(LoadAttackCatalog(playerSlot, entry));
+        }
+
+        private IEnumerator LoadAttackCatalog(int playerSlot, EntryRequest pending)
+        {
+            string playerId = pending.PlayerId;
+            string query = "?playerId=" + UnityWebRequest.EscapeURL(playerId);
+            string body = null;
+            long status = 0;
+            var alpha = _authority.Alpha;
+            if (alpha != null)
+            {
+                // Host's own authenticated match ticket, never the remote player's token.
+                yield return alpha.Ticket.Send("/snapshots" + query, null, result =>
+                {
+                    status = result.Status;
+                    if (result.Success) body = result.Body;
+                });
+            }
+            else
+            {
+                string url = RuntimeEnvironmentConfig.ApiBaseUrl + "/battle/entry/attack-snapshots" + query;
+                using UnityWebRequest request = UnityWebRequest.Get(url);
+                request.timeout = 10;
+                yield return request.SendWebRequest();
+                status = request.result == UnityWebRequest.Result.ConnectionError
+                    || request.result == UnityWebRequest.Result.DataProcessingError ? 0 : request.responseCode;
+                if (request.result == UnityWebRequest.Result.Success) body = request.downloadHandler.text;
+            }
+
+            if (!_entryRequests.TryGetValue(playerSlot, out var current) || current != pending) yield break;
+            if (_authority == null || !_authority.MatchesEntryPlayer(pending.Session, playerSlot, playerId))
+            {
+                _entryRequests.Remove(playerSlot);
+                yield break;
+            }
+            if (body == null)
+            {
+                pending.ScheduleRetry(status);
+                Debug.LogWarning($"[FusionKidnapBoardView] Attack snapshot load failed for player {playerSlot}: {status}");
                 yield break;
             }
 
             BattleAttackSnapshotCatalogJson response;
             try
             {
-                response = JsonUtility.FromJson<BattleAttackSnapshotCatalogJson>(request.downloadHandler.text);
+                response = JsonUtility.FromJson<BattleAttackSnapshotCatalogJson>(body);
             }
             catch (Exception exception)
             {
-                _failedAttackCatalogs.Add(playerSlot);
+                pending.ScheduleRetry(0);
                 Debug.LogError($"[FusionKidnapBoardView] Attack snapshot JSON is invalid: {exception.Message}");
                 yield break;
             }
 
             BattleWaveExecutor executor = _authority.Executor;
+            if (response == null)
+            {
+                pending.ScheduleRetry(0);
+                yield break;
+            }
             if (!IsCompatibleCatalog(response, executor)
                 || !string.Equals(response.playerId, playerId, StringComparison.Ordinal))
             {
-                _failedAttackCatalogs.Add(playerSlot);
                 Debug.LogError($"[FusionKidnapBoardView] Attack snapshot balance mismatch for player {playerSlot}.");
                 yield break;
             }
@@ -785,14 +967,18 @@ namespace MyDefense.Battle.Presentation
             }
             if (catalog.Count == 0)
             {
-                _failedAttackCatalogs.Add(playerSlot);
+                pending.ScheduleRetry(0);
                 Debug.LogError($"[FusionKidnapBoardView] Attack snapshot catalog is empty for player {playerSlot}.");
                 yield break;
             }
 
             _attackCatalogs[playerSlot] = catalog;
-            _loadedPlayerIds[playerSlot] = playerId;
-            _failedAttackCatalogs.Remove(playerSlot);
+            if (response.unlockedMythicIds == null || !Array.TrueForAll(response.unlockedMythicIds, catalog.ContainsKey)
+                || !_authority.BindMythicUnlocks(pending.Session, playerSlot, playerId, response.unlockedMythicIds))
+            {
+                pending.ScheduleRetry(0);
+                Debug.LogWarning($"[FusionKidnapBoardView] Mythic ownership unavailable for player {playerSlot}.");
+            }
             ApplyCatalogToExistingUnits(playerSlot);
             Debug.Log($"[FusionKidnapBoardView] Applied {catalog.Count} server-calculated attack snapshots for player {playerSlot}.");
         }
@@ -872,14 +1058,25 @@ namespace MyDefense.Battle.Presentation
 
         private bool ApplyAttackSnapshot(GameObject unit, int playerSlot, long alienId)
         {
-            if (unit == null
-                || !_attackCatalogs.TryGetValue(playerSlot, out Dictionary<long, BattleAlienAttackSnapshotJson> catalog)
-                || !catalog.TryGetValue(alienId, out BattleAlienAttackSnapshotJson entry))
-                return false;
+            if (unit == null) return false;
             UnitData data = unit.GetComponent<UnitData>();
             UnitAttack attack = unit.GetComponent<UnitAttack>();
             if (data == null || attack == null)
                 return false;
+            BattleAlienAttackSnapshotJson entry = null;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (UsesBalanceShowroomStats)
+                entry = BalanceShowroomStats?.Invoke(playerSlot, (int)((uint)data.serverId - 1), alienId);
+            else
+#endif
+            if (_attackCatalogs.TryGetValue(playerSlot, out Dictionary<long, BattleAlienAttackSnapshotJson> catalog))
+                catalog.TryGetValue(alienId, out entry);
+            if (entry == null)
+            {
+                if (_authority != null && _authority.IsSpawnedForAccess && _authority.IsAuthoritative) attack.enabled = false;
+                return false;
+            }
+            attack.enabled = true;
 
             AlienAttackSnapshot snapshot = AlienAttackSnapshot.FromCalculatedStats(
                 data.serverId,
@@ -917,6 +1114,7 @@ namespace MyDefense.Battle.Presentation
             public string balanceVersion;
             public string contentHash;
             public BattleAlienAttackSnapshotJson[] aliens;
+            public long[] unlockedMythicIds;
         }
 
         [Serializable]

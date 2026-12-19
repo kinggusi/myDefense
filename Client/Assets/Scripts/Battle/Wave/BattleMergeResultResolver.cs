@@ -46,6 +46,21 @@ namespace MyDefense.Battle
         public static bool TryResolveMythicCandidates(ulong seed, IReadOnlyCollection<long> previousCandidates, out long[] candidates)
         {
             candidates = null;
+            return TryReadMythicPool(out long[] pool)
+                && TryPickMythics(seed, pool, previousCandidates, out candidates);
+        }
+
+        public static bool TryGetOwnedMythicPool(IReadOnlyCollection<long> unlockedMythicIds, out long[] pool)
+        {
+            pool = null;
+            if (unlockedMythicIds == null || !TryReadMythicPool(out long[] canonical)) return false;
+            pool = canonical.Where(id => unlockedMythicIds.Contains(id)).ToArray();
+            return true;
+        }
+
+        internal static bool TryReadMythicPool(out long[] pool)
+        {
+            pool = null;
             var source = new StreamingAssetsCanonicalBalanceFileSource();
             if (!source.TryReadAllBytes("alien-spec.json", out byte[] bytes)) return false;
             if (!source.TryReadAllBytes("mythic-choice-balance.json", out byte[] choiceBytes)) return false;
@@ -57,12 +72,20 @@ namespace MyDefense.Battle
                 choice = JsonUtility.FromJson<MythicChoiceDocument>(Encoding.UTF8.GetString(choiceBytes));
             }
             catch (Exception) { return false; }
-            var excluded = new HashSet<long>(choice?.excludedAlienIds ?? Array.Empty<long>());
-            long[] pool = (document?.items ?? Array.Empty<AlienSpec>())
+            if (choice?.excludedAlienIds == null || choice.mythicChoices?.FirstOrDefault()?.enabled != true) return false;
+            var excluded = new HashSet<long>(choice.excludedAlienIds);
+            pool = (document?.items ?? Array.Empty<AlienSpec>())
                 .Where(item => item != null && item.alienId > 0 && string.Equals(item.grade, "MYTHIC", StringComparison.Ordinal) && !excluded.Contains(item.alienId))
-                .OrderBy(item => item.alienId)
                 .Select(item => item.alienId)
+                .Distinct().OrderBy(id => id)
                 .ToArray();
+            return pool.Length > 0;
+        }
+
+        internal static bool TryPickMythics(ulong seed, long[] pool, IReadOnlyCollection<long> previousCandidates, out long[] candidates)
+        {
+            candidates = null;
+            if (pool == null || pool.Length < 3) return false;
             long[] available = pool.Where(id => previousCandidates == null || !previousCandidates.Contains(id)).ToArray();
             if (available.Length < 3) return false;
             int start = (int)(seed % (ulong)available.Length);

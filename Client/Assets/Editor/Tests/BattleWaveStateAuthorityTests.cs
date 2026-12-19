@@ -292,6 +292,44 @@ namespace MyDefense.Battle.Tests
             Assert.That(BattleWaveStateAuthority.ResolveInheritedMutation("DNA_A", "DNA_B", 1), Is.EqualTo("DNA_B"));
         }
 
+        [TestCase(0, true)]
+        [TestCase(408, true)]
+        [TestCase(429, true)]
+        [TestCase(503, true)]
+        [TestCase(401, false)]
+        [TestCase(403, false)]
+        [TestCase(404, false)]
+        public void BattleEntryRetriesOnlyTransientFailuresAtMostTwice(int status, bool transient)
+        {
+            var method = typeof(MyDefense.Battle.Presentation.FusionKidnapBoardView)
+                .GetMethod("EntryRetryDelay", BindingFlags.NonPublic | BindingFlags.Static);
+            float Delay(int retry) => (float)method.Invoke(null, new object[] { (long)status, retry });
+            Assert.That(Delay(0), Is.EqualTo(transient ? 5f : 0f));
+            Assert.That(Delay(1), Is.EqualTo(transient ? 10f : 0f));
+            Assert.That(Delay(2), Is.Zero);
+        }
+
+        [Test]
+        public void MythicOwnershipMustBePresentAndCanonicalAndExcludesSpecialIds()
+        {
+            Assert.False(BattleMergeResultResolver.TryGetOwnedMythicPool(null, out _));
+            Assert.True(BattleMergeResultResolver.TryGetOwnedMythicPool(new long[0], out var none));
+            Assert.IsEmpty(none);
+            Assert.True(BattleMergeResultResolver.TryGetOwnedMythicPool(
+                new long[] { 48, 47, 31, 29, 31, 1, 28, 999, 30 }, out var owned));
+            Assert.That(owned, Is.EqualTo(new long[] { 29, 30, 31 }));
+        }
+
+        [Test]
+        public void StandardGoldAndDailyWalletUseTheSamePlayerOneDefault()
+        {
+            Assert.That(BattleWaveStateAuthority.DefaultInitialInGameGold, Is.EqualTo(500));
+            var daily = new DailyBattleWalletInitialization(BattleWaveStateAuthority.DefaultInitialInGameGold);
+            Assert.That(daily.Player1Initial, Is.EqualTo(500));
+            Assert.That(daily.Player2Initial, Is.Zero);
+            Assert.That(daily.Player2Current, Is.Zero);
+        }
+
         [Test]
         public void MythicCandidatesAndRerollPolicyComeFromCanonicalBalance()
         {
@@ -313,7 +351,7 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
-        public void LockedMythicKeepsInheritedDnaSealedAndBlocksDirectInjector()
+        public void InheritedDnaIsActiveEvenWhenCanonicalMythicIsLocked()
         {
             Assert.That(BattleMergeResultResolver.TryGetMythicMutationEligibility(29, out bool unlocked), Is.True);
             Assert.That(unlocked, Is.True);
@@ -322,7 +360,7 @@ namespace MyDefense.Battle.Tests
             Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(29, "DNA_A"),
                 Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.ACTIVE));
             Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(33, "DNA_A"),
-                Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.SEALED));
+                Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.ACTIVE));
             Assert.That(BattleWaveStateAuthority.ResolveMythicMutationState(33, null),
                 Is.EqualTo(MyDefense.Shared.Contracts.BattleMutationState.NONE));
         }
@@ -373,14 +411,25 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
-        public void InjectorCanReplaceActiveUnlockedMythicButNeverSealedMythic()
+        public void InjectorCanReplaceDnaAtEveryGradeIncludingLegacyPendingOrSealed()
         {
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.ACTIVE, true), Is.True);
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.NONE, true), Is.True);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.SEALED, false), Is.False);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.ACTIVE, false), Is.False);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(3, BattleMutationState.PENDING, true), Is.False);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.SEALED, false), Is.True);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(4, BattleMutationState.ACTIVE, false), Is.True);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(3, BattleMutationState.PENDING, true), Is.True);
+            for (byte grade = 0; grade <= 4; grade++)
+            {
+                Assert.True(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.NONE, false));
+                Assert.True(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.ACTIVE, false));
+                Assert.False(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.INJECTOR, true));
+            }
+            Assert.False(BattleWaveStateAuthority.CanApplyInjectorToTarget(5, BattleMutationState.NONE, true));
         }
+
+        [TestCase(MatchState.RUNNING, true)] [TestCase(MatchState.CLEARED, false)] [TestCase(MatchState.FAILED, false)]
+        public void KidnapIsAllowedOnlyDuringRunningMatch(MatchState state, bool expected)
+            => Assert.That(BattleWaveStateAuthority.AllowsKidnapInMatch(state), Is.EqualTo(expected));
 
         [Test]
         public void ReconnectSnapshotPreservesPendingAndSealedMutationDna()

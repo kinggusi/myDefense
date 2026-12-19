@@ -31,7 +31,8 @@ public sealed class LobbyMidnightSocialUiTests
             var scroll=viewport.GetComponent<ScrollRect>();Assert.IsTrue(scroll.vertical);Assert.IsFalse(scroll.horizontal);
             Assert.AreEqual(2,scroll.content.childCount);
             foreach(var button in viewport.GetComponentsInChildren<Button>())
-            {Assert.IsFalse(button.interactable);Assert.AreEqual(0,button.onClick.GetPersistentEventCount());Assert.AreEqual("연결 준비 중",button.GetComponentInChildren<Text>().text);}
+            {Assert.IsFalse(button.interactable);Assert.AreEqual(0,button.onClick.GetPersistentEventCount());Assert.AreEqual("준비 중",button.GetComponentInChildren<Text>().text);}
+            Assert.IsFalse(viewport.GetComponentsInChildren<Text>().Any(t=>t.text.Contains("연동")));
             Assert.AreEqual(MidnightLobbyTheme.ContentBottom,viewport.offsetMin.y);
             Assert.IsFalse(viewport.GetComponentsInChildren<Text>().Any(t=>t.text.Contains("3/3")));
             Canvas.ForceUpdateCanvases();Assert.Greater(viewport.rect.height,700);

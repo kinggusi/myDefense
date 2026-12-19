@@ -1,4 +1,5 @@
 using System;
+using GachaShop.Core;
 using MyDefense.Shop;
 using NUnit.Framework;
 using UnityEditor;
@@ -6,6 +7,50 @@ using UnityEngine;
 
 public sealed class ShopCatalogTests
 {
+    [Test] public void CatalogRequiresExplicitWalletFieldsButAcceptsZeroBalancesAndUnlimitedOffers()
+    {
+        var catalog=ShopCatalogFixture.Example();catalog.wallet=new ShopWallet();catalog.luckyPurchasesRemaining=-1;
+        var document=Newtonsoft.Json.Linq.JObject.Parse(JsonUtility.ToJson(catalog));
+        var restored=ShopResponseValidation.ReadCatalog(document.ToString());
+        Assert.AreEqual(0,restored.wallet.diamond);Assert.AreEqual(-1,restored.offers[0].remainingPurchases);
+        ((Newtonsoft.Json.Linq.JObject)document["wallet"]).Remove("diamond");
+        Assert.Throws<FormatException>(()=>ShopResponseValidation.ReadCatalog(document.ToString()));
+        document["wallet"]["diamond"]="0";
+        Assert.Throws<FormatException>(()=>ShopResponseValidation.ReadCatalog(document.ToString()));
+        catalog.offers[0]=null;Assert.IsFalse(ShopResponseValidation.ValidCatalog(catalog));
+        catalog.offers=Array.Empty<ShopOffer>();Assert.IsFalse(ShopResponseValidation.ValidCatalog(catalog));
+    }
+    [Test] public void ReceiptMatchesTheConfirmedSlotAndHistoricalRewardNotAnotherSlotWithSameProduct()
+    {
+        var catalog=ShopCatalogFixture.Example();var first=catalog.offers[5];
+        var second=JsonUtility.FromJson<ShopOffer>(JsonUtility.ToJson(first));
+        second.slotKey="DAILY_2";second.alienId++;
+        catalog.offers=new[]{first,second};
+        var request=ShopPurchaseRequest.Confirm(catalog,second);
+        second.purchased=true;second.remainingPurchases=0;catalog.catalogRevision="historical";
+        var receipt=new ShopPurchaseResponse{requestId=request.requestId,offerId=request.offerId,catalog=catalog,
+            currencyType=second.currencyType,chargedPrice=second.price,rewardType=second.rewardType,rewardAmount=second.rewardAmount,alienId=second.alienId};
+        Assert.IsTrue(ShopResponseValidation.Matches(request,receipt));
+        receipt.alienId=first.alienId;Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+        receipt.alienId=second.alienId;receipt.chargedPrice++;Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+        receipt.chargedPrice--;receipt.offerId="OTHER";Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+        second.slotKey=first.slotKey;Assert.IsFalse(ShopResponseValidation.ValidCatalog(catalog));
+    }
+    [Test] public void LastDiscountUsesQuotedPriceAndRequiresConsistentOneBasedDrawsAndRewards()
+    {
+        var catalog=ShopCatalogFixture.Example();var ten=catalog.offers[1];
+        ten.discountRemaining=1;var request=ShopPurchaseRequest.Confirm(catalog,ten);
+        ten.discountRemaining=0;ten.price=ten.regularPrice;
+        var gacha=new GachaPurchaseResponse{productId="ALIEN_GACHA_TEN",price=request.expectedPrice,currencyType=request.expectedCurrency,
+            drawCount=10,draws=new GachaDraw[10],rewards=new[]{new GachaReward{alienId=22,grade="NORMAL",occurrenceCount=10}}};
+        for(int i=0;i<10;i++)gacha.draws[i]=new GachaDraw{order=i+1,alienId=22,grade="NORMAL"};
+        var receipt=new ShopPurchaseResponse{requestId=request.requestId,offerId=request.offerId,catalog=catalog,gacha=gacha,
+            currencyType=request.expectedCurrency,chargedPrice=request.expectedPrice,rewardType="GACHA",rewardAmount=10};
+        Assert.IsTrue(ShopResponseValidation.Matches(request,receipt));
+        gacha.draws[0].order=0;Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+        gacha.draws[0].order=1;gacha.rewards[0].occurrenceCount=9;Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+        receipt.gacha=null;Assert.IsFalse(ShopResponseValidation.Matches(request,receipt));
+    }
     [Test] public void HttpFixtureIsIsolatedRegisteredAndExcludedFromProduction()
     {
         Assert.IsTrue(System.IO.File.Exists(ShopCatalogAssetBuilder.HttpFixturePath));
@@ -49,12 +94,35 @@ public sealed class ShopCatalogTests
     [TestCase("ALIEN_GACHA_SINGLE","GACHA_SINGLE")][TestCase("ALIEN_GACHA_TEN","GACHA_TEN")]
     public void ExistingGachaButtonsMapToCatalogOffer(string oldId,string newId)
     {Assert.AreEqual(newId,ShopPresentation.GachaOfferId(oldId));}
+    [TestCase(404,null)][TestCase(404,"SHOP_LIMIT_REACHED")][TestCase(503,"SHOP_PRODUCT_NOT_FOUND")]
     [TestCase(401,null)][TestCase(403,"FORBIDDEN")][TestCase(200,"JSON_PARSE_ERROR")][TestCase(400,null)][TestCase(500,"INTERNAL_SERVER_ERROR")]
     public void AmbiguousAndAuthenticationFailuresKeepPending(long status,string code)
     {Assert.IsFalse(ShopPresentation.IsDefinitiveRejection(status,code));}
-    [TestCase("SHOP_QUOTE_CHANGED")][TestCase("INSUFFICIENT_ACCOUNT_GOLD")][TestCase("SHOP_LIMIT_REACHED")]
+    [TestCase("SHOP_QUOTE_CHANGED")][TestCase("INSUFFICIENT_ACCOUNT_GOLD")][TestCase("SHOP_LIMIT_REACHED")][TestCase("SHOP_BALANCE_CAP")]
     public void ExplicitNoChargeRejectionMayClearPending(string code)
     {Assert.IsTrue(ShopPresentation.IsDefinitiveRejection(400,code));}
+    [Test] public void ProductNotFoundAtItsServerStatusMayClearPending()
+    {Assert.IsTrue(ShopPresentation.IsDefinitiveRejection(404,"SHOP_PRODUCT_NOT_FOUND"));}
+    [Test] public void OldAdCannotShowAfterLeavingAndReenteringShop()
+    {
+        var root=new GameObject("ShopAdVisit");
+        try
+        {
+            var controller=root.AddComponent<ShopCatalogController>();
+            var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var visit=typeof(ShopCatalogController).GetField("shopVisit",flags);
+            var check=typeof(ShopCatalogController).GetMethod("CurrentAdVisit",flags);
+            controller.SetLobbyTab(0);
+            var original=new[]{visit.GetValue(controller)};
+            Assert.IsTrue((bool)check.Invoke(controller,original));
+            controller.SetLobbyTab(2);
+            Assert.IsFalse((bool)check.Invoke(controller,original));
+            controller.SetLobbyTab(0);
+            Assert.IsFalse((bool)check.Invoke(controller,original));
+            Assert.IsTrue((bool)check.Invoke(controller,new[]{visit.GetValue(controller)}));
+        }
+        finally{UnityEngine.Object.DestroyImmediate(root);}
+    }
     [TestCase(false,"local","http://localhost:8196/api",false)]
     [TestCase(true,"production","http://localhost:8196/api",false)]
     [TestCase(true,"local","https://game.example/api",false)]

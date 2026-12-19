@@ -54,6 +54,30 @@ class BattleEntryAttackSnapshotServiceTest {
     }
 
     @Test
+    void returnsOnlyOwnedCanonicalMythicsPerPlayerEvenWhenAllCatalogLevelsAreOne() {
+        UserRepository users = mock(UserRepository.class);
+        UserAlienRepository userAliens = mock(UserAlienRepository.class);
+        BalanceRegistry specs = mock(BalanceRegistry.class);
+        AlienStatCalculator calculator = mock(AlienStatCalculator.class);
+        User first = new User();
+        User second = new User();
+        when(users.findByUsername("first")).thenReturn(Optional.of(first));
+        when(users.findByUsername("second")).thenReturn(Optional.of(second));
+        when(userAliens.findAllByUser(first)).thenReturn(List.of(
+                new UserAlien(first, entitySpec(30)), new UserAlien(first, entitySpec(29)),
+                new UserAlien(first, entitySpec(7)), new UserAlien(first, entitySpec(999))));
+        when(userAliens.findAllByUser(second)).thenReturn(List.of(new UserAlien(second, entitySpec(31))));
+        var catalog = List.of(spec(31, "MYTHIC"), spec(30, "MYTHIC"), spec(7), spec(29, "MYTHIC"));
+        when(specs.getAllAlienSpecs()).thenReturn(catalog);
+        for (var spec : catalog) {
+            when(calculator.calculate(spec, 1)).thenReturn(stat("10", "1", "1", "3"));
+        }
+        var snapshots = service(users, userAliens, specs, calculator, mock(BalanceVersionRegistry.class));
+        assertThat(snapshots.getForPlayer("first").unlockedMythicIds()).containsExactly(29L, 30L);
+        assertThat(snapshots.getForPlayer("second").unlockedMythicIds()).containsExactly(31L);
+    }
+
+    @Test
     void developmentIdentityWithoutAccountReceivesCanonicalLevelOneStats() {
         UserRepository users = mock(UserRepository.class);
         UserAlienRepository userAliens = mock(UserAlienRepository.class);
@@ -73,6 +97,7 @@ class BattleEntryAttackSnapshotServiceTest {
 
         assertThat(response.aliens()).extracting(a -> a.alienId()).containsExactly(1L, 2L);
         assertThat(response.aliens()).extracting(a -> a.level()).containsOnly(1);
+        assertThat(response.unlockedMythicIds()).isEmpty();
     }
 
     @Test
@@ -108,7 +133,11 @@ class BattleEntryAttackSnapshotServiceTest {
     }
 
     private static AlienSpecBalance spec(long id) {
-        return new AlienSpecBalance(id, "Alien-" + id, "", "NORMAL", 10, 10, 1.0, 3.0, null, false);
+        return spec(id, "NORMAL");
+    }
+
+    private static AlienSpecBalance spec(long id, String grade) {
+        return new AlienSpecBalance(id, "Alien-" + id, "", grade, 10, 10, 1.0, 3.0, null, false);
     }
 
     private static AlienCurrentStat stat(String atk, String mp, String attackRate, String range) {

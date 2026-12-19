@@ -6,6 +6,14 @@
 
 ## 0. 사용 방법
 
+> 2026-12-19 사용자 지정 1~5 · P1-ALPHA-LOOP **부분 완료**: 격리 브랜치, 로비 → Battle → 로비, 행성별 기록, local/dev 2인 자동·친구 매칭과 본인 정산창. Windows 실제 두 클라이언트로 개발용 부분 패배 후 양쪽 복귀 확인. 최신 dev 전체 통합, 자연 승패·원격 기기·사람 인수는 미완료. 운영 유예는 유지. [근거 및 재현](test-reports/ALPHA-LOOP-2026-12-19.md)
+
+> 2026-12-19 · 사용자 지정 V2 보완: 보드 프리셋, 수치 출처와 DPS 구분, 공격·독성 주기, 실전 보유 신화·시작 골드 보완. EditMode 1,280/1,280, Java 610/610 + 변환 84/84, 로컬 Play 직접 검증. 원격 2인·사람 인수 대기. [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-V2.md)
+
+> 2026-12-19 사용자 지정 UI·Java 보완 — 상점 표시·구매 응답 검증, 메인/콘텐츠 안내·유닛 수량 영역, 퀘스트 보상 한도·재조회, 신화 교배 가속·요청 ID, 클랜 일괄 조회·권한을 수정했다. 테스트 전용 쇼룸 화면 비율 불일치도 수정했다. 최종 Unity EditMode **1,256/1,256**, Java **609/609**, 변환 **84/84**, 독립 재검토 필수 수정 0. 상점 격리 화면 검증, 실제 거래·실기기 및 사람 인수 대기(부분 완료). [검증 기록](test-reports/RELEASE-READINESS-2026-11-29.md). 커밋·푸시 없음.
+
+> 실제 전투 밸런스 쇼룸·출시 안정성 보완(2026-11-29): 사용자 지정으로 상/하 실제 보드·명령·실제 피해 경로를 사용하는 `P0-11-SHOWROOM-BALANCE-V2`를 추가했다. FREE 양쪽 배치로 실제 Wave2 진행, FREE/RULES 새 세션 초기화, 전 등급 Injector 즉시 적용·DNA Merge 계승 및 RUNNING 전용 Kidnap을 API 스모크로 확인했다. 집중 Unity **56/56**, UI **173/173**, 서버 전체 **602/602 PASS**, 독립 코드 리뷰 필수 수정 0. 클랜 입력 잠김·강화/퀘스트 응답 검증과 실패 복구·계정 전환·정산 경합 재시도 검증도 보완했다. MCP PlayMode 결과 콜백 유실은 별도 미확정으로 기록하며 직접 assert 코루틴 결과와 구분한다. 실사용 드래그/원격 RPC·모바일 안전 영역/터치·최종 사람 인수 및 기존 운영 인증/매칭 유예는 남아 **부분 완료**다. 이번 변경 커밋·푸시 없음. [쇼룸 결과](test-reports/P0-11-SHOWROOM-BALANCE-V2.md) · [출시 준비 감사](test-reports/RELEASE-READINESS-2026-11-29.md).
+
 > 로컬 누적 변경 반영 승인(2026-11-29): 사용자가 현재 로컬 기능 변경의 커밋·푸시·PR·dev 병합을 명시적으로 승인했다. UI·강화와 쇼룸 실험실을 구분해 반영하며 개인 Photon 설정, Unity ProjectSettings 자동 변경, 패키지 meta 삭제 2건, Captures는 제외한다. 최신 origin/dev 731c3b7이 작업 브랜치에 포함됨을 확인했다. 서버 **584/584**, BalanceTool **84/84**, canonical 재생성 diff 없음. 독립 UI/서버·쇼룸 리뷰 모두 **WARNING/Approve, 필수 수정 0**. Unity는 이번에 재실행하지 않았으며 과거 성공 증거와 구분한다. 사람 인수·쇼룸 가독성 개선·동료 최신 전투 통합 비교는 잔여이며 전체 완료로 승격하지 않는다. [반영 검증 기록](test-reports/LOCAL-INTEGRATION-2026-11-29.md). 아래 미커밋/미푸시 문구는 각 검증 당시 이력이다.
 
 > 실험실 가로 잘림 후속(2026-11-26): 사용자 승인 후 **Lab 전용 UI 수정·집중87/87·독립 코드 리뷰·PM native1006×659/640×480 PASS**. 고정 입력 열/좌우 선택 버튼·긴 경로 줄바꿈·세로 스크롤·resize 카메라 경계를 보완했다. 실제 입력/10초 실험/결과·내보내기/Hub 복귀 확인, Play=false/Character/FreeAspect 복원. 공통 쇼룸 base·전투/경제/측정/데이터 불변. UI 수정 승인 대기는 해소했으며 두 담당자 최종 사람 인수 전 전체 완료로 표시하지 않는다. MCP 임시 DLL 권한 오류1회는 게임 오류0과 구분해 기록. 커밋·푸시 없음. [검증 기록](test-reports/P0-11-SHOWROOM-BALANCE-LAB.md).
@@ -407,6 +415,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P0-11-SHOWROOM-CHARACTER | kinggusi | 부분 완료 | 캐릭터 비교와 카메라 조작. 종별 에셋과 Animation Clip 연결은 제공 후 검증한다. | P0-11-3 |
 | P0-11-SHOWROOM-COMBAT | kinggusi | 부분 완료 | 오프라인 Fusion Authority 전투 명령 및 프리셋 검증. 임의 보드·해금 시드와 2클라이언트 격리 검증에는 User/System·Shared 계약이 필요하다. | P0-11-3 |
 | P0-11-SHOWROOM-CONTENT | kinggusi | 부분 완료 | 행성·Daily Profile, 실제 Lane·Waypoint, 격리 Wave 시작 검증. | P0-11-3 |
+| P0-11-SHOWROOM-BALANCE-V2 | jjangash | 부분 완료 | 상/하 보드·소환·이동/합성/Injector·레벨/사거리·적/보스·활동/구간 DPS·독성·TTK·결과 저장·양쪽 보드 프리셋. 공식/서버/수동 수치 구분 및 실제 Wave2 검증. 정식 포즈 등록·실제 포인터/원격 RPC·사람 인수 잔여. [가이드](BALANCE_LAB_GUIDE.md) | P0-11-3, 사용자 지정 |
 
 계획과 실행 증거는 [Battle 쇼룸 검증 기록](test-reports/BATTLE-SHOWROOM.md)에 남긴다.
 
@@ -495,6 +504,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P1-5-4 | jjangash | 완료 | 영구 재화 지급 Transaction 구현 |
 | P1-5-5 | jjangash | 완료 | 기존 멱등 저장을 영구 보상 중복 지급 방지까지 확장 |
 | P1-5-6 | kinggusi | 완료 | 실제 전투 종료 결과와 서버 응답 대조 테스트 — local/dev Host/Client terminal·동일 payload 멱등 재처리 PASS |
+| P1-ALPHA-LOOP | Shared | 부분 완료 | 로비 행성·기록 → 개발용 자동·초대 매칭 → 전투 → 정산·복귀. 사용자 지정 1~5번. P1-5-7 운영 매칭과 별개. |
 | P1-5-7 | Shared | 부분 완료 | local/dev roster 완료. 게스트/JWT·계정 Principal·Windows 인증 UI/HTTP 구현·검증. Google/Apple 실제 연동·모바일 저장소·production 영속 matchmaking/Photon identity Adapter와 E2E는 남음. **2026-10-15 사용자 결정으로 잔여 운영 작업은 실오픈 준비 시점까지 착수 유예, 공개 서비스 전 필수 완료.** 기존 인증·운영 fail-closed 유지. 유저 Host 유지, 전용 서버는 운영 테스트 후 별도 결정 |
 
 > 8-1 보상 정책 구현 메모: 행성별 80 Wave를 기준으로 `highestClearedWave`(마지막으로 완전히 클리어한 Wave)에 따라 패배/재클리어 Gold를 계산한다. Wave 10~80 체크포인트는 최초 1회만 Gold·Universal Piece를 지급하고, Wave 80 최초 클리어는 행성별 Diamond를 1회 지급한다. 관전자와 연결이 유지된 탈락자는 지급 대상이며, 명시적 이탈/120초 초과 미복귀는 지급하지 않는다. 보상 Balance는 `BattleReward` Excel 시트와 `battle-reward.json`으로 관리한다. Settlement 서버는 Runtime이 확정한 `abandoned` 플래그를 영속화한다. local/dev 실제 2인 terminal Summary·저장·멱등 재처리는 P1-5-6에서 완료했고, production 인증 roster와 장시간 이탈·복귀 운영 검증은 P1-5-7 및 출시 전 2PC 통합 게이트로 유지한다.

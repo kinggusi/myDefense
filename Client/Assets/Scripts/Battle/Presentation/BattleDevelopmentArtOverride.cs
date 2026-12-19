@@ -44,6 +44,7 @@ namespace MyDefense.Battle.Presentation
             _catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
             _board=GetComponent<FusionKidnapBoardView>();
             if(_board!=null){_board.UnitViewChanged-=UnitChanged;_board.UnitViewChanged+=UnitChanged;}
+            if (_board != null && _selection != Selection.Off) _board.OnDevelopmentArtworkChanged(true);
             BattleProjectileNetworkState.PresentationSpawned += ObserveSpawn;
             BattleProjectileSpawner.PresentationPrimaryHit += ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset += ResetForSession;
@@ -75,8 +76,9 @@ namespace MyDefense.Battle.Presentation
         public void SetSelection(Selection selection)
         {
             if (!Enum.IsDefined(typeof(Selection), selection)) return;
-            ReleaseViews();
+            if (_selection != Selection.Off) ReleaseViews();
             _selection = selection; _error = null; _nextRefresh = 0f;
+            if (_board != null) _board.OnDevelopmentArtworkChanged(selection != Selection.Off);
             if (selection == Selection.Off) RestoreCamera();
             Debug.Log("[BattleArt] Development local visual override=" + selection
                 + "; canonical IDs/statistics/commands are unchanged.");
@@ -120,11 +122,14 @@ namespace MyDefense.Battle.Presentation
                 { _error = "Artwork unavailable for merged unit: " + kind; return null; }
                 return current;
             }
-            var art = unit.gameObject.AddComponent<BattleUnitArtView>();
+            // Retain one component for the lifetime of the board unit. Destroy is deferred in
+            // Play Mode and can otherwise remove a view already rebound by a same-frame toggle.
+            var art = unit.GetComponent<BattleUnitArtView>() ?? unit.gameObject.AddComponent<BattleUnitArtView>();
+            art.enabled = true;
             if (!art.Configure(_catalog, kind, _darkBold))
             {
                 _error = "Artwork unavailable for " + kind + (_darkBold ? " / Dark + Bold" : " / Original");
-                BattleSpriteGeometry.Release(art); return null;
+                art.ReleaseArtwork(); art.enabled = false; return null;
             }
             _views[unit] = art;
             return art;
@@ -267,7 +272,11 @@ namespace MyDefense.Battle.Presentation
         private void ReleaseViews()
         {
             foreach (var pair in _views)
-                if (pair.Value != null) { pair.Value.ReleaseArtwork(); pair.Value.enabled = false; BattleSpriteGeometry.Release(pair.Value); }
+                if (pair.Value != null && pair.Value.Profile == null)
+                {
+                    pair.Value.ReleaseArtwork();
+                    pair.Value.enabled = false;
+                }
             _views.Clear();
             _shots.Clear();
             _pendingProjectiles.Clear();
@@ -286,7 +295,12 @@ namespace MyDefense.Battle.Presentation
             BattleProjectileNetworkState.PresentationSpawned -= ObserveSpawn;
             BattleProjectileSpawner.PresentationPrimaryHit -= ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset -= ResetForSession;
-            ReleaseViews(); RestoreCamera();
+            if (_selection != Selection.Off)
+            {
+                ReleaseViews();
+                if (_board != null) _board.OnDevelopmentArtworkChanged(false);
+            }
+            RestoreCamera();
         }
     }
 }

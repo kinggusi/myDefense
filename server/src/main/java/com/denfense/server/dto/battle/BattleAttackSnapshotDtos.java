@@ -12,7 +12,8 @@ public final class BattleAttackSnapshotDtos {
             String playerId,
             String balanceVersion,
             String contentHash,
-            List<AlienAttack> aliens
+            List<AlienAttack> aliens,
+            List<Long> unlockedMythicIds
     ) {
     }
 

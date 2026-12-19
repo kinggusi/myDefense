@@ -6,6 +6,7 @@ using UnityEngine.UI;
 public static class MidnightHeaderPresentation
 {
     public const float PlusSize=44f;
+    public const float PlusHitWidth=68f;
     public const float PlusHitHeight=88f;
     public static void Apply(LobbyManager lobby)
     {
@@ -52,8 +53,8 @@ public static class MidnightHeaderPresentation
                 icon.anchorMin=icon.anchorMax=new Vector2(0,.5f);icon.pivot=new Vector2(0,.5f);icon.anchoredPosition=new Vector2(-7,0);icon.sizeDelta=new Vector2(62,62);
                 MidnightIconAtlas.Place(icon,(MidnightIconAtlas.Icon)i);
             }
-            var r=value.rectTransform;r.anchorMin=Vector2.zero;r.anchorMax=Vector2.one;r.offsetMin=new Vector2(47,0);r.offsetMax=new Vector2(-51,0);
-            TextStyle(value,30,18,TextAlignmentOptions.MidlineRight);
+            var r=value.rectTransform;r.anchorMin=Vector2.zero;r.anchorMax=Vector2.one;
+            TextStyle(value,30,13,TextAlignmentOptions.MidlineRight);
             var plus=panel.Find("Plus Button") as RectTransform;if(plus==null)continue;
             var aspect=plus.GetComponent<AspectRatioFitter>();if(aspect!=null)aspect.enabled=false;
             plus.anchorMin=plus.anchorMax=new Vector2(1,.5f);plus.pivot=new Vector2(1,.5f);plus.sizeDelta=new Vector2(PlusSize,PlusHitHeight);plus.anchoredPosition=Vector2.zero;
@@ -65,6 +66,31 @@ public static class MidnightHeaderPresentation
             var button=plus.GetComponent<Button>();if(button!=null)button.targetGraphic=frame;
             MidnightLobbyPresentation.StyleCurrencyPlus(plus);
         }
+        FitWallet(lobby);
+    }
+    public static void FitWallet(LobbyManager lobby)
+    {
+        FitCurrency(lobby.text_Heart,"Heart");
+        FitCurrency(lobby.text_Gold,"Coin");
+        FitCurrency(lobby.text_Diamond,"Gem");
+    }
+    private static void FitCurrency(TMP_Text value,string iconName)
+    {
+        if(value==null || !(value.transform.parent is RectTransform panel))return;
+        float width=panel.rect.width;
+        float iconWidth=Mathf.Clamp(width*.205f,32,47);
+        var icon=panel.Find(iconName) as RectTransform;
+        if(icon!=null)
+        {
+            // The atlas has transparent margins. Keep the visible glyph inside its own column.
+            icon.sizeDelta=Vector2.one*(iconWidth*1.24f);
+            icon.anchoredPosition=new Vector2(-iconWidth*.12f,0);
+        }
+        var plus=panel.Find("Plus Button") as RectTransform;
+        float hitWidth=Mathf.Clamp(width*.31f,PlusSize,PlusHitWidth);
+        if(plus!=null)plus.sizeDelta=new Vector2(hitWidth,PlusHitHeight);
+        value.rectTransform.offsetMin=new Vector2(iconWidth,0);
+        value.rectTransform.offsetMax=new Vector2(-hitWidth-5,0);
     }
     private static void TextStyle(TMP_Text text,float max,float min,TextAlignmentOptions alignment)
     {

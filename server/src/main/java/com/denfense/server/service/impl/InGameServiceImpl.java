@@ -19,6 +19,7 @@ import com.denfense.server.repository.UserRepository;
 import com.denfense.server.service.InGameService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +41,7 @@ public class InGameServiceImpl implements InGameService {
      * 머지 처리 메인 로직
      */
     @Override
+    @Transactional(readOnly = true)
     public InGameAlien processMerge(Long userId, Long sourceId, Long targetId) {
 
         GameSession session = sessionManager.getSession(userId);
@@ -102,7 +104,7 @@ public class InGameServiceImpl implements InGameService {
         }
 
         // [B] DNA 계승 연산 (원자성 보장: 재료 유닛 제거 전에 연산 완결)
-        MutationType inheritedPending = inheritPendingMutation(source.getPendingMutationType(), target.getPendingMutationType());
+        MutationType inheritedDna = inheritPendingMutation(effectiveDna(source), effectiveDna(target));
 
         // [D] 결과 반영 (모든 검증과 계산 완료 후 재료 제거)
         session.removeAlien(sourceId);
@@ -110,8 +112,8 @@ public class InGameServiceImpl implements InGameService {
 
         return session.spawnAlien(
                 resultSpec,
-                inheritedPending,
                 MutationType.NONE,
+                inheritedDna,
                 0,
                 target.getGridX(),
                 target.getGridY()
@@ -121,6 +123,11 @@ public class InGameServiceImpl implements InGameService {
     /**
      * DNA 계승 정책 연산
      */
+    private MutationType effectiveDna(InGameAlien alien) {
+        MutationType active = alien.getActiveMutationType();
+        return active != null && active != MutationType.NONE ? active : alien.getPendingMutationType();
+    }
+
     private MutationType inheritPendingMutation(MutationType sourcePending, MutationType targetPending) {
         MutationType s = (sourcePending == null) ? MutationType.NONE : sourcePending;
         MutationType t = (targetPending == null) ? MutationType.NONE : targetPending;
@@ -184,7 +191,7 @@ public class InGameServiceImpl implements InGameService {
         GameSession session = sessionManager.getSession(userId);
         checkGameOver(session);
 
-        // synchronized 세션 원자 처리 메서드 호출 (activeMutationType 값 보존)
+        // synchronized 세션 원자 처리 메서드 호출 (전 등급 즉시 활성/교체)
         InGameAlien alien = session.applyInjector(injectorId, alienId);
 
         return new UseInjectorResponseDto(
