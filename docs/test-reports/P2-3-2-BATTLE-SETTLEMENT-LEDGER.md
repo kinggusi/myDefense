@@ -5,6 +5,21 @@
 
 최신 동기화 재검증: 2026-08-31, `origin/dev` `f2ff276` (P2-1-1 및 PlanetContent PR #102 포함)
 
+## 서버 회귀 (2026-11-08)
+
+검증 당시 `dev`와 테스트 소스가 `54e3ee7`로 일치했다. `BattleSettlement`, Battle Roster, Quest 관련 기존 테스트를 저장소의 테스트용 H2 설정으로 실행했다. Gradle 빌드 성공, 14개 클래스 **72/72 PASS**, 실패·오류·skip 0이다.
+
+| 검증 | 결과 |
+|---|---|
+| 정산 계약과 미완료 Wave 장부 | FAILED의 canonical Spawn/Kill 장부 허용, VICTORY의 partial 장부 거부, ID·Spawn 위치 중복, 정렬·귀속·hash 검증 통과 |
+| 정산 서비스와 Quest 처리기 연결 | 테스트가 `PRODUCTION`으로 등록한 세션에서 최초 정산이 진행도를 반영했다. 동일 요청 재처리는 `alreadyProcessed=true`이며 진행도는 한 번만 반영됐다 |
+| Quest 영구 진행 조건 | 처리기 테스트에서 FAILED 총계, 재시도·동시 요청, KST 기준 시각을 검증했다. `LOCAL_DEVELOPMENT`·`VALIDATION_FIXTURE`·`ABORTED`와 이탈 참가자의 제외를 확인했다 |
+| 로컬 HTTP 및 Roster 경계 | local MockMvc 정산·등록, 비-loopback 거부, 기본·production 프로필의 개발용 Roster Bean 부재 검증 통과 |
+
+검증 명령은 `gradlew.bat --no-daemon test --tests '*BattleSettlement*' --tests '*Battle*Roster*' --tests '*Quest*'`다. XML은 `C:\myDefense\_localbuild\P2Validation\P2-3-2-ServerRegression-20261108`에 보존했다.
+
+미완료 Wave 장부와 운영으로 분류한 Quest 진행은 각각 서버 테스트에서 확인했다. 9월 실제 Unity 로컬 2인 HTTP 기록은 아래에 별도로 남겨둔다. 실제 운영 인증·매칭과 Unity에서 운영 Quest까지의 통합 검증은 P1-5-7 이후 범위다.
+
 ## 구현 범위
 
 - canonical `spawnGroupId`를 `WaveSpawnSpecData`와 Wave runtime까지 보존
@@ -115,5 +130,5 @@ Development UI, Scene, Prefab, Shared DTO, Spring, User/System 코드는 변경�
 
 - `ABORTED`는 현재 Battle `MatchState`가 생성할 수 없는 transport 결과다. Shared DTO/서버 검증에서는 두 배열을 비우는 계약을 유지하고, Battle runtime은 CLEARED/FAILED만 생성한다.
 - Fusion Host/Client 연결, trusted roster, 실제 FAILED 미완료 Wave Settlement HTTP 및 동일 payload 재전송은 통과했다.
-- Quest 영구 진행과 정확히 한 번 멱등 처리는 User/System의 `QuestSettlementProcessor` 연결 범위다.
+- `BattleSettlementService`와 `QuestSettlementProcessor`의 연동 및 멱등성은 11월 8일 서버 회귀에서 확인했다. P1-5-7의 운영 인증·매칭 연동 후 실제 운영 E2E가 남는다.
 - Spawn 사실과 개인 Kill 귀속의 최종 신뢰 경계는 기존대로 Fusion State Authority다.

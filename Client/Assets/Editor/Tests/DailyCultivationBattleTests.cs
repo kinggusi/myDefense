@@ -96,6 +96,38 @@ namespace MyDefense.Battle.Tests
             Assert.That(mismatch, Does.Contain("version/hash"));
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void DailyPlan_ValidatedContextRemainsUnchangedAfterExternalMutation(
+            bool mutationLab,
+            bool mutateGetterResult)
+        {
+            CanonicalCompositeBattleBalanceProvider provider = LoadProvider();
+            DailyBattleSessionContext input = mutationLab
+                ? MutationLabContext(provider, 1)
+                : Context(provider, 1);
+            // Build a separate expected DTO: neither the input nor a getter result
+            // may serve as the baseline after the external mutation.
+            DailyBattleSessionContext expected = mutationLab
+                ? MutationLabContext(provider, 1)
+                : Context(provider, 1);
+            Assert.That(DailyBattleExecutionPlanBuilder.TryBuild(
+                input, provider, DailyBattleSessionTrust.DevelopmentFixture,
+                out DailyBattleExecutionPlan plan, out string error), Is.True, error);
+            DailyBattleWavePlan[] originalWaves = plan.Waves.ToArray();
+
+            MutateEveryDailyContextField(mutateGetterResult ? plan.SessionContext : input);
+
+            AssertDailyContextMatches(plan.SessionContext, expected);
+            Assert.That(plan.Trust, Is.EqualTo(DailyBattleSessionTrust.DevelopmentFixture));
+            Assert.That(plan.TimeLimitSeconds, Is.EqualTo(120));
+            Assert.That(plan.Waves, Is.EqualTo(originalWaves));
+            Assert.That(plan.Waves, Has.Count.EqualTo(3));
+            Assert.That(plan.Waves.Last().Boss, Is.EqualTo(mutationLab));
+        }
+
         [Test]
         public void CultivationPlan_RejectsMutationLabAtP222Boundary()
         {
@@ -339,6 +371,55 @@ namespace MyDefense.Battle.Tests
             Assert.That(coordinator.PendingResult, Is.Not.Null);
             Assert.That(coordinator.PendingResult.Result, Is.EqualTo("FAILED"));
             Assert.That(coordinator.LastError, Does.Contain("pending"));
+        }
+
+        [TestCase(false, false, MatchState.CLEARED)]
+        [TestCase(false, false, MatchState.FAILED)]
+        [TestCase(false, true, MatchState.CLEARED)]
+        [TestCase(false, true, MatchState.FAILED)]
+        [TestCase(true, false, MatchState.CLEARED)]
+        [TestCase(true, false, MatchState.FAILED)]
+        [TestCase(true, true, MatchState.CLEARED)]
+        [TestCase(true, true, MatchState.FAILED)]
+        public void DailyResultCoordinator_ExternalContextMutationCannotChangePendingOrDeliveredIdentity(
+            bool mutationLab,
+            bool mutateGetterResult,
+            MatchState terminalState)
+        {
+            CanonicalCompositeBattleBalanceProvider provider = LoadProvider();
+            DailyBattleSessionContext input = mutationLab
+                ? MutationLabContext(provider, 1)
+                : Context(provider, 1);
+            DailyBattleSessionContext expected = mutationLab
+                ? MutationLabContext(provider, 1)
+                : Context(provider, 1);
+            Assert.That(DailyBattleExecutionPlanBuilder.TryBuild(
+                input, provider, DailyBattleSessionTrust.DevelopmentFixture,
+                out DailyBattleExecutionPlan plan, out string error), Is.True, error);
+            BattleWaveExecutor executor = CreateExecutor();
+            var coordinatorObject = new GameObject("DailyContextIdentityCoordinator");
+            _objects.Add(coordinatorObject);
+            DailyBattleResultCoordinator coordinator = coordinatorObject.AddComponent<DailyBattleResultCoordinator>();
+            var sink = new RecordingResultSink { AcceptSubmission = false };
+            int completedWave = terminalState == MatchState.CLEARED ? 3 : 1;
+            Assert.That(coordinator.ConfigureForTests(
+                executor, plan, sink, () => completedWave, out error), Is.True, error);
+
+            MutateEveryDailyContextField(mutateGetterResult ? plan.SessionContext : input);
+            InvokeTransition(executor, terminalState);
+
+            Assert.That(coordinator.IsDelivered, Is.False);
+            Assert.That(sink.SubmitCount, Is.EqualTo(1));
+            DailyBattleResultPayload pending = coordinator.PendingResult;
+            AssertDailyResultMatches(pending, expected, terminalState, completedWave);
+            Assert.That(sink.LastPayload, Is.SameAs(pending));
+
+            sink.AcceptSubmission = true;
+            Assert.That(coordinator.TryFlushPending(), Is.True, coordinator.LastError);
+            Assert.That(coordinator.IsDelivered, Is.True);
+            Assert.That(sink.SubmitCount, Is.EqualTo(2));
+            Assert.That(sink.LastPayload, Is.SameAs(pending));
+            AssertDailyResultMatches(sink.LastPayload, expected, terminalState, completedWave);
         }
 
         [Test]
@@ -826,6 +907,199 @@ namespace MyDefense.Battle.Tests
             Assert.That(GetField<GameObject>(executor, "_currentBossInstance"), Is.Null);
         }
 
+        [Test]
+        public void DailyToxicDamageApplication_ReducedTicksReachRealMonsterHealthAndAttackerAudit()
+        {
+            BattleWaveExecutor executor = CreateMutationSnapshotExecutor();
+            SetField(executor, "_currentRound", 4);
+            AlienAttackSnapshot source = CreateCanonicalMutationSnapshot(executor, "TOXIC");
+            UnitAttack consumer = CreateSnapshotConsumer(source);
+            MonsterStat monster = CreateDerivedDamageRecipient();
+            var hpEvents = new List<float>();
+            monster.OnHpChanged += (hp, _) => hpEvents.Add(hp);
+
+            // Exercise the shared damage-application function, not Fusion TickTimer scheduling.
+            for (int tick = 1; tick <= 3; tick++)
+            {
+                AlienAttackSnapshot consumed = ConsumeDailySnapshot(executor, consumer, source, true);
+                DamagePayload payload = ApplyDerivedDamage(monster, consumed);
+
+                Assert.That(payload.ObservationKind, Is.EqualTo(DamageObservationKind.DamageOverTime));
+                Assert.That(payload.Amount, Is.EqualTo(19.8f).Within(0.001f));
+                Assert.That(payload.BattleSessionId, Is.EqualTo("daily-derived-damage"));
+                Assert.That(payload.TargetRuntimeId, Is.EqualTo(901UL));
+                Assert.That(payload.RuntimeProjectileId, Is.Zero, "DoT is not a new Projectile hit.");
+                Assert.That(payload.AttackerId, Is.EqualTo(source.AttackerServerId));
+                Assert.That(payload.ActiveMutationType, Is.EqualTo("TOXIC"));
+                Assert.That(payload.IsCritical, Is.False);
+                Assert.That(monster.CurrentHp, Is.EqualTo(1000f - 19.8f * tick).Within(0.001f));
+                Assert.That(hpEvents, Has.Count.EqualTo(tick));
+                Assert.That(hpEvents.Last(), Is.EqualTo(monster.CurrentHp));
+            }
+
+            Assert.That(monster.LastDamageAttackerId, Is.EqualTo(source.AttackerServerId));
+            Assert.That(monster.DamageAttackerIds, Is.EquivalentTo(new[] { source.AttackerServerId }));
+            Assert.That(source.DotDamagePerTick, Is.EqualTo(26.4f).Within(0.001f), "Refresh must not alter the mutation baseline.");
+        }
+
+        [Test]
+        public void DailyGiantDamageApplication_ReducedSplashReachesRealMonsterAndPreservesPrimaryIdentity()
+        {
+            BattleWaveExecutor executor = CreateMutationSnapshotExecutor();
+            SetField(executor, "_currentRound", 4);
+            AlienAttackSnapshot source = CreateCanonicalMutationSnapshot(executor, "GIANT");
+            AlienAttackSnapshot consumed = ConsumeDailySnapshot(executor, CreateSnapshotConsumer(source), source, true);
+            MonsterStat monster = CreateDerivedDamageRecipient();
+            int hpEvents = 0;
+            monster.OnHpChanged += (_, _) => hpEvents++;
+            DamagePayload primary = CreatePrimaryPayload(consumed);
+            // Primary damage may have an additional target-specific modifier; Splash uses the
+            // Projectile's consumed base damage, matching the existing GIANT policy.
+            primary.Amount = 777f;
+            primary.IsCritical = true;
+            DamagePayload originalPrimary = primary;
+
+            DamagePayload splash = ApplyGiantDamage(monster, consumed, primary);
+
+            Assert.That(splash.ObservationKind, Is.EqualTo(DamageObservationKind.Splash));
+            Assert.That(splash.Amount, Is.EqualTo(78.975f).Within(0.001f));
+            Assert.That(monster.CurrentHp, Is.EqualTo(921.025f).Within(0.001f));
+            Assert.That(hpEvents, Is.EqualTo(1));
+            Assert.That(monster.LastDamageAttackerId, Is.EqualTo(source.AttackerServerId));
+            Assert.That(monster.DamageAttackerIds, Is.EquivalentTo(new[] { source.AttackerServerId }));
+            Assert.That(splash.TargetRuntimeId, Is.EqualTo(901UL));
+            Assert.That(splash.BattleSessionId, Is.EqualTo(primary.BattleSessionId));
+            Assert.That(splash.RuntimeProjectileId, Is.EqualTo(primary.RuntimeProjectileId));
+            Assert.That(splash.AttackerId, Is.EqualTo(primary.AttackerId));
+            Assert.That(splash.ActiveMutationType, Is.EqualTo(primary.ActiveMutationType));
+            Assert.That(splash.IsCritical, Is.EqualTo(primary.IsCritical));
+            Assert.That(primary, Is.EqualTo(originalPrimary));
+            Assert.That(primary.TargetRuntimeId, Is.EqualTo(900UL), "The secondary target must not overwrite the primary payload.");
+        }
+
+        [TestCase("TOXIC", "WAVE_COMPLETED")]
+        [TestCase("TOXIC", "FAILED")]
+        [TestCase("TOXIC", "CLEARED")]
+        [TestCase("GIANT", "WAVE_COMPLETED")]
+        [TestCase("GIANT", "FAILED")]
+        [TestCase("GIANT", "CLEARED")]
+        public void DailyDerivedDamageApplication_ExplicitRefreshAfterCompletionRestoresMonsterDamage(
+            string mutationType, string completion)
+        {
+            BattleWaveExecutor executor = CreateMutationSnapshotExecutor();
+            SetField(executor, "_currentRound", 4);
+            AlienAttackSnapshot source = CreateCanonicalMutationSnapshot(executor, mutationType);
+            UnitAttack consumer = CreateSnapshotConsumer(source);
+            MonsterStat monster = CreateDerivedDamageRecipient();
+            int hpEvents = 0;
+            monster.OnHpChanged += (_, _) => hpEvents++;
+            float reducedDamage = mutationType == "TOXIC" ? 19.8f : 78.975f;
+            float baselineDamage = mutationType == "TOXIC" ? 26.4f : 105.3f;
+
+            for (int refresh = 0; refresh < 3; refresh++)
+            {
+                AlienAttackSnapshot active = ConsumeDailySnapshot(executor, consumer, source, true);
+                ApplyDerivedDamage(monster, active);
+            }
+            Assert.That(monster.CurrentHp, Is.EqualTo(1000f - reducedDamage * 3f).Within(0.001f));
+            Assert.That(hpEvents, Is.EqualTo(3));
+
+            if (completion == "WAVE_COMPLETED")
+            {
+                SetField(executor, "_regularWaveSpawnCompleted", true);
+                MethodInfo complete = typeof(BattleWaveExecutor).GetMethod(
+                    "TryCompleteRegularWave", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(complete, Is.Not.Null);
+                Assert.That((bool)complete.Invoke(executor, null), Is.True);
+            }
+            else
+            {
+                InvokeTransition(executor, completion == "FAILED" ? MatchState.FAILED : MatchState.CLEARED);
+            }
+
+            AlienAttackSnapshot restored = ConsumeDailySnapshot(executor, consumer, source, false);
+            DamagePayload restoredDamage = ApplyDerivedDamage(monster, restored);
+
+            Assert.That(restored, Is.EqualTo(source));
+            Assert.That(restoredDamage.Amount, Is.EqualTo(baselineDamage).Within(0.001f));
+            Assert.That(monster.CurrentHp, Is.EqualTo(1000f - reducedDamage * 3f - baselineDamage).Within(0.001f));
+            Assert.That(hpEvents, Is.EqualTo(4));
+            Assert.That(monster.DamageAttackerIds, Is.EquivalentTo(new[] { source.AttackerServerId }));
+        }
+
+        [TestCase("TOXIC")]
+        [TestCase("GIANT")]
+        public void DailyDerivedDamageApplication_AlreadyDeadMonsterDoesNotReceiveDamageOrNewAttribution(string mutationType)
+        {
+            BattleWaveExecutor executor = CreateMutationSnapshotExecutor();
+            SetField(executor, "_currentRound", 4);
+            AlienAttackSnapshot source = CreateCanonicalMutationSnapshot(executor, mutationType);
+            AlienAttackSnapshot consumed = ConsumeDailySnapshot(executor, CreateSnapshotConsumer(source), source, true);
+            MonsterStat monster = CreateDerivedDamageRecipient();
+            monster.ApplyDamage(new DamagePayload { AttackerId = 73, Amount = 1f });
+            monster.ApplyNetworkState(0f, 1000f, true);
+            int hpEvents = 0;
+            monster.OnHpChanged += (_, _) => hpEvents++;
+
+            ApplyDerivedDamage(monster, consumed);
+
+            Assert.That(monster.IsDead, Is.True);
+            Assert.That(monster.CurrentHp, Is.Zero);
+            Assert.That(monster.LastDamageAttackerId, Is.EqualTo(73));
+            Assert.That(monster.DamageAttackerIds, Is.EquivalentTo(new[] { 73L }));
+            Assert.That(hpEvents, Is.Zero);
+        }
+
+        private MonsterStat CreateDerivedDamageRecipient()
+        {
+            var monsterObject = new GameObject("DailyDerivedDamageRecipient");
+            _objects.Add(monsterObject);
+            MonsterStat monster = monsterObject.AddComponent<MonsterStat>();
+            monster.InitializeHp(1000f);
+            return monster;
+        }
+
+        private static DamagePayload ApplyDerivedDamage(MonsterStat monster, AlienAttackSnapshot consumed)
+        {
+            // Only the existing payload/application boundary runs here. Fusion authority,
+            // TickTimer, network Spawn and Physics candidate selection require separate live tests.
+            if (consumed.ActiveMutationType == "GIANT")
+                return ApplyGiantDamage(monster, consumed, CreatePrimaryPayload(consumed));
+
+            Assert.That(consumed.ActiveMutationType, Is.EqualTo("TOXIC"));
+            MethodInfo applyDot = typeof(BattleMonsterNetworkState).GetMethod(
+                "ApplyDotDamage", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(applyDot, Is.Not.Null);
+            return (DamagePayload)applyDot.Invoke(null, new object[]
+            {
+                monster, "daily-derived-damage", 901UL, consumed.AttackerServerId,
+                consumed.DotDamagePerTick, consumed.ActiveMutationType
+            });
+        }
+
+        private static DamagePayload CreatePrimaryPayload(AlienAttackSnapshot consumed)
+            => new DamagePayload
+            {
+                BattleSessionId = "daily-derived-damage",
+                RuntimeProjectileId = 42,
+                TargetRuntimeId = 900,
+                AttackerId = consumed.AttackerServerId,
+                Amount = consumed.Damage,
+                ActiveMutationType = consumed.ActiveMutationType
+            };
+
+        private static DamagePayload ApplyGiantDamage(
+            MonsterStat monster, AlienAttackSnapshot consumed, DamagePayload primary)
+        {
+            MethodInfo applySplash = typeof(BattleProjectileNetworkState).GetMethod(
+                "ApplySplashDamageToTarget", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(applySplash, Is.Not.Null);
+            return (DamagePayload)applySplash.Invoke(null, new object[]
+            {
+                monster, 901UL, primary, consumed.Damage, consumed.SplashDamageMultiplier
+            });
+        }
+
         private BattleWaveExecutor CreateMutationSnapshotExecutor()
         {
             CanonicalCompositeBattleBalanceProvider provider = LoadProvider();
@@ -928,6 +1202,48 @@ namespace MyDefense.Battle.Tests
             };
         }
 
+        private static void MutateEveryDailyContextField(DailyBattleSessionContext context)
+        {
+            context.schemaVersion = 99;
+            context.runId = "changed-run";
+            context.battleSessionId = "changed-session";
+            context.contentType = "CHANGED_CONTENT";
+            context.stage = 5;
+            context.mapId = "CHANGED_MAP";
+            context.balanceVersion = "changed-version";
+            context.contentHash = "changed-hash";
+        }
+
+        private static void AssertDailyContextMatches(
+            DailyBattleSessionContext actual,
+            DailyBattleSessionContext expected)
+        {
+            Assert.That(actual.schemaVersion, Is.EqualTo(expected.schemaVersion), "schemaVersion");
+            Assert.That(actual.runId, Is.EqualTo(expected.runId), "runId");
+            Assert.That(actual.battleSessionId, Is.EqualTo(expected.battleSessionId), "battleSessionId");
+            Assert.That(actual.contentType, Is.EqualTo(expected.contentType), "contentType");
+            Assert.That(actual.stage, Is.EqualTo(expected.stage), "stage");
+            Assert.That(actual.mapId, Is.EqualTo(expected.mapId), "mapId");
+            Assert.That(actual.balanceVersion, Is.EqualTo(expected.balanceVersion), "balanceVersion");
+            Assert.That(actual.contentHash, Is.EqualTo(expected.contentHash), "contentHash");
+        }
+
+        private static void AssertDailyResultMatches(
+            DailyBattleResultPayload actual,
+            DailyBattleSessionContext expected,
+            MatchState terminalState,
+            int completedWave)
+        {
+            Assert.That(actual, Is.Not.Null);
+            Assert.That(actual.RunId, Is.EqualTo(expected.runId), "RunId");
+            Assert.That(actual.BattleSessionId, Is.EqualTo(expected.battleSessionId), "BattleSessionId");
+            Assert.That(actual.ContentType, Is.EqualTo(expected.contentType), "ContentType");
+            Assert.That(actual.Stage, Is.EqualTo(expected.stage), "Stage");
+            Assert.That(actual.MapId, Is.EqualTo(expected.mapId), "MapId");
+            Assert.That(actual.Result, Is.EqualTo(terminalState == MatchState.CLEARED ? "CLEARED" : "FAILED"));
+            Assert.That(actual.FinalWave, Is.EqualTo(completedWave));
+        }
+
         private static CanonicalCompositeBattleBalanceProvider LoadProvider()
         {
             CanonicalBalanceLoadResult canonical = CanonicalBalanceLoader.Load(
@@ -979,13 +1295,14 @@ namespace MyDefense.Battle.Tests
         {
             public int SubmitCount { get; private set; }
             public DailyBattleResultPayload LastPayload { get; private set; }
+            public bool AcceptSubmission { get; set; } = true;
 
             public bool TrySubmit(DailyBattleResultPayload payload, out string error)
             {
                 SubmitCount++;
                 LastPayload = payload;
-                error = null;
-                return true;
+                error = AcceptSubmission ? null : "Test sink did not accept the result yet.";
+                return AcceptSubmission;
             }
         }
     }

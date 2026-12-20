@@ -1,10 +1,14 @@
+using System.Collections;
+using System.Linq;
 using System.Reflection;
+using MyDefense.Battle;
 using MyDefense.Battle.Balance;
 using MyDefense.Battle.Combat;
 using MyDefense.Battle.Presentation;
 using MyDefense.Shared.Contracts;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 public sealed class BattleProjectileSpawnTests
 {
@@ -320,4 +324,124 @@ public sealed class BattleProjectileSpawnTests
         }
     }
 
+}
+
+namespace MyDefenseGame.Editor.Tests
+{
+    // Use the existing isolated Fusion Single fixture. Each query and its hit finish in
+    // one frame, before lane movement, collider teardown or fade can change the setup.
+    public sealed partial class BattleShowroomCombatPlaySmokeTests
+    {
+        [UnityTest]
+        public IEnumerator GiantSplash_UsesColliderSurfacesAndHitsEachLivingNetworkObjectOnce()
+        {
+            yield return SpawnMutationTargets();
+            var snapshot = MutationSnapshot("GIANT");
+            float radius = snapshot.SplashRadius;
+            Assert.That(radius, Is.GreaterThan(0f));
+            var origin = new Vector3(50f, 1f, 50f);
+            var primary = effectTargets[0];
+            var edge = effectTargets[1];
+            var outside = effectTargets[2];
+            var dead = effectTargets[3];
+            SetGiantProbe(primary, origin);
+            SetGiantProbe(edge, origin + Vector3.right * (radius + .1f), 3);
+            SetGiantProbe(outside, origin + Vector3.left * (radius + .4f));
+            SetGiantProbe(dead, origin + Vector3.back * (radius * .5f));
+            var deadStat = dead.GetComponent<MonsterStat>();
+            deadStat.ApplyDamage(new DamagePayload { AttackerId = 99, Amount = deadStat.CurrentHp });
+            Assert.That((bool)dead.IsDead, Is.True);
+            Physics.SyncTransforms();
+
+            var contacts = Physics.OverlapSphere(origin, radius);
+            int Contacts(BattleMonsterNetworkState m) =>
+                contacts.Count(c => c.GetComponentInParent<BattleMonsterNetworkState>() == m);
+            Assert.That(Vector3.Distance(origin, edge.transform.position), Is.GreaterThan(radius));
+            Assert.That(Contacts(edge), Is.EqualTo(3));
+            Assert.That(Contacts(outside), Is.Zero);
+            Assert.That(Contacts(dead), Is.Positive);
+
+            float primaryHp = primary.CurrentHp;
+            float edgeHp = edge.CurrentHp;
+            float outsideHp = outside.CurrentHp;
+            int edgeChanges = 0;
+            int hitEvents = 0;
+            var edgeStat = edge.GetComponent<MonsterStat>();
+            edgeStat.OnHpChanged += (_, _) => edgeChanges++;
+            var shot = SpawnGiantProbe(snapshot, primary);
+            shot.AuthoritativeHit += _ => hitEvents++;
+            var target = primary.GetComponent<MonsterStat>();
+            Assert.That(shot.TryApplyAuthoritativeHit(target, primary.Object.Id), Is.True);
+            Assert.That(shot.Object.IsValid, Is.True, "Keep the projectile alive to exercise its duplicate-hit guard.");
+            Assert.That(shot.TryApplyAuthoritativeHit(target, primary.Object.Id), Is.False);
+            Assert.That(primary.CurrentHp, Is.EqualTo(primaryHp - snapshot.Damage).Within(.01f));
+            Assert.That(edge.CurrentHp, Is.EqualTo(edgeHp - snapshot.Damage * snapshot.SplashDamageMultiplier).Within(.01f));
+            Assert.That(edgeChanges, Is.EqualTo(1));
+            Assert.That(edgeStat.LastDamageAttackerId, Is.EqualTo(snapshot.AttackerServerId));
+            Assert.That(hitEvents, Is.EqualTo(1));
+            Assert.That(outside.CurrentHp, Is.EqualTo(outsideHp));
+            Assert.That(outside.GetComponent<MonsterStat>().DamageAttackerIds, Is.Empty);
+            Assert.That(deadStat.LastDamageAttackerId, Is.EqualTo(99L));
+            Assert.That(deadStat.DamageAttackerIds, Is.EquivalentTo(new[] { 99L }));
+        }
+
+        [UnityTest]
+        public IEnumerator GiantSplash_OnlyTheLethalHitTriggersSplashAndAHitEvent()
+        {
+            yield return SpawnMutationTargets();
+            var snapshot = MutationSnapshot("GIANT");
+            var origin = new Vector3(50f, 1f, 50f);
+            var primary = effectTargets[0];
+            var nearby = effectTargets[1];
+            SetGiantProbe(primary, origin);
+            SetGiantProbe(nearby, origin + Vector3.right * (snapshot.SplashRadius * .5f));
+            Physics.SyncTransforms();
+            var target = primary.GetComponent<MonsterStat>();
+            target.ApplyDamage(new DamagePayload { AttackerId = snapshot.AttackerServerId, Amount = target.CurrentHp - 1f });
+            Assert.That(primary.CurrentHp, Is.EqualTo(1f).Within(.01f));
+            var first = SpawnGiantProbe(snapshot, primary);
+            var late = SpawnGiantProbe(snapshot, primary);
+            float nearbyHp = nearby.CurrentHp;
+            int deaths = 0;
+            int primaryEvents = 0;
+            int lateEvents = 0;
+            target.OnDied += () => deaths++;
+            first.AuthoritativeHit += _ => primaryEvents++;
+            late.AuthoritativeHit += _ => lateEvents++;
+            var targetId = primary.Object.Id;
+            Assert.That(first.TryApplyAuthoritativeHit(target, targetId), Is.True);
+            Assert.That((bool)primary.IsDead, Is.True);
+            Assert.That(nearby.CurrentHp, Is.EqualTo(nearbyHp - snapshot.Damage * snapshot.SplashDamageMultiplier).Within(.01f));
+            float afterKill = nearby.CurrentHp;
+            Assert.That(late.TryApplyAuthoritativeHit(target, targetId), Is.False);
+            Assert.That(nearby.CurrentHp, Is.EqualTo(afterKill));
+            Assert.That(deaths, Is.EqualTo(1));
+            Assert.That(primaryEvents, Is.EqualTo(1));
+            Assert.That(lateEvents, Is.Zero);
+        }
+
+        private static void SetGiantProbe(BattleMonsterNetworkState monster, Vector3 position, int colliderCount = 1)
+        {
+            monster.transform.position = position;
+            monster.transform.localScale = Vector3.one;
+            foreach (Collider existing in monster.GetComponentsInChildren<Collider>())
+                existing.enabled = false;
+            for (int i = 0; i < colliderCount; i++)
+                monster.gameObject.AddComponent<SphereCollider>().radius = .2f;
+        }
+
+        private BattleProjectileNetworkState SpawnGiantProbe(AlienAttackSnapshot snapshot, BattleMonsterNetworkState primary)
+        {
+            const long alienId = 1;
+            Assert.That(effectAuthority.Executor.TryGetCanonicalBasicProjectile(alienId, out var spec), Is.True);
+            // Allow a second contact on the same instance without changing the balance provider.
+            var penetrating = new ProjectileSpecData(spec.ProjectileId, spec.PrefabKey, spec.MoveType,
+                spec.Speed, spec.LifetimeSeconds, spec.HitRadius, 2, false, spec.LostTargetPolicy, spec.Enabled);
+            var spawner = effectAuthority.GetComponent<BattleProjectileSpawner>();
+            Assert.That(spawner.TrySpawnFromAttackSnapshot(penetrating, snapshot,
+                effectAuthority.Executor.RuntimeSession.BattleSessionId, primary.transform.position - Vector3.right,
+                Vector3.right, primary.Object.Id, out var shot, alienId), Is.True);
+            return shot;
+        }
+    }
 }
