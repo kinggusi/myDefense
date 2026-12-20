@@ -87,15 +87,9 @@ namespace MyDefense.Battle
                 return;
 
             _monsterStat ??= GetComponent<MonsterStat>();
-            _monsterStat?.ApplyDamage(new DamagePayload
-            {
-                BattleSessionId = BattleSessionId.ToString(),
-                TargetRuntimeId = RuntimeMonsterId,
-                AttackerId = MutationDotAttackerId,
-                Amount = MutationDotDamage,
-                ObservationKind = DamageObservationKind.DamageOverTime,
-                ActiveMutationType = MutationDotType.ToString()
-            });
+            if (_monsterStat != null)
+                ApplyDotDamage(_monsterStat, BattleSessionId.ToString(), RuntimeMonsterId,
+                    MutationDotAttackerId, MutationDotDamage, MutationDotType.ToString());
 
             bool targetDied = IsDead || _monsterStat == null || _monsterStat.IsDead;
             DotTickPlan tickPlan = ResolveDotTickAfterDamage(targetDied, MutationDotTicksRemaining);
@@ -109,6 +103,23 @@ namespace MyDefense.Battle
             MutationDotTimer = tickPlan.ScheduleTimer
                 ? TickTimer.CreateFromSeconds(Runner, MutationDotIntervalSeconds)
                 : default;
+        }
+
+        private static DamagePayload ApplyDotDamage(
+            MonsterStat target, string battleSessionId, ulong targetRuntimeId,
+            long attackerId, float damage, string mutationType)
+        {
+            var payload = new DamagePayload
+            {
+                BattleSessionId = battleSessionId,
+                TargetRuntimeId = targetRuntimeId,
+                AttackerId = attackerId,
+                Amount = damage,
+                ObservationKind = DamageObservationKind.DamageOverTime,
+                ActiveMutationType = mutationType
+            };
+            target.ApplyDamage(payload);
+            return payload;
         }
 
         public void ApplyMutationEffect(

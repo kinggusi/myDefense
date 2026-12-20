@@ -524,10 +524,10 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P2-1-1 | jjangash | 완료 | 행성 Stage 해금·입장·보상 서버 구현 |
 | P2-1-2 | kinggusi | 검증 대기 | 단일 `Battle.unity`의 `PlanetContentProfile + 환경 Prefab` 기반 행성 Presentation 구현 — P2-1-1 local/dev 입장·roster `mapId` 연결 호환 및 자동검증 PASS, Shared Snapshot `mapId`·production Adapter·jjangash 사람 비주얼 검증 대기 |
 | P2-2-1 | jjangash | 완료 | 일일 콘텐츠 횟수·초기화·보상 서버 구현 |
-| P2-2-2 | kinggusi | 부분 완료 | 배양 구역 5 Stage solo Battle·canonical 실행·P1 환경 구현. 전체 EditMode 573/573, S1~S5 서버 Snapshot·정상 Kidnap·Fixture 기능 완주 확인. S5 최초 NONE 구성 timeout FAIL 및 GIANT 추가 재실행 PASS 별도 기록. 정상 구성 난이도·사람 검증·trusted Daily Result Adapter E2E 대기. `docs/test-reports/P2-2-2.md` |
-| P2-2-3 | kinggusi | 부분 완료 | 변이 연구소 5 Stage·상태 이상·P1 Lane 최종 Boss·환경 구현. 전체 EditMode 573/573, S1~S5 Fixture 최종 Boss/완주 smoke, S2~S5 실제 UnitAttack 소비 수치·종료 복원 PASS. 실제 DoT/Splash 피해량·정상 구성 난이도·사람 검증·trusted Daily Result E2E 대기. `docs/test-reports/P2-2-3.md` |
+| P2-2-2 | kinggusi | 부분 완료 | 배양 구역 5 Stage와 Daily 문맥 보호. 11월 개발용 Gold로 일반 Kidnap S1~S5 완주, CLEARED·FAILED 후 반복 요청에도 Gold·횟수·보드 불변 확인. 9월 S5 NONE 시간 초과와 GIANT 추가 완주는 별도 기록. 정상 시작 재화 난이도·사람 검증·trusted Daily Result E2E 대기. [검증 기록](test-reports/P2-2-2.md) |
+| P2-2-3 | kinggusi | 부분 완료 | 변이 연구소 S1~S5 일반 Kidnap 완주·P1 Lane Boss·상태 복원 확인. 9월 S5 TOXIC 113 Tick·GIANT 49 Splash HP 대조, 11월 S4~5 재검증. 다중 Collider·사망·치명 적중은 Fusion Single로 검사. 일반 재화 난이도·사람 검증·실기기 성능·trusted Daily Result E2E 대기. [검증 기록](test-reports/P2-2-3.md) |
 | P2-3-1 | jjangash | 검증 대기 | Settlement 기반 Quest 사실 장부, KST 일일·주간 진행/초기화, 개별·활동도 보상 멱등 수령 API, 메인 로비 Quest UI 구현 — 사용자 UI 수동 검증 대기 |
-| P2-3-2 | kinggusi | 부분 완료 | Battle Quest 진행 이벤트 제공 |
+| P2-3-2 | kinggusi | 부분 완료 | 미완료 Wave Spawn·Kill 장부와 로컬 2인 FAILED 정산·재전송 확인. 11월 8일 `54e3ee7` 서버 회귀 72/72 통과. Quest 처리기 연결·멱등성·개발 및 검증 세션 제외 확인. P1-5-7 이후 운영 인증·매칭과 Quest E2E 대기. [검증 기록](test-reports/P2-3-2-BATTLE-SETTLEMENT-LEDGER.md) |
 | P2-3-3 | jjangash | 검증 대기 | 영구 Achievement 27종, 단계형 누적 진행·멱등 보상 API, Quest 화면 업적 탭 구현 — 사용자 UI 수동 검증 대기 |
 | P2-4-1 | jjangash | 정책 선행 | 무한 Wave 시즌·랭킹·구간 보상 서버 구현 |
 | P2-4-2 | kinggusi | 정책 선행 | 무한 Wave 전투 모드 구현 |
@@ -584,7 +584,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 
 1. 승인된 클랜 정책·서버 1차(P3-1-1/2)는 완료했고 **P3-1-3 UI는 부분 완료**다. 확장 후 서버552/552·Balance84/84·클랜UI49/49 및 독립 코드 리뷰를 통과했다. 최종 전체Unity805 중804 PASS/기존Battle hash1 FAIL이다. 실제HTTP 생성/신청/승인/한줄설정/일반멤버 권한은 확인했다. 다음 게이트는 역할변경·위임·추방·탈퇴·해산 등 실제HTTP 잔여/실사용 드래그/최종 사람 인수다. 자동drag 입력이 held 이동을 전달하지 못함을 확인했으며 서버·자동 테스트 완료를 UI 인수 완료로 간주하지 않는다.
 2. 상점 1차는 `deb00df` 커밋·푸시 후 잔여 검증을 유지한다. P2-7-2·3 튜토리얼 User/System 1차는 당시 서버511/511·Balance84/84·Unity24/24 통과, 실제 로비 시작/닫기/Play 재시작 복구를 확인했다. Battle 연습 Adapter·완주 E2E·최종 사람 인수는 남긴다. 상점 자동 검증과 최종 사람 인수도 구분한다.
-3. Unity 전체 검증의 `BattleCanonicalBalanceTests` 고정 Balance hash 실패는 Battle 담당 인계/승인 대상으로 유지한다. 이번 클랜 서버 작업에서 재검증하지 않았으며 테스트 제외·데이터 롤백·User/System의 무단 수정으로 우회하지 않는다.
+3. 클랜 회귀 당시 `BattleCanonicalBalanceTests`의 고정 Balance hash 검사가 실패했다. 11월 8일 Battle 검증용 작업 폴더에서 현행 bundle을 대조해 Unity 879건 통과를 확인했다. 통합 브랜치의 후속 조치는 위 11월 11일 Battle canonical hash 기록을 따른다.
 4. 새로 발견한 화면 오류나 계획과 다른 동작은 사용자에게 보고하고 수정 승인을 받은 뒤 재검증한다. 클랜 출석·기부·채팅·Boss·상점·시즌 및 상점 후속 광고 SDK·스킨·패스·현금 상품은 이번 완료 범위에 포함하지 않는다.
 5. P1-5-7 잔여 운영 구현은 실오픈 준비 시점에 재개하며, 공개 서비스 전에 외부 로그인·모바일 보안 저장·trusted matchmaking/Photon identity·운영 E2E 게이트를 완료한다. 유예 기간에도 production Adapter 미구성 시 거부하는 경계는 유지한다.
 
