@@ -486,12 +486,26 @@ namespace MyDefenseGame.Editor.Tests
     public sealed class BalanceLabPlaySmokeTests
     {
         private const string Key="BalanceLabSmoke.PreviousScene";
+        private const string OwnsPlayEntry = "BalanceLabSmoke.OwnsPlayEntry";
         [UnitySetUp] public IEnumerator Enter()
         {
-            if(Application.isPlaying) yield break;
-            for(int i=0;i<SceneManager.sceneCount;i++) Assert.False(SceneManager.GetSceneAt(i).isDirty,"Save open scenes first");
-            SessionState.SetString(Key,AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene));
-            EditorSceneManager.playModeStartScene=AssetDatabase.LoadAssetAtPath<SceneAsset>(DevelopmentBalanceLab.ScenePath);
+            if (Application.isPlaying)
+            {
+                Assert.True(SessionState.GetBool(OwnsPlayEntry, false));
+                yield break;
+            }
+            Assert.False(SessionState.GetBool(OwnsPlayEntry, false), "A previous Balance Lab run did not restore its Play start scene.");
+            // Batch suites can inherit temporary dirty scenes from earlier EditMode tests.
+            if (!Application.isBatchMode)
+            {
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                    Assert.False(SceneManager.GetSceneAt(i).isDirty, "Save open scenes first");
+            }
+            var start = AssetDatabase.LoadAssetAtPath<SceneAsset>(DevelopmentBalanceLab.ScenePath);
+            Assert.NotNull(start);
+            SessionState.SetString(Key, AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene));
+            SessionState.SetBool(OwnsPlayEntry, true);
+            EditorSceneManager.playModeStartScene = start;
             yield return new EnterPlayMode();
         }
         [UnityTest] public IEnumerator RealProjectilesDealDamageAcrossFreshRepeatedSessions()
@@ -517,12 +531,16 @@ namespace MyDefenseGame.Editor.Tests
         }
         [UnityTearDown] public IEnumerator Exit()
         {
+            if (!SessionState.GetBool(OwnsPlayEntry, false)) yield break;
             if(Application.isPlaying) {
                 var lab=Object.FindFirstObjectByType<DevelopmentBalanceLab>();if(lab!=null)lab.CancelExperiment();
                 double until=Time.realtimeSinceStartupAsDouble+15;while(lab!=null&&lab.IsRunning&&Time.realtimeSinceStartupAsDouble<until)yield return null;
                 yield return new ExitPlayMode();
             }
-            EditorSceneManager.playModeStartScene=AssetDatabase.LoadAssetAtPath<SceneAsset>(SessionState.GetString(Key,string.Empty));SessionState.EraseString(Key);
+            if (AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) == DevelopmentBalanceLab.ScenePath)
+                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SessionState.GetString(Key, string.Empty));
+            SessionState.EraseBool(OwnsPlayEntry);
+            SessionState.EraseString(Key);
         }
     }
 }
