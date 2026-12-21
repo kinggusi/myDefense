@@ -17,6 +17,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GameSessionTest {
 
+    @Test
+    void everyGradeInjectorActivatesImmediatelyAndReplacesDnaWithoutGoldCost() {
+        for (AlienSpec.Grade grade : AlienSpec.Grade.values()) {
+            GameSession game = new GameSession(123L);
+            AlienSpec spec = new AlienSpec(); spec.setId(1L); spec.setGrade(grade);
+            InGameAlien alien = game.spawnAlien(spec, MutationType.NONE, MutationType.SWIFT, 4, 0, 0);
+            InGameInjector injector = game.spawnInjector(MutationType.TOXIC, 1, 0);
+            int before = game.getInGameGold();
+            game.applyInjector(injector.getId(), alien.getId());
+            assertEquals(MutationType.TOXIC, alien.getActiveMutationType(), grade.name());
+            assertEquals(MutationType.NONE, alien.getPendingMutationType());
+            assertEquals(4, alien.getMutationRerollCount());
+            assertEquals(before, game.getInGameGold());
+        }
+    }
+
+    @Test
+    void legacyPendingIsPromotedOnceAndActiveTakesPrecedence() {
+        AlienSpec spec = new AlienSpec(); spec.setGrade(AlienSpec.Grade.NORMAL);
+        InGameAlien pending = new InGameAlien(1L, spec, MutationType.SWIFT, MutationType.NONE, 0, 0, 0);
+        assertEquals(MutationType.SWIFT, pending.getActiveMutationType());
+        assertEquals(MutationType.NONE, pending.getPendingMutationType());
+        InGameAlien both = new InGameAlien(2L, spec, MutationType.SWIFT, MutationType.TOXIC, 0, 1, 0);
+        assertEquals(MutationType.TOXIC, both.getActiveMutationType());
+        both.setPendingMutationType(MutationType.GIANT);
+        assertEquals(MutationType.TOXIC, both.getActiveMutationType());
+    }
+
     private GameSession session;
     private AlienSpec dummySpec;
 
@@ -146,7 +174,7 @@ class GameSessionTest {
         });
 
         // Then (상태 롤백 상태 보존 검증)
-        assertEquals(MutationType.SWIFT, alien.getActiveMutationType());
+        assertEquals(MutationType.SWIFT, alien.getActiveMutationType()); // 변경되지 않고 원래의 SWIFT 유지
         assertTrue(session.getBoardObjects().containsKey(injector.getId())); // 인젝터 미삭제
         assertSame(injector, session.getGrid()[2][2]); // 그리드 유지
     }

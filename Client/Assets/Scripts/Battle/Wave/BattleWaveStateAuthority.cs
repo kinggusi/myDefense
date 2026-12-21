@@ -53,14 +53,28 @@ namespace MyDefense.Battle
                 ? BattleMutationState.NONE : BattleMutationState.ACTIVE;
 
         public static bool CanApplyInjectorToTarget(byte grade, BattleMutationState mutationState)
-            => grade <= 4 && (mutationState == BattleMutationState.NONE || mutationState == BattleMutationState.ACTIVE);
+            => grade <= 4 && (mutationState == BattleMutationState.NONE || mutationState == BattleMutationState.ACTIVE
+                || mutationState == BattleMutationState.PENDING || mutationState == BattleMutationState.SEALED);
 
-        // Development-only smoke-test budget. Production initial Gold must come from canonical balance.
-        private const int DefaultInitialInGameGold = 100000;
+        public static bool AllowsKidnapInMatch(MyDefense.Shared.Contracts.MatchState state)
+            => state == MyDefense.Shared.Contracts.MatchState.RUNNING;
+
+        // Match the standard GameSession wallet. Development showrooms can override explicitly.
+        public const int DefaultInitialInGameGold = 500;
         public const float DisconnectRewardGraceSeconds = 120f;
         private BattleWaveExecutor _executor;
+        private BattleRunnerLifecycle _localLifecycle;
+        private BattleSessionContext _boundSession;
         private readonly BattleKillDeduplicator _killDeduplicator = new();
         private bool _isDailyBattleSession;
+        // Entry snapshots are authority-local; only the resulting choice is replicated.
+        private readonly Dictionary<int, (BattleSessionContext session, string playerId, long[] pool)> _mythicPools = new();
+        private float _mythicNoticeUntil;
+        private string _mythicNotice;
+        public string LocalMythicNotice => Time.unscaledTime < _mythicNoticeUntil ? _mythicNotice : null;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private long[] _showroomMythicPool;
+#endif
 
         [Networked] public int CurrentWave { get; private set; }
         [Networked] public int HighestClearedWave { get; private set; }
@@ -94,6 +108,7 @@ namespace MyDefense.Battle
         [Networked] public int Player1KidnapCount { get; private set; }
         [Networked] public int Player2KidnapCount { get; private set; }
         [Networked] public TickTimer BossTimer { get; private set; }
+        [Networked] private TickTimer EmptyBoardsTimer { get; set; }
         [Networked] public PlayerRef Player1Ref { get; private set; }
         [Networked] public PlayerRef Player2Ref { get; private set; }
         // User IDs are replicated because Fusion connection tokens are only
@@ -119,6 +134,8 @@ namespace MyDefense.Battle
         [Networked, Capacity(24)] private NetworkArray<byte> Player2BoardMutationRerollCounts => default;
         [Networked] private NetworkBool Player1MythicChoiceActive { get; set; }
         [Networked] private NetworkBool Player2MythicChoiceActive { get; set; }
+        [Networked] private NetworkBool Player1HasRerollPool { get; set; }
+        [Networked] private NetworkBool Player2HasRerollPool { get; set; }
         [Networked] private int Player1MythicChoiceSlot { get; set; }
         [Networked] private int Player2MythicChoiceSlot { get; set; }
         [Networked] private int Player1MythicFreeRerolls { get; set; }
@@ -215,6 +232,7 @@ namespace MyDefense.Battle
 
         public bool IsPlayerAbandoned(int playerSlot)
         {
+            if (playerSlot == 2 && Alpha?.ClientAbandoned == true) return true;
             if (GetPlayerConnectionState(playerSlot) != PlayerConnectionState.DISCONNECTED
                 || Runner == null || !Runner.IsRunning)
                 return false;
@@ -425,6 +443,17 @@ namespace MyDefense.Battle
                 out cost);
         }
 
+        private BattleRunnerLifecycle ResolveLocalLifecycle()
+        {
+            if (!IsSpawnedForAccess || Runner == null || _localLifecycle == null) return null;
+            if (_localLifecycle.Runner == Runner) return _localLifecycle;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Isolated showrooms attach their own Single runner to the local session template.
+            if (Runner.GameMode == GameMode.Single && _localLifecycle.Runner == null) return _localLifecycle;
+#endif
+            return null;
+        }
+
         public int GetNetworkedPlayerSlot(PlayerRef playerRef)
         {
             if (!playerRef.IsRealPlayer)
@@ -442,13 +471,75 @@ namespace MyDefense.Battle
             // every peer. Use that authoritative identity mapping as a short
             // synchronization fallback so the local UI and host input are not
             // rejected during that window.
-            BattleRunnerLifecycle lifecycle = FindFirstObjectByType<BattleRunnerLifecycle>();
+            BattleRunnerLifecycle lifecycle = ResolveLocalLifecycle();
             if (lifecycle != null && lifecycle.PlayerRoster.TryGet(playerRef, out BattlePlayerIdentity identity))
                 return identity.PlayerSlot;
             return 0;
         }
 
         public bool IsMythicChoiceActive(int playerSlot) => playerSlot == 1 ? Player1MythicChoiceActive : playerSlot == 2 && Player2MythicChoiceActive;
+        public bool HasMythicRerollPool(int playerSlot) => playerSlot == 1 ? Player1HasRerollPool : playerSlot == 2 && Player2HasRerollPool;
+
+        private void ResetMythicPools()
+        {
+            _mythicPools.Clear();
+            _mythicNoticeUntil = 0;
+            Player1HasRerollPool = Player2HasRerollPool = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _showroomMythicPool = null;
+#endif
+        }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal bool EnableShowroomMythicPool()
+        {
+            return IsSpawnedForAccess && HasStateAuthority && Runner.GameMode == GameMode.Single
+                && _executor?.RuntimeSession != null && BattleMergeResultResolver.TryReadMythicPool(out _showroomMythicPool);
+        }
+#endif
+
+        internal bool MatchesEntryPlayer(BattleSessionContext session, int slot, string playerId)
+        {
+            if (!IsSpawnedForAccess || !HasStateAuthority || session == null || session != _boundSession
+                || session != _executor?.RuntimeSession || ResolveLocalLifecycle() == null
+                || string.IsNullOrWhiteSpace(playerId) || (slot != 1 && slot != 2) || (_isDailyBattleSession && slot == 2))
+                return false;
+            return playerId == (slot == 1 ? Player1UserId.ToString() : Player2UserId.ToString())
+                && session.CanonicalBalanceVersion == _executor.CanonicalBalanceVersion
+                && string.Equals(session.CanonicalContentHash, _executor.CanonicalContentHash, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal bool BindMythicUnlocks(BattleSessionContext session, int slot, string playerId, long[] unlockedIds)
+        {
+            if (!MatchesEntryPlayer(session, slot, playerId)) return false;
+            // Remounting the board must not change an already-open choice or its reroll eligibility.
+            if (_mythicPools.TryGetValue(slot, out var existing)
+                && existing.session == session && existing.playerId == playerId) return true;
+            if (!BattleMergeResultResolver.TryGetOwnedMythicPool(unlockedIds, out long[] pool)) return false;
+            _mythicPools[slot] = (session, playerId, pool);
+            return true;
+        }
+
+        private long[] GetMythicPool(int slot)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_showroomMythicPool != null) return _showroomMythicPool;
+#endif
+            return _mythicPools.TryGetValue(slot, out var entry) && MatchesEntryPlayer(entry.session, slot, entry.playerId)
+                ? entry.pool : null;
+        }
+
+        internal bool BothEntrySnapshotsReady => GetMythicPool(1) != null && GetMythicPool(2) != null;
+        internal AlphaBattleSession Alpha => _localLifecycle != null ? _localLifecycle.Alpha : null;
+
+        [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+        private void RPC_MythicMergeRejected(int playerSlot, int available)
+        {
+            if (GetNetworkedPlayerSlot(Runner.LocalPlayer) != playerSlot) return;
+            _mythicNotice = available < 0 ? "신화 해금 정보 미수신 · 합성 보류"
+                : $"신화 합성에 해금 3종 필요 · 현재 {available}종";
+            _mythicNoticeUntil = Time.unscaledTime + 4f;
+        }
 
         /// <summary>
         /// Returns whether the Legendary material currently holding the pending
@@ -512,6 +603,8 @@ namespace MyDefense.Battle
 
         public bool IsPlayerActionAllowed(LaneType lane)
         {
+            if (lane == LaneType.Player2Lane && Alpha?.ClientAbandoned == true) return false;
+            if (Alpha != null && (!Alpha.IsRegistered || !AllowsKidnapInMatch(MatchState))) return false;
             if (_isDailyBattleSession && lane != LaneType.Player1Lane)
                 return false;
             return lane switch
@@ -525,6 +618,8 @@ namespace MyDefense.Battle
         public override void Spawned()
         {
             ResetPresentationEvents();
+            _boundSession = null;
+            _localLifecycle = GetComponent<BattleRunnerLifecycle>();
             IsSpawnedForAccess = true;
             _executor = GetComponent<BattleWaveExecutor>();
             if (_executor == null)
@@ -558,7 +653,9 @@ namespace MyDefense.Battle
                 Player1DisconnectGraceTimer = default;
                 Player2DisconnectGraceTimer = default;
                 BossTimer = default;
+                EmptyBoardsTimer = default;
                 ResetBoardOccupancy();
+                ResetMythicPools();
             }
         }
 
@@ -568,9 +665,10 @@ namespace MyDefense.Battle
                 return;
 
             UpdateBossTimer();
+            if (Alpha != null) UpdateEmptyBoardsTimer();
             UpdateMythicChoiceTimers();
 
-            BattleRunnerLifecycle lifecycle = FindFirstObjectByType<BattleRunnerLifecycle>();
+            BattleRunnerLifecycle lifecycle = ResolveLocalLifecycle();
             if (lifecycle == null || lifecycle.Runner == null)
                 return;
 
@@ -608,6 +706,39 @@ namespace MyDefense.Battle
                     Player2ConnectionStateValue = (int)PlayerConnectionState.DISCONNECTED;
                 }
             }
+        }
+
+        internal const int NoUnitTimeoutSeconds = 120;
+
+        internal static bool IsCombatUnit(bool occupied, bool injector, long alienId)
+            => occupied && !injector && alienId > 0;
+
+        private bool AnyCombatUnit()
+        {
+            // Disconnected players' units and temporarily locked materials still count.
+            for (int player = 1; player <= 2; player++)
+                for (int index = 0; IsValidBoardIndex(index); index++)
+                    if (IsCombatUnit(IsBoardOccupied(player, index), IsBoardInjector(player, index), GetBoardAlienId(player, index)))
+                        return true;
+            return false;
+        }
+
+        internal bool EmptyBoardsExpired => EmptyBoardsTimer.Expired(Runner) && !AnyCombatUnit();
+
+        internal static int NoUnitWarningSeconds(float remaining) =>
+            remaining > 0 && remaining <= 30 ? Mathf.CeilToInt(remaining) : 0;
+
+        internal int GetNoUnitWarningSeconds() =>
+            NoUnitWarningSeconds(EmptyBoardsTimer.RemainingTime(Runner) ?? 0f);
+
+        private void UpdateEmptyBoardsTimer()
+        {
+            if (!Alpha.IsRegistered || !_executor.WaitingForRegularCleanup || AnyCombatUnit())
+                EmptyBoardsTimer = default;
+            else if (!EmptyBoardsTimer.IsRunning)
+                EmptyBoardsTimer = TickTimer.CreateFromSeconds(Runner, NoUnitTimeoutSeconds);
+            else if (EmptyBoardsTimer.Expired(Runner))
+                _executor.ResolveEmptyAlphaBoards(this);
         }
 
         private void UpdateBossTimer()
@@ -648,6 +779,7 @@ namespace MyDefense.Battle
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public void RequestTestInjectorKidnap()
         {
+            if (Alpha != null) return;
             if (Object == null || !Object.IsValid
                 || !TryResolvePlayerSlot(Runner.LocalPlayer, out int playerSlot)
                 || IsMythicChoiceActive(playerSlot)) return;
@@ -979,7 +1111,15 @@ namespace MyDefense.Battle
             byte inheritedState = (byte)ResolveAlienMutationState(inheritedMutation);
             if (grades[sourceSlotIndex] == 3)
             {
-                if (!BattleMergeResultResolver.TryResolveMythicCandidates(seed, out long[] candidates)) return;
+                long[] pool = GetMythicPool(playerSlot);
+                if (!BattleMergeResultResolver.TryPickMythics(seed, pool, null, out long[] candidates))
+                {
+                    RPC_MythicMergeRejected(playerSlot, pool?.Length ?? -1);
+                    return;
+                }
+                // The three current candidates must all be excluded on a reroll.
+                if (playerSlot == 1) Player1HasRerollPool = pool.Length >= 6;
+                else Player2HasRerollPool = pool.Length >= 6;
                 SetMythicChoice(playerSlot, targetSlotIndex, candidates);
                 mutations.Set(targetSlotIndex, inheritedMutation);
                 mutationStates.Set(targetSlotIndex, inheritedState);
@@ -1082,6 +1222,8 @@ namespace MyDefense.Battle
             bool active = playerSlot == 1 ? Player1MythicChoiceActive : Player2MythicChoiceActive;
             int targetSlot = playerSlot == 1 ? Player1MythicChoiceSlot : Player2MythicChoiceSlot;
             if (!active || !IsValidBoardIndex(targetSlot) || candidates[candidateIndex] <= 0) return;
+            long[] pool = GetMythicPool(playerSlot);
+            if (pool == null || Array.IndexOf(pool, candidates[candidateIndex]) < 0) return;
             NetworkArray<NetworkBool> board = playerSlot == 1 ? Player1BoardOccupied : Player2BoardOccupied;
             NetworkArray<long> alienIds = playerSlot == 1 ? Player1BoardAlienIds : Player2BoardAlienIds;
             NetworkArray<byte> grades = playerSlot == 1 ? Player1BoardGrades : Player2BoardGrades;
@@ -1113,14 +1255,14 @@ namespace MyDefense.Battle
             if (!CanChangeMythicChoice(playerSlot))
                 return;
             if (!BattleMergeResultResolver.TryGetMythicRerollPolicy(out int freeLimit, out int paidLimit, out int paidCost, out _)) return;
-            if (!IsMythicChoiceActive(playerSlot)) return;
+            if (!IsMythicChoiceActive(playerSlot) || !HasMythicRerollPool(playerSlot)) return;
             int freeUsed = GetMythicFreeRerolls(playerSlot);
             int paidUsed = GetMythicPaidRerolls(playerSlot);
             if (freeUsed >= freeLimit && paidUsed >= paidLimit) return;
             long[] previous = new long[3];
             for (int index = 0; index < 3; index++) previous[index] = GetMythicChoiceCandidate(playerSlot, index);
             ulong seed = (ulong)Runner.Tick.Raw ^ (ulong)(playerSlot * 997 + freeUsed * 31 + paidUsed * 131);
-            if (!BattleMergeResultResolver.TryResolveMythicCandidates(seed, previous, out long[] next)) return;
+            if (!BattleMergeResultResolver.TryPickMythics(seed, GetMythicPool(playerSlot), previous, out long[] next)) return;
             if (freeUsed >= freeLimit && !TrySpendGold(playerSlot == 1 ? LaneType.Player1Lane : LaneType.Player2Lane, paidCost, out _)) return;
             NetworkArray<long> target = playerSlot == 1 ? Player1MythicChoiceCandidates : Player2MythicChoiceCandidates;
             for (int index = 0; index < 3; index++) target.Set(index, next[index]);
@@ -1210,7 +1352,7 @@ namespace MyDefense.Battle
                 return true;
             }
 
-            BattleRunnerLifecycle lifecycle = FindFirstObjectByType<BattleRunnerLifecycle>();
+            BattleRunnerLifecycle lifecycle = ResolveLocalLifecycle();
             if (lifecycle != null && lifecycle.PlayerRoster.TryGet(playerRef, out BattlePlayerIdentity identity))
             {
                 playerSlot = identity.PlayerSlot;
@@ -1283,6 +1425,7 @@ namespace MyDefense.Battle
         [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
         private void RPC_RequestTestInjector(PlayerRef requestedPlayer, RpcInfo info = default)
         {
+            if (Alpha != null) return;
             if (!HasStateAuthority || requestedPlayer != info.Source) return;
             ForceNextInjector = true;
             ForceNextInjectorPlayer = requestedPlayer;
@@ -1298,9 +1441,10 @@ namespace MyDefense.Battle
 
         private void ProcessKidnap(PlayerRef source)
         {
-            if (!HasStateAuthority || _executor == null) return;
+            // Host calls and Client RPC share this guard before any wallet, counter or board mutation.
+            if (!HasStateAuthority || _executor == null || !AllowsKidnapInMatch(MatchState)) return;
 
-            BattleRunnerLifecycle lifecycle = FindFirstObjectByType<BattleRunnerLifecycle>();
+            BattleRunnerLifecycle lifecycle = ResolveLocalLifecycle();
             if (lifecycle == null)
                 return;
             if (!lifecycle.PlayerRoster.TryGet(source, out BattlePlayerIdentity identity))
@@ -1394,6 +1538,8 @@ namespace MyDefense.Battle
         {
             ResetPresentationEvents();
             IsSpawnedForAccess = false;
+            _boundSession = null;
+            _localLifecycle = null;
             _killDeduplicator.Clear();
             if (_executor == null)
                 return;
@@ -1415,7 +1561,8 @@ namespace MyDefense.Battle
             BattleSessionContext sessionContext,
             IBattlePlayerIdentityProvider playerIdentityProvider)
         {
-            if (!HasStateAuthority || _executor == null)
+            // Reconnects keep the active board. A different session needs a fresh Spawn.
+            if (!HasStateAuthority || _executor == null || _boundSession != null)
                 return false;
             if (!TryResolveMapForInitialization(
                     sessionContext?.MapId,
@@ -1429,6 +1576,9 @@ namespace MyDefense.Battle
             _isDailyBattleSession = false;
             HighestClearedWave = 0;
             _executor.InitializeSession(sessionContext, playerIdentityProvider);
+            _boundSession = sessionContext;
+            ResetMythicPools();
+            InitializeInGameGold(DefaultInitialInGameGold, DefaultInitialInGameGold);
             ResetFieldLimitEvents();
             SyncPlayerBattleStates();
             SyncAliveMonsterCounts();
@@ -1441,7 +1591,7 @@ namespace MyDefense.Battle
             IBattlePlayerIdentityProvider playerIdentityProvider,
             DailyBattleExecutionPlan executionPlan)
         {
-            if (!HasStateAuthority || _executor == null || executionPlan == null)
+            if (!HasStateAuthority || _executor == null || _boundSession != null || executionPlan == null)
                 return false;
             if (!TryResolveMapForInitialization(
                     sessionContext?.MapId,
@@ -1455,7 +1605,9 @@ namespace MyDefense.Battle
             _isDailyBattleSession = true;
             HighestClearedWave = 0;
             _executor.InitializeDailySession(sessionContext, playerIdentityProvider, executionPlan);
-            var wallet = new DailyBattleWalletInitialization(Player1InGameGold);
+            _boundSession = sessionContext;
+            ResetMythicPools();
+            var wallet = new DailyBattleWalletInitialization(DefaultInitialInGameGold);
             Player1InGameGold = wallet.Player1Current;
             Player1InitialInGameGold = wallet.Player1Initial;
             Player1InGameGoldEarned = wallet.Player1Earned;
@@ -1955,6 +2107,7 @@ namespace MyDefense.Battle
                 return;
 
             CurrentWave = round;
+            EmptyBoardsTimer = default;
             if (_executor == null)
                 return;
 

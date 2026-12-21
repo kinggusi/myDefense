@@ -3,6 +3,7 @@ package com.denfense.server.controller;
 import com.denfense.server.dto.battle.BattleSessionRosterDtos;
 import com.denfense.server.exception.BusinessException;
 import com.denfense.server.exception.ErrorCode;
+import com.denfense.server.service.AlphaMatchService;
 import com.denfense.server.service.BattleSessionRosterAuthorityAdapter;
 import com.denfense.server.service.BattlePlanetEntryService;
 import com.denfense.server.domain.BattleEntryRefundReason;
@@ -38,6 +39,7 @@ public class LocalBattleSessionRosterController {
         if (!isLoopback(servletRequest.getRemoteAddr())) {
             throw new BusinessException(ErrorCode.BATTLE_ROSTER_REGISTRATION_FORBIDDEN);
         }
+        AlphaMatchService.rejectLegacySession(request.battleSessionId());
         return adapter.register(request);
     }
 
@@ -49,6 +51,7 @@ public class LocalBattleSessionRosterController {
         if (!isLoopback(servletRequest.getRemoteAddr())) {
             throw new BusinessException(ErrorCode.BATTLE_ROSTER_REGISTRATION_FORBIDDEN);
         }
+        AlphaMatchService.rejectLegacySession(battleSessionId);
         BattleEntryRefundReason reason;
         try {
             reason = BattleEntryRefundReason.valueOf(request.reason().trim());

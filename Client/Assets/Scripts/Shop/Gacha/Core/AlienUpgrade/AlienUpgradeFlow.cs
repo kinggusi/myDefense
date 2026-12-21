@@ -40,6 +40,8 @@ namespace AlienUpgrade.Core
             }
 
             View.AlienId = alienId;
+            // A previous unit's upgrade eligibility must never survive a new status read.
+            View.CanUpgrade = false;
             ErrorMessage = string.Empty;
             upgradeCompletedForCurrentStatus = false;
             IsRequesting = true;

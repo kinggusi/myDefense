@@ -10,6 +10,58 @@ using UnityEngine;
 
 public sealed class BattleDamageContractTests
 {
+    private delegate int AdvanceCooldown(ref double remaining, float elapsed, float rate, bool hasTarget, bool keptTarget);
+
+    private static AdvanceCooldown Cooldown()
+    {
+        var method = typeof(UnitAttack).GetMethod("AdvanceFireCountdown", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(method, Is.Not.Null);
+        return (AdvanceCooldown)method.CreateDelegate(typeof(AdvanceCooldown));
+    }
+
+    [TestCase(10)]
+    [TestCase(30)]
+    [TestCase(60)]
+    [TestCase(120)]
+    public void ContinuousFirePreservesFractionalIntervalsAcrossFrameRates(int fps)
+    {
+        var advance = Cooldown();
+        const float rate = 1.245f * 1.05f * 1.25f;
+        double remaining = 0;
+        int shots = advance(ref remaining, 0f, rate, true, false);
+        for (int frame = 0; frame < fps * 60; frame++)
+            shots += advance(ref remaining, 1f / fps, rate, true, true);
+
+        Assert.That(shots, Is.EqualTo(1 + Mathf.FloorToInt(60f * rate)));
+        Assert.That(remaining, Is.EqualTo(shots / (double)rate - 60d).Within(0.00001d));
+    }
+
+    [Test]
+    public void ContinuousFireCatchesUpWithinABoundAndDropsExcessBacklog()
+    {
+        var advance = Cooldown();
+        double remaining = 0.125d;
+        Assert.That(advance(ref remaining, 0.3125f, 8f, true, true), Is.EqualTo(2));
+        Assert.That(remaining, Is.EqualTo(0.0625d));
+        Assert.That(advance(ref remaining, 5f, 8f, true, true), Is.EqualTo(4));
+        Assert.That(advance(ref remaining, 0f, 8f, true, true), Is.Zero);
+    }
+
+    [Test]
+    public void IdleTimeAndImmediateTargetSwitchCannotBankShotsOrBypassCooldown()
+    {
+        var advance = Cooldown();
+        double remaining = 0.25d;
+        Assert.That(advance(ref remaining, 0.125f, 4f, false, false), Is.Zero);
+        Assert.That(advance(ref remaining, 0.0625f, 4f, true, false), Is.Zero);
+        Assert.That(advance(ref remaining, 5f, 4f, false, false), Is.Zero);
+        Assert.That(remaining, Is.Zero);
+        Assert.That(advance(ref remaining, 2f, 4f, true, false), Is.EqualTo(1));
+        Assert.That(remaining, Is.EqualTo(0.25d));
+        Assert.That(advance(ref remaining, 2f, 4f, true, false), Is.EqualTo(1));
+        Assert.That(advance(ref remaining, 0f, 4f, true, true), Is.Zero);
+    }
+
     [Test]
     public void UnitSpeciesColorsUseFixedSevenColorPaletteAcrossGrades()
     {

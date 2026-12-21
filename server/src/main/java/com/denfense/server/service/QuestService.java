@@ -11,7 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -29,9 +29,9 @@ public class QuestService {
     @Transactional(readOnly = true)
     public QuestDtos.BoardResponse getBoard(String username) {
         User user = requireUser(username);
-        Instant serverTime = time.now().toInstant();
-        return new QuestDtos.BoardResponse(user.getUsername(), serverTime,
-                cycle(user, QuestCycleType.DAILY), cycle(user, QuestCycleType.WEEKLY),
+        ZonedDateTime snapshot = time.now();
+        return new QuestDtos.BoardResponse(user.getUsername(), snapshot.toInstant(),
+                cycle(user, QuestCycleType.DAILY, snapshot), cycle(user, QuestCycleType.WEEKLY, snapshot),
                 achievements(user), wallet(user));
     }
 
@@ -87,8 +87,8 @@ public class QuestService {
         return grant(user, rewardKey, request.requestId(), reward(achievement), false);
     }
 
-    private QuestDtos.CycleResponse cycle(User user, QuestCycleType type) {
-        String cycleKey = time.cycleKey(type);
+    private QuestDtos.CycleResponse cycle(User user, QuestCycleType type, ZonedDateTime snapshot) {
+        String cycleKey = time.cycleKey(type, snapshot);
         Map<String, QuestCycleProgress> progressByQuest = progresses.findAllByUserIdAndCycleKey(user.getId(), cycleKey)
                 .stream().collect(Collectors.toMap(QuestCycleProgress::getQuestId, Function.identity()));
         Set<String> claimedKeys = claims.findAllByUserIdAndRewardKeyStartingWith(user.getId(), rewardPrefix(type, cycleKey))
@@ -107,7 +107,7 @@ public class QuestService {
                         activity >= value.requiredActivityPoints(),
                         claimedKeys.contains(milestoneRewardKey(type, cycleKey, value.requiredActivityPoints()))))
                 .toList();
-        return new QuestDtos.CycleResponse(type, cycleKey, time.nextResetAt(type), activity, questItems, milestones);
+        return new QuestDtos.CycleResponse(type, cycleKey, time.nextResetAt(type, snapshot), activity, questItems, milestones);
     }
 
     private int activityPoints(User user, QuestCycleType type, String cycleKey) {
@@ -134,6 +134,12 @@ public class QuestService {
 
     private QuestDtos.ClaimResponse grant(User user, String rewardKey, String requestId,
                                            QuestDtos.Reward reward, boolean alreadyProcessed) {
+        // 개별 지급 메서드가 상한을 넘는 부분을 버리기 전에 보상 전체를 검사한다.
+        if ((long) user.getGold() + reward.gold() > Integer.MAX_VALUE
+                || (long) user.getUniversalPiece() + reward.universalPiece() > Integer.MAX_VALUE
+                || (long) user.getDiamond() + reward.diamond() > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.QUEST_BALANCE_CAP);
+        }
         user.earnGold(reward.gold());
         user.earnUniversalPiece(reward.universalPiece());
         user.earnDiamond(reward.diamond());

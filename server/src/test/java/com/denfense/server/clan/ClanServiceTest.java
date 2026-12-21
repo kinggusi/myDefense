@@ -4,6 +4,8 @@ import com.denfense.server.auth.*;
 import com.denfense.server.domain.User;
 import com.denfense.server.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -29,6 +31,8 @@ class ClanServiceTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired LocalDeveloperCredentialRepository localCredentials;
+    @Autowired ExternalIdentityRepository identities;
+    @Autowired EntityManagerFactory entityManagerFactory;
     @MockitoBean ClanClock clock;
     private final Instant now=Instant.parse("2026-11-02T00:00:00Z");
     @BeforeEach void time(){when(clock.now()).thenReturn(now);}
@@ -45,6 +49,74 @@ class ClanServiceTest {
     private Status join(long actor,long clan){return act(actor,clan,Operation.JOIN,null);}
     private void code(Runnable action,String code){assertThatThrownBy(action::run).isInstanceOfSatisfying(AuthException.class,e->assertThat(e.code()).isEqualTo(code));}
     private void update(long actor,long clan,String notice){service.command(actor,new Command(UUID.randomUUID(),Operation.UPDATE,clan,null,service.detail(actor,clan).revision(),null,"소개",notice,JoinMode.APPROVAL));}
+
+    @Test void profileBatchPreservesOrderGuestNamesAndApplicantPrivacy() {
+        long leader=user(), local=user(), guest=user(), linked=user();
+        var developer=users.findById(local).orElseThrow();
+        localCredentials.saveAndFlush(new LocalDeveloperCredential(developer.getUsername(),developer,"unused-test-hash"));
+        var external=users.findById(linked).orElseThrow();
+        for(String provider:new String[]{"GOOGLE","APPLE"}) {
+            identities.saveAndFlush(new ExternalIdentity(provider,"test-issuer",UUID.randomUUID().toString(),external));
+        }
+        long clan=create(leader,JoinMode.OPEN);
+        join(local,clan);
+        update(leader,clan,"공지");
+        act(linked,clan,Operation.APPLY,null);
+        act(guest,clan,Operation.APPLY,null);
+
+        var detail=service.detail(leader,clan);
+        assertThat(detail.members()).extracting(Member::displayName)
+                .containsExactly("Guest-"+leader,developer.getUsername());
+        assertThat(detail.applications()).containsExactly(
+                new Applicant(guest,"Guest-"+guest),new Applicant(linked,external.getUsername()));
+        assertThat(service.detail(local,clan).applications()).isEmpty();
+        assertThat(service.detail(guest,clan).applications()).isEmpty();
+    }
+
+    @Test void missingMemberRoleCannotReadApplicantsOrManageClan() {
+        long leader=user(), roleless=user(), member=user(), applicant=user();
+        long clan=create(leader,JoinMode.OPEN);
+        join(roleless,clan);
+        join(member,clan);
+        update(leader,clan,"공지");
+        act(applicant,clan,Operation.APPLY,null);
+        var state=states.findById(roleless).orElseThrow();
+        state.role(null);
+        states.saveAndFlush(state);
+
+        assertThat(service.detail(roleless,clan).applications()).isEmpty();
+        assertThat(service.status(roleless).clan().applications()).isEmpty();
+        code(()->act(roleless,clan,Operation.APPROVE,applicant),"CLAN_PERMISSION_DENIED");
+        code(()->act(roleless,clan,Operation.REJECT,applicant),"CLAN_PERMISSION_DENIED");
+        code(()->act(roleless,clan,Operation.KICK,member),"CLAN_PERMISSION_DENIED");
+        var after=service.detail(leader,clan);
+        assertThat(after.applications()).extracting(Applicant::userId).containsExactly(applicant);
+        assertThat(after.members()).extracting(Member::userId).containsExactly(leader,roleless,member);
+    }
+
+    @Test void detailQueryCountDoesNotGrowWithMembersOrApplicants() {
+        long leader=user(), clan=create(leader,JoinMode.OPEN);
+        var stats=entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean wasEnabled=stats.isStatisticsEnabled();
+        try {
+            stats.setStatisticsEnabled(true);
+            long start=stats.getPrepareStatementCount();
+            service.detail(leader,clan);
+            long single=stats.getPrepareStatementCount()-start;
+            assertThat(single).isPositive();
+            for(int i=0;i<4;i++)join(user(),clan);
+            update(leader,clan,"공지");
+            for(int i=0;i<5;i++)act(user(),clan,Operation.APPLY,null);
+
+            start=stats.getPrepareStatementCount();
+            var detail=service.detail(leader,clan);
+            assertThat(detail.members()).hasSize(5);
+            assertThat(detail.applications()).hasSize(5);
+            assertThat(stats.getPrepareStatementCount()-start).isEqualTo(single);
+        } finally {
+            stats.setStatisticsEnabled(wasEnabled);
+        }
+    }
 
     @Test void creationChargesAccountGoldAndCreatesSingleLeader(){long uid=user();var id=create(uid,JoinMode.OPEN);var s=service.status(uid);assertThat(s.accountGold()).isEqualTo(50000);assertThat(s.role()).isEqualTo(Role.LEADER);assertThat(s.clan().members()).hasSize(1);assertThat(clans.findById(id).orElseThrow().getMemberCount()).isEqualTo(1);}
     @Test void levelNineCannotCreateOrJoin(){long low=user(9,100000),leader=user();long id=create(leader,JoinMode.OPEN);code(()->create(low,JoinMode.OPEN),"CLAN_LEVEL_REQUIRED");code(()->join(low,id),"CLAN_LEVEL_REQUIRED");assertThat(users.findById(low).orElseThrow().getGold()).isEqualTo(100000);}

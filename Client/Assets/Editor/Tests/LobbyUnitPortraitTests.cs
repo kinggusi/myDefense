@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using GachaShop.Core;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -8,6 +9,7 @@ using UnityEngine.UI;
 
 public sealed class LobbyUnitPortraitTests
 {
+    private const long UnmappedId = long.MaxValue;
     [Serializable] private sealed class CanonicalDocument { public CanonicalAlien[] values; }
     [Serializable] private sealed class CanonicalAlien { public long alienId; public string grade; public string name; }
 
@@ -66,13 +68,13 @@ public sealed class LobbyUnitPortraitTests
             Assert.That(card.text_Grade.color, Is.EqualTo((Color)new Color32(0x42, 0xe8, 0x87, 255)));
             card.GetComponent<Button>().onClick.Invoke();
             Assert.That(selected, Is.EqualTo(1));
-            card.SetData(Data(8, "UNIQUE"), id => selected = id);
+            card.SetData(Data(UnmappedId, "UNIQUE"), id => selected = id);
             Assert.That(card.portraitImage.sprite, Is.Null);
             Assert.That(card.portraitImage.enabled, Is.False);
             Assert.That(card.portraitFallbackText.gameObject.activeSelf, Is.True);
             Assert.That(card.portraitFallbackText.text, Is.EqualTo("U"));
             card.GetComponent<Button>().onClick.Invoke();
-            Assert.That(selected, Is.EqualTo(8));
+            Assert.That(selected, Is.EqualTo(UnmappedId));
         });
     }
 
@@ -86,16 +88,57 @@ public sealed class LobbyUnitPortraitTests
             WithCard(card =>
             {
                 card.portraitImage.sprite = original;
-                card.SetData(Data(8, "UNIQUE"), null);
+                card.SetData(Data(UnmappedId, "UNIQUE"), null);
                 Assert.That(card.portraitImage.sprite, Is.SameAs(original));
                 card.SetData(Data(2, "LEGEND"), null);
                 Assert.That(card.portraitImage.sprite, Is.Not.SameAs(original));
-                card.SetData(Data(8, "UNIQUE"), null);
+                card.SetData(Data(UnmappedId, "UNIQUE"), null);
                 Assert.That(card.portraitImage.sprite, Is.SameAs(original));
                 Assert.That(card.portraitFallbackText.gameObject.activeSelf, Is.False);
             });
         }
         finally { UnityEngine.Object.DestroyImmediate(original); UnityEngine.Object.DestroyImmediate(texture); }
+    }
+
+    [Test]
+    public void GachaSingleAndTenDrawCardsSharePortraitAndClearItWhenReused()
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Shop/GachaScreen.prefab");
+        var instance = UnityEngine.Object.Instantiate(prefab);
+        try
+        {
+            var cards = instance.GetComponentsInChildren<GachaResultCardView>(true);
+            Assert.That(cards.Length, Is.EqualTo(11));
+            var expected = Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath).Find(1, "LEGEND");
+            Assert.That(expected, Is.Not.Null);
+            foreach (var card in cards)
+            {
+                var draw = new GachaDraw {alienId = 1, grade = "LEGEND"};
+                card.Bind(draw, new GachaReward {newlyUnlocked = true, occurrenceCount = 2, piecesAdded = 9, currentLevel = 3, currentPieces = 17});
+                var portrait = card.transform.Find("UnitPortrait").GetComponent<Image>();
+                Assert.That(portrait.sprite, Is.SameAs(expected));
+                Assert.That(portrait.enabled && portrait.preserveAspect && !portrait.raycastTarget, Is.True);
+                var grade = card.transform.Find("GradeText").GetComponent<Text>();
+                var id = card.transform.Find("AlienIdText").GetComponent<Text>();
+                var status = card.transform.Find("StatusText").GetComponent<Text>();
+                Assert.That(grade.text, Is.EqualTo("LEGEND"));
+                Assert.That(id.text, Is.EqualTo("Alien 1"));
+                Assert.That(status.text, Is.EqualTo("신규 획득\n획득 2회 / 조각 +9\nLv.3 / 조각 17"));
+                Assert.That(portrait.rectTransform.rect.height, Is.GreaterThan(60f));
+                Assert.That(grade.rectTransform.anchorMin.y, Is.GreaterThanOrEqualTo(portrait.rectTransform.anchorMax.y));
+                Assert.That(portrait.rectTransform.anchorMin.y, Is.GreaterThanOrEqualTo(id.rectTransform.anchorMax.y));
+                Assert.That(id.rectTransform.anchorMin.y, Is.GreaterThanOrEqualTo(status.rectTransform.anchorMax.y));
+                card.Hide();
+                card.Bind(new GachaDraw {alienId = 1, grade = "NORMAL"}, null);
+                Assert.That(portrait.enabled, Is.False);
+                Assert.That(portrait.sprite, Is.Null);
+                Assert.That(status.text, Is.Empty);
+                card.Bind(draw, null);
+                Assert.That(portrait.enabled && portrait.sprite == expected, Is.True);
+                Assert.That(card.transform.Cast<Transform>().Count(t => t.name == "UnitPortrait"), Is.EqualTo(1));
+            }
+        }
+        finally { UnityEngine.Object.DestroyImmediate(instance); }
     }
 
     [Test]

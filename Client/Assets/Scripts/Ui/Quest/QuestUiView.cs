@@ -22,7 +22,6 @@ public sealed class QuestUiView : MonoBehaviour
     public Text statusText;
     public bool IsMidnightPresentation {get;private set;}
     private Canvas presentationCanvas;
-    private float lastSafeBottom=-1;
     private bool cycleVisible=true;
     private void OnEnable()
     {
@@ -31,14 +30,13 @@ public sealed class QuestUiView : MonoBehaviour
     private void LateUpdate()
     {
         if(!IsMidnightPresentation)return;
-        if(presentationCanvas==null)presentationCanvas=GetComponentInParent<Canvas>();
-        float bottom=Screen.safeArea.yMin/Mathf.Max(.01f,presentationCanvas==null?1:presentationCanvas.scaleFactor);
-        if(Mathf.Abs(bottom-lastSafeBottom)>.1f){lastSafeBottom=bottom;var r=(RectTransform)transform;r.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,bottom));}
+        MidnightSecondaryPresentation.FitOverlay((RectTransform)transform,ref presentationCanvas,MidnightLobbyTheme.ContentBottom,160);
     }
     public void ApplyMidnightPresentation()
     {
         IsMidnightPresentation=true;
-        var root=(RectTransform)transform;root.anchorMin=new Vector2(.035f,0);root.anchorMax=new Vector2(.965f,1);root.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,lastSafeBottom));root.offsetMax=new Vector2(0,-160);
+        var root=(RectTransform)transform;root.anchorMin=new Vector2(.035f,0);root.anchorMax=new Vector2(.965f,1);
+        MidnightSecondaryPresentation.FitOverlay(root,ref presentationCanvas,MidnightLobbyTheme.ContentBottom,160);
         var frame=LobbyFinalPresentation.Frame(gameObject);frame.UseMidnightAccent(new Color(.045f,.07f,.12f,1f));
         // A modal must occlude the lobby, not merely catch input. The opaque root image also
         // covers the inset/corners of the decorative mesh without altering HUD/nav bounds.

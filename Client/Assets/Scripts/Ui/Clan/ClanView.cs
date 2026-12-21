@@ -21,10 +21,18 @@ namespace MyDefense.Clans
         private static readonly Color Muted = new Color(.58f,.68f,.79f);
         private static readonly Color Accent = new Color(.29f,.79f,.87f);
         private GameObject modal;
+        private Button detailJoin;
+        private ClanSummary detailClan;
+        private RectTransform detailPanel;
+        private Text detailDescription;
+        private Vector2 detailBounds;
         private readonly List<Button> mutationButtons=new List<Button>();
         private float lastBottom=-1;
         private Canvas viewCanvas;
         private bool midnightApplied,lastJoined;
+        private long draftClanId=-1;
+        private string draftName,draftDescription,draftNotice,draftMode;
+        public void ClearFormDraft(){draftClanId=-1;draftName=draftDescription=draftNotice=draftMode=null;}
         public bool HasModal=>modal!=null;
         public Action<string> SearchRequested;
         public Action CreateRequested,RefreshRequested,RetryRequested;
@@ -69,6 +77,7 @@ namespace MyDefense.Clans
         private void Update()
         {
             if(safeRoot==null)return;if(!midnightApplied&&MidnightLobbyTheme.IsPresentationTarget(transform))ApplyMidnightPresentation(lastJoined);
+            if(detailPanel!=null&&detailBounds!=safeRoot.rect.size)FitDetail();
             if(viewCanvas==null)viewCanvas=GetComponentInParent<Canvas>();float bottom=Screen.safeArea.yMin/Mathf.Max(.01f,viewCanvas==null?1:viewCanvas.scaleFactor);
             if(Mathf.Abs(lastBottom-bottom)<.1f)return;lastBottom=bottom;safeRoot.offsetMin=new Vector2(48,(midnightApplied?MidnightLobbyTheme.ContentBottom:225)+Mathf.Max(0,bottom));
         }
@@ -90,14 +99,13 @@ namespace MyDefense.Clans
             titleText.text="클랜";
             subtitleText.text=state==null?"로그인 후 클랜 정보를 확인해 주세요.":joined?"동료들과 함께 지구를 지켜요":"함께할 동료를 찾아보세요";
             statusText.text=!string.IsNullOrEmpty(message)?message:busy?"서버에서 확인하는 중...":blocked?"저장된 요청 확인 실패 · 새 작업 중단":pending?"이전 요청의 결과를 확인해 주세요.":joined?"클랜 정보는 서버에 저장됩니다.":policy==null?"":$"가입 Lv.{policy.minimumLevel} 이상 · 생성 {policy.creationGold:N0} 골드";
-            if(!joined&&!busy&&!pending&&!blocked&&string.IsNullOrEmpty(message)&&state!=null&&policy!=null&&!ClanClientContract.Eligible(state,policy,elapsed))statusText.text=ClanClientContract.Eligibility(state,policy,elapsed);
             toolbar.gameObject.SetActive(!joined);retryButton.gameObject.SetActive(pending&&!blocked);retryButton.interactable=!busy&&!blocked;
             ShopCatalogView.Stretch(statusText.rectTransform,.025f,.006f,pending&&!blocked?.64f:.975f,.052f);
             createButton.gameObject.SetActive(!joined);listTitle.gameObject.SetActive(!joined);
             ShopCatalogView.Stretch((RectTransform)refreshButton.transform,.79f,joined?.945f:.755f,.975f,joined?.989f:.805f);
             ShopCatalogView.Stretch(scroll.viewport,.015f,joined?.065f:.115f,.985f,joined?.89f:.75f);
             refreshButton.interactable=!busy;searchButton.interactable=!busy;searchInput.interactable=!busy;
-            createButton.interactable=fresh&&!busy&&!pending&&!blocked&&state!=null&&policy!=null&&ClanClientContract.Eligible(state,policy,elapsed)&&state.accountGold>=policy.creationGold;
+            RefreshEligibility(state,policy,fresh&&!busy&&!pending&&!blocked,elapsed,!joined&&!busy&&!pending&&!blocked&&string.IsNullOrEmpty(message));
             if(policy!=null)searchInput.characterLimit=policy.nameMaximum*2;
             previousButton.gameObject.SetActive(!joined);nextButton.gameObject.SetActive(!joined);pageText.gameObject.SetActive(!joined);
             previousButton.interactable=!busy&&(results?.page??0)>0;nextButton.interactable=!busy&&(results?.hasNext??false);
@@ -153,11 +161,16 @@ namespace MyDefense.Clans
         {
             Modal("클랜 소개 · 공지",out var body);
             var viewport=ShopCatalogView.Rect("InformationViewport",body);ShopCatalogView.Stretch(viewport,0,0,1,1);
+            ReadableText(viewport,"FullInformation","클랜 소개\n"+(string.IsNullOrWhiteSpace(detail.clan.description)?"아직 소개가 없어요.":detail.clan.description)+"\n\n클랜 공지\n"+(string.IsNullOrWhiteSpace(detail.notice)?"아직 공지가 없어요.":detail.notice));
+        }
+        private static Text ReadableText(RectTransform viewport,string name,string value)
+        {
             var image=viewport.gameObject.AddComponent<Image>();image.color=new Color(0,0,0,.001f);viewport.gameObject.AddComponent<RectMask2D>();
-            var text=Label(viewport,"FullInformation","클랜 소개\n"+(string.IsNullOrWhiteSpace(detail.clan.description)?"아직 소개가 없어요.":detail.clan.description)+"\n\n클랜 공지\n"+(string.IsNullOrWhiteSpace(detail.notice)?"아직 공지가 없어요.":detail.notice),29,0,1,1,1,TextAnchor.UpperLeft);
+            var text=Label(viewport,name,value,29,0,1,1,1,TextAnchor.UpperLeft);
             text.resizeTextForBestFit=false;text.rectTransform.pivot=new Vector2(.5f,1);text.rectTransform.sizeDelta=new Vector2(0,100);
             text.gameObject.AddComponent<ContentSizeFitter>().verticalFit=ContentSizeFitter.FitMode.PreferredSize;
             var reader=viewport.gameObject.AddComponent<ScrollRect>();reader.viewport=viewport;reader.content=text.rectTransform;reader.horizontal=false;reader.movementType=ScrollRect.MovementType.Clamped;reader.scrollSensitivity=38;
+            return text;
         }
         private void RenderManagement(ClanStatus state)
         {
@@ -189,16 +202,58 @@ namespace MyDefense.Clans
                 if(actions.Length>0)AddAction(row,"MemberActions","···",.86f,.19f,.975f,.81f,()=>ShowActions(member.displayName,actions,op=>CommandRequested?.Invoke(op,detail.clan.clanId,member.userId)));
             }
         }
-        public void ShowDetail(ClanDetail detail,ClanStatus state,ClanPolicyDto policy,bool canAct,Action<string> join)
+        public void RefreshEligibility(ClanStatus state,ClanPolicyDto policy,bool canAct,double elapsed,bool showHint)
+        {
+            bool eligible=ClanClientContract.Eligible(state,policy,elapsed);
+            createButton.interactable=canAct&&eligible&&state.accountGold>=policy.creationGold;
+            if(showHint&&state!=null&&policy!=null)
+                statusText.text=eligible?$"가입 Lv.{policy.minimumLevel} 이상 · 생성 {policy.creationGold:N0} 골드":ClanClientContract.Eligibility(state,policy,elapsed);
+            if(detailJoin==null||detailClan==null)return;
+            bool open=detailClan.joinMode=="OPEN";
+            detailJoin.interactable=canAct&&eligible&&detailClan.memberCount<detailClan.maximumMembers&&(open||state.pendingClanId==0);
+            var label=detailJoin.GetComponentInChildren<Text>();
+            if(label!=null)label.text=canAct&&!eligible?ClanClientContract.Eligibility(state,policy,elapsed):ClanClientContract.ActionName(open?"JOIN":"APPLY");
+        }
+        public void ShowDetail(ClanDetail detail,ClanStatus state,ClanPolicyDto policy,bool canAct,Action<string> join,double elapsed=0)
         {
             var panel=Modal("클랜 정보",out var body);
-            Label(body,"Name",detail.clan.name,37,.04f,.78f,.96f,.97f);
-            Label(body,"Info",$"{ClanClientContract.ModeName(detail.clan.joinMode)} · {detail.clan.memberCount}/{detail.clan.maximumMembers}명\n\n{detail.clan.description}",27,.05f,.37f,.95f,.77f,TextAnchor.UpperLeft);
-            Label(body,"Leader","클랜장: "+Array.Find(detail.members,m=>m.role=="LEADER")?.displayName,25,.05f,.22f,.95f,.37f,TextAnchor.MiddleLeft);
+            detailPanel=panel;
+            ShopCatalogView.Stretch(panel,.025f,.5f,.975f,.5f);
+            MidnightLobbyPresentation.Top((RectTransform)panel.Find("Title"),.06f,.73f,22,110);
+            MidnightLobbyPresentation.Top((RectTransform)panel.Find("Close"),.76f,.95f,22,110);
+            ShopCatalogView.Stretch(body,.06f,0,.94f,1);
+            body.offsetMin=new Vector2(0,28);body.offsetMax=new Vector2(0,-135);
+            var name=Label(body,"Name",detail.clan.name,37,0,0,1,1,TextAnchor.MiddleLeft);
+            name.fontStyle=FontStyle.Bold;name.color=Accent;
+            MidnightLobbyPresentation.Top(name.rectTransform,0,1,0,78);
+            var mode=Label(body,"Info",$"{ClanClientContract.ModeName(detail.clan.joinMode)} · {detail.clan.memberCount}/{detail.clan.maximumMembers}명",27,0,0,1,1,TextAnchor.MiddleLeft);
+            MidnightLobbyPresentation.Top(mode.rectTransform,0,1,82,126);
+            var leader=Label(body,"Leader","클랜장: "+Array.Find(detail.members,m=>m.role=="LEADER")?.displayName,25,0,0,1,1,TextAnchor.MiddleLeft);
+            leader.color=Muted;MidnightLobbyPresentation.Top(leader.rectTransform,0,1,128,172);
+            var viewport=ShopCatalogView.Rect("DescriptionViewport",body);
+            viewport.anchorMin=Vector2.zero;viewport.anchorMax=Vector2.one;
+            viewport.offsetMin=new Vector2(0,128);viewport.offsetMax=new Vector2(0,-195);
+            detailDescription=ReadableText(viewport,"Description",string.IsNullOrWhiteSpace(detail.clan.description)?"아직 소개가 없어요.":detail.clan.description);
+            FitDetail();
             string op=detail.clan.joinMode=="OPEN"?"JOIN":"APPLY";
-            var button=Button(body,"Join",ClanClientContract.ActionName(op),.08f,.02f,.92f,.18f);
-            button.interactable=canAct&&ClanClientContract.Eligible(state,policy)&&detail.clan.memberCount<detail.clan.maximumMembers&&(op=="JOIN"||state.pendingClanId==0);
+            var button=Button(body,"Join",ClanClientContract.ActionName(op),0,0,1,1);
+            MidnightLobbyPresentation.BottomBox((RectTransform)button.transform,0,1,0,100);
+            detailJoin=button;detailClan=detail.clan;
+            RefreshEligibility(state,policy,canAct,elapsed,false);
             button.onClick.AddListener(()=>{CloseModal();join(op);});
+        }
+        private void FitDetail()
+        {
+            detailBounds=safeRoot.rect.size;
+            // Header and footer stay visible. Only the introduction scrolls at the height cap.
+            const float minimumLayoutHeight=600;
+            float available=Mathf.Max(0,detailBounds.y*.95f);
+            float desired=Mathf.Clamp(490+detailDescription.preferredHeight,minimumLayoutHeight,840);
+            // Keep a usable viewport below the fixed rows on short windows. Scale only the
+            // centered panel, not the full-area input blocker, and restore 1:1 on resize.
+            float height=Mathf.Max(minimumLayoutHeight,Mathf.Min(desired,available));
+            detailPanel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,height);
+            detailPanel.localScale=Vector3.one*Mathf.Min(1,available/minimumLayoutHeight);
         }
         public void ShowForm(ClanPolicyDto policy,ClanDetail existing,Action<string,string,string,string> accepted)
         {
@@ -211,10 +266,21 @@ namespace MyDefense.Clans
             if(editing){Label(body,"NoticeLabel","공지 (한 줄 · 멤버에게만 표시)",24,.04f,.43f,.96f,.52f,TextAnchor.MiddleLeft);notice=Input(body,"NoticeInput","클랜 공지",.04f,.27f,.96f,.43f,policy.noticeMaximum*2,true);notice.text=existing.notice??"";}
             string mode=existing?.clan.joinMode??"OPEN";
             var modeButton=Button(body,"JoinMode",ClanClientContract.ModeName(mode),.04f,.14f,.49f,.25f);
-            modeButton.onClick.AddListener(()=>{mode=mode=="OPEN"?"APPROVAL":"OPEN";modeButton.GetComponentInChildren<Text>().text=ClanClientContract.ModeName(mode);});
-            Label(body,"Cost",editing?"클랜장만 변경할 수 있어요.":$"생성 비용 {policy.creationGold:N0} 골드",23,.51f,.14f,.96f,.25f);
+            long formKey=editing?existing.clan.clanId:0;
+            if(draftClanId==formKey){if(name!=null)name.text=draftName??"";description.text=draftDescription??"";if(notice!=null)notice.text=draftNotice??"";mode=draftMode??mode;}
+            draftClanId=formKey;
+            Action remember=()=>{draftName=name?.text;draftDescription=description.text;draftNotice=notice?.text;draftMode=mode;};
+            remember();
+            if(name!=null)name.onValueChanged.AddListener(_=>remember());
+            description.onValueChanged.AddListener(_=>remember());if(notice!=null)notice.onValueChanged.AddListener(_=>remember());
+            modeButton.GetComponentInChildren<Text>().text=ClanClientContract.ModeName(mode);
+            modeButton.onClick.AddListener(()=>{mode=mode=="OPEN"?"APPROVAL":"OPEN";modeButton.GetComponentInChildren<Text>().text=ClanClientContract.ModeName(mode);remember();});
+            var formStatus=Label(body,"Cost",editing?"클랜장만 변경할 수 있어요.":$"생성 비용 {policy.creationGold:N0} 골드",23,.51f,.14f,.96f,.25f);
             var save=Button(body,"Save",editing?"저장":"생성 내용 확인",.08f,.01f,.92f,.12f);
-            save.onClick.AddListener(()=>{string n=name==null?"":name.text,d=description.text,no=notice==null?"":notice.text;CloseModal();accepted(n,d,no,mode);});
+            save.onClick.AddListener(()=>{string n=name==null?"":name.text,d=description.text,no=notice==null?"":notice.text;
+                string error=ClanClientContract.FormError(policy,editing,n,d,no);
+                if(error!=null){formStatus.text=error;formStatus.color=new Color(1,.65f,.65f);return;}
+                remember();CloseModal();accepted(n,d,no,mode);});
         }
         public void Confirm(string title,string message,Action accepted)
         {
@@ -228,13 +294,14 @@ namespace MyDefense.Clans
         }
         private RectTransform Modal(string title,out RectTransform body)
         {
-            CloseModal();var overlay=ShopCatalogView.Rect("ClanModal",safeRoot);ShopCatalogView.Stretch(overlay,0,0,1,1);overlay.gameObject.AddComponent<Image>().color=new Color(0,.008f,.02f,.96f);modal=overlay.gameObject;
+            CloseModal();var overlay=ShopCatalogView.Rect("ClanModal",safeRoot);ShopCatalogView.Stretch(overlay,0,0,1,1);
+            var blocker=overlay.gameObject.AddComponent<Image>();blocker.color=new Color(.035f,.065f,.115f,1);blocker.raycastTarget=true;modal=overlay.gameObject;
             var panel=ShopCatalogView.Rect("Panel",overlay);ShopCatalogView.Stretch(panel,.025f,.025f,.975f,.975f);var frame=panel.gameObject.AddComponent<ClanSurfaceGraphic>();frame.color=new Color(.035f,.065f,.115f,1);frame.border=new Color(.27f,.46f,.59f,.75f);
             var heading=Label(panel,"Title",title,37,.06f,.89f,.76f,.98f,TextAnchor.MiddleLeft);if(MidnightLobbyTheme.IsPresentationTarget(panel))MidnightLobbyTheme.DisplayTypography(heading,56,false);
             var close=Button(panel,"Close","닫기",.78f,.90f,.95f,.97f);close.onClick.AddListener(CloseModal);
             body=ShopCatalogView.Rect("Body",panel);ShopCatalogView.Stretch(body,.03f,.035f,.97f,.88f);return panel;
         }
-        public void CloseModal(){if(modal!=null){modal.SetActive(false);if(Application.isPlaying)Destroy(modal);else DestroyImmediate(modal);modal=null;}}
+        public void CloseModal(){detailJoin=null;detailClan=null;detailPanel=null;detailDescription=null;if(modal!=null){modal.SetActive(false);if(Application.isPlaying)Destroy(modal);else DestroyImmediate(modal);modal=null;}}
         private void OnDisable(){CloseModal();}
         private void ClearRows(){for(int i=content.childCount-1;i>=0;i--){var child=content.GetChild(i).gameObject;child.SetActive(false);if(Application.isPlaying)Destroy(child);else DestroyImmediate(child);}}
         private RectTransform Row(string name,float height,bool frame=true){var row=ShopCatalogView.Rect(name,content);row.gameObject.AddComponent<LayoutElement>().preferredHeight=height;if(frame){var surface=row.gameObject.AddComponent<ClanSurfaceGraphic>();surface.color=new Color(.055f,.105f,.17f,.97f);surface.raycastTarget=true;}return row;}

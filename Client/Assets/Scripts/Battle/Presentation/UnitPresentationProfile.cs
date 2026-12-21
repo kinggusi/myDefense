@@ -9,6 +9,10 @@ namespace MyDefense.Battle.Presentation
         public const string ResourceFolder = "Battle/UnitProfiles";
         public long alienSpecId;
         public string presentationKey;
+        // A template registered for local comparison must never become a live skin by accident.
+        [HideInInspector] public string registeredGrade;
+        [Tooltip("등록한 종·등급이 실제 유닛과 일치할 때만 전투에서 표시합니다.")]
+        public bool useInBattle;
         public BattleUnitVisual animationArchetype;
         public BattleUnitArtCatalog fallbackCatalog;
         public BattleUnitPoseArt body;
@@ -29,6 +33,8 @@ namespace MyDefense.Battle.Presentation
         {
             reason = null;
             if (alienSpecId <= 0 || string.IsNullOrWhiteSpace(presentationKey)) reason = "유닛 ID와 표현 키가 필요합니다.";
+            else if (useInBattle && (!useCustomBody || string.IsNullOrWhiteSpace(registeredGrade)))
+                reason = "실전 외형은 정식 등급과 원본 포즈가 필요합니다.";
             else if (!System.Enum.IsDefined(typeof(BattleUnitVisual), animationArchetype)) reason = "지원하지 않는 연출 유형입니다.";
             else if (fallbackCatalog == null || fallbackCatalog.ReliefShader == null) reason = "표현 Catalog/Shader가 없습니다.";
             else if (Body?.Available(dark) != true || Effects?.Available != true) reason = "포즈·방향·효과 또는 DarkBold 이미지가 누락되었습니다.";

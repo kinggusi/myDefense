@@ -15,6 +15,12 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
     private RectTransform contentBody;
     private float previousBottom=-1;
     private float previousBodyHeight=-1;
+    private RectTransform headerBar,navigation;
+    private Vector2 headerMin,headerMax;
+    private float navigationLeft,navigationRight;
+    private Vector2[] tabMin,tabMax;
+    private Vector3 previousInsets;
+    private float previousHeaderWidth=-1;
     private readonly MidnightNavGraphic[] midnightSymbols=new MidnightNavGraphic[5];
     public static void Install(LobbyManager manager)
     {
@@ -33,11 +39,44 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
         }
         int tab=System.Array.FindIndex(lobby.viewObjects,v=>v!=null&&v.activeSelf);
         if(tab!=selected) { selected=tab;StyleNavigation(); }
-        float bottom=Screen.safeArea.yMin/Mathf.Max(.01f,canvas.scaleFactor);
+        var safe=MidnightSafeInsets.Read(canvas);
+        FitShell(safe);
+        float bottom=safe.Bottom;
         if(mainBody!=null&&Mathf.Abs(previousBottom-bottom)>.1f)
         {previousBottom=bottom;mainBody.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,bottom));if(contentBody!=null)contentBody.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,bottom));}
         if(mainBody!=null&&Mathf.Abs(previousBodyHeight-mainBody.rect.height)>.1f)
         {previousBodyHeight=mainBody.rect.height;LayoutMainControls(mainBody);}
+    }
+    private void FitShell(MidnightSafeInsets safe)
+    {
+        // Each view already reserves its own bottom area. The background stays full bleed.
+        var current=new Vector3(safe.Left,safe.Right,safe.Top);
+        if(current!=previousInsets)
+        {
+            previousInsets=current;
+            if(headerBar!=null)
+            {
+                headerBar.offsetMin=headerMin+new Vector2(safe.Left,-safe.Top);
+                headerBar.offsetMax=headerMax-new Vector2(safe.Right,safe.Top);
+            }
+            if(navigation!=null)
+            {
+                navigation.offsetMin=new Vector2(navigationLeft+safe.Left,navigation.offsetMin.y);
+                navigation.offsetMax=new Vector2(navigationRight-safe.Right,navigation.offsetMax.y);
+            }
+            for(int i=0;i<tabMin.Length;i++)
+            {
+                if(lobby.viewObjects[i]==null)continue;
+                var rect=(RectTransform)lobby.viewObjects[i].transform;
+                rect.offsetMin=tabMin[i]+new Vector2(safe.Left,0);
+                rect.offsetMax=tabMax[i]-new Vector2(safe.Right,safe.Top);
+            }
+        }
+        if(headerBar!=null&&Mathf.Abs(headerBar.rect.width-previousHeaderWidth)>.1f)
+        {
+            previousHeaderWidth=headerBar.rect.width;
+            MidnightHeaderPresentation.FitWallet(lobby);
+        }
     }
     private void BuildShell()
     {
@@ -58,12 +97,23 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
             var image=view.GetComponent<Image>();if(image!=null) { image.color=Color.clear;image.raycastTarget=false; }
         }
         BuildCollection();BuildMain();BuildContent();MidnightHeaderPresentation.Apply(lobby);
+        headerBar=canvas.transform.Find("tab_bar") as RectTransform;
+        if(headerBar!=null){headerMin=headerBar.offsetMin;headerMax=headerBar.offsetMax;}
+        tabMin=new Vector2[lobby.viewObjects.Length];tabMax=new Vector2[tabMin.Length];
+        for(int i=0;i<tabMin.Length;i++)
+        {
+            if(lobby.viewObjects[i]==null)continue;
+            var rect=(RectTransform)lobby.viewObjects[i].transform;
+            tabMin[i]=rect.offsetMin;tabMax[i]=rect.offsetMax;
+        }
         // One initial pass for authored legacy frames. Future popup instances opt in on OnEnable.
         foreach(var frame in canvas.GetComponentsInChildren<LobbyNeonGraphic>(true))
             if(!MidnightLobbyTheme.IsProtectedProfile(frame.transform))frame.UseMidnightStyle();
         var nav=lobby.GetComponent<LobbyFinalPresentation>();
         if(nav!=null&&nav.navigation!=null)
         {
+            navigation=nav.navigation;
+            navigationLeft=navigation.offsetMin.x;navigationRight=navigation.offsetMax.x;
             var image=nav.navigation.GetComponent<Image>();if(image!=null)image.color=new Color(.035f,.055f,.095f,.98f);
             var line=ShopCatalogView.Rect("MidnightNavDivider",nav.navigation);ShopCatalogView.Stretch(line,0,.99f,1,1);
             var divider=line.gameObject.AddComponent<Image>();divider.color=new Color(.32f,.43f,.60f,.5f);divider.raycastTarget=false;
@@ -111,36 +161,52 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
         mainBody.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom);mainBody.offsetMax=new Vector2(0,-350);
         var art=MidnightLobbyTheme.Art(mainBody,"MidnightPlanet",MidnightLobbyTheme.MainResource,.04f,.31f,.96f,1);
         art.transform.SetAsFirstSibling();
-        var planet=ShopCatalogView.Label(mainBody,"MidnightPlanetName","해왕성",64,.15f,.65f,.85f,.71f);
+        var planet=ShopCatalogView.Label(mainBody,"MidnightPlanetName","해왕성",64,.25f,.65f,.75f,.73f);
         planet.fontStyle=FontStyle.Bold;
+        var previous=ShopCatalogView.Button(mainBody,"AlphaPreviousPlanet","‹",.10f,.655f,.235f,.735f);
+        var next=ShopCatalogView.Button(mainBody,"AlphaNextPlanet","›",.765f,.655f,.90f,.735f);
+        foreach(var arrow in new[]{previous,next})
+        {
+            arrow.interactable=false;
+            MidnightLobbyTheme.Typography(arrow.GetComponentInChildren<Text>(),56);
+        }
         var progressPlate=ShopCatalogView.Rect("MidnightProgressPlate",mainBody);
-        ShopCatalogView.Stretch(progressPlate,.12f,.61f,.88f,.65f);
+        ShopCatalogView.Stretch(progressPlate,.12f,.595f,.88f,.65f);
         var progressBackground=progressPlate.gameObject.AddComponent<Image>();
         progressBackground.color=new Color(.025f,.045f,.085f,.88f);progressBackground.raycastTarget=false;
-        ShopCatalogView.Label(progressPlate,"MidnightProgress","행성 진행 정보 · 연동 준비 중",32,.025f,0,.975f,1).color=MidnightLobbyTheme.Ink;
+        var progress=ShopCatalogView.Label(progressPlate,"MidnightProgress","협동 전투 준비 중",32,.025f,0,.975f,1);
+        progress.color=MidnightLobbyTheme.Ink;
         ShopCatalogView.Label(mainBody,"MidnightMode","2인 협동 디펜스",44,.15f,.29f,.85f,.35f);
+        var friend=ShopCatalogView.Button(mainBody,"AlphaFriendMatch","친구와 플레이",.58f,.29f,.92f,.35f);
+        friend.interactable=false;
         var battle=ShopCatalogView.Button(mainBody,"MidnightBattleUnavailable","전투 시작",.08f,.14f,.92f,.275f);
         battle.GetComponent<LobbyNeonGraphic>().UseMidnightMainCta();
         battle.GetComponentInChildren<Text>().color=new Color(.025f,.065f,.10f);
         MidnightLobbyTheme.DisplayTypography(battle.GetComponentInChildren<Text>(),105);
         battle.interactable=false;
-        var disabled=battle.colors;disabled.disabledColor=new Color(.92f,.96f,1f,1f);battle.colors=disabled;
-        ShopCatalogView.Label(mainBody,"MidnightBattleNotice","연결 준비 중 · 운영 매칭 연결 후 이용 가능",28,.08f,.09f,.92f,.14f).color=MidnightLobbyTheme.Muted;
+        var disabled=battle.colors;disabled.disabledColor=new Color(.68f,.76f,.82f,.78f);battle.colors=disabled;
+        var tutorial=root.Find("TutorialEntry") as RectTransform;
+        var notice=ShopCatalogView.Label(mainBody,"MidnightBattleNotice","",28,.08f,.09f,.92f,.14f);
+        notice.color=MidnightLobbyTheme.Muted;
         var daily=ShopCatalogView.Button(mainBody,"MidnightDailyUnavailable","일일 콘텐츠",.08f,0,.49f,.085f);
         MidnightLobbyTheme.Typography(daily.GetComponentInChildren<Text>(),36);
         UtilityIcon(daily.transform,6);LobbyFinalPresentation.Place(daily.GetComponentInChildren<Text>().rectTransform,.25f,.06f,.94f,.94f);
         daily.interactable=false;
-        var tutorial=root.Find("TutorialEntry") as RectTransform;if(tutorial!=null)PositionTutorial(tutorial);
+        if(tutorial!=null)PositionTutorial(tutorial);
         foreach(var shortcut in root.GetComponentsInChildren<QuestShortcutView>(true))PositionQuest(shortcut);
         var account=root.Find("AccountLinkShortcut") as RectTransform;if(account!=null)PositionAccountLink(account);
         LayoutMainControls(mainBody);
+        if(Application.isPlaying && lobby.gameObject.scene.name=="SampleScene")
+            lobby.gameObject.AddComponent<MyDefense.Lobby.LobbyBattleFlow>().Bind(
+                lobby,canvas,planet,progress,notice,previous,next,battle,friend);
     }
     public static void LayoutMainControls(RectTransform body)
     {
         float height=Mathf.Max(500,body.rect.height),ctaHeight=Mathf.Min(200,height*.16f),subHeight=Mathf.Min(100,height*.085f);
         float bottom=Mathf.Clamp(height*.14f,120,260);
         BottomBox(body.Find("MidnightBattleUnavailable") as RectTransform,.08f,.92f,bottom,ctaHeight);
-        BottomBox(body.Find("MidnightMode") as RectTransform,.15f,.85f,bottom+ctaHeight+22,60);
+        BottomBox(body.Find("MidnightMode") as RectTransform,.08f,.56f,bottom+ctaHeight+22,76);
+        BottomBox(body.Find("AlphaFriendMatch") as RectTransform,.58f,.92f,bottom+ctaHeight+22,76);
         float noticeBottom=Mathf.Max(subHeight+8,bottom-65);
         BottomBox(body.Find("MidnightBattleNotice") as RectTransform,.08f,.92f,noticeBottom,Mathf.Max(25,bottom-noticeBottom-8));
         BottomBox(body.Find("MidnightDailyUnavailable") as RectTransform,.08f,.49f,0,subHeight);
@@ -166,7 +232,7 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
         var layout=rows.gameObject.AddComponent<VerticalLayoutGroup>();layout.padding=new RectOffset(8,8,8,30);layout.spacing=28;layout.childControlWidth=true;layout.childControlHeight=true;layout.childForceExpandHeight=false;
         rows.gameObject.AddComponent<ContentSizeFitter>().verticalFit=ContentSizeFitter.FitMode.PreferredSize;
         var scroll=viewport.gameObject.AddComponent<ScrollRect>();scroll.viewport=viewport;scroll.content=rows;scroll.horizontal=false;scroll.movementType=ScrollRect.MovementType.Clamped;scroll.scrollSensitivity=38;
-        string[] titles={"배양 구역","변이 연구소"};string[] detail={"성장 세포를 연구하는 배양 시설","생체변이의 가능성을 탐사하는 연구소"};
+        string[] titles={"배양 구역","변이 연구소"};string[] detail={"성장세포를 연구하는 배양 시설","생체변이의 가능성을 탐사하는 연구소"};
         for(int i=0;i<2;i++)
         {
             var card=ShopCatalogView.Rect(i==0?"CultivationCard":"MutationCard",rows);card.gameObject.AddComponent<LayoutElement>().preferredHeight=420;
@@ -176,8 +242,7 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
             else {var symbol=art.gameObject.AddComponent<MidnightNavGraphic>();symbol.Configure(4);symbol.color=new Color(.66f,.57f,.94f);symbol.raycastTarget=false;}
             var title=ShopCatalogView.Label(card,"Title",titles[i],56,.34f,.62f,.94f,.88f,TextAnchor.MiddleLeft);MidnightLobbyTheme.DisplayTypography(title,56,false);
             ShopCatalogView.Label(card,"Description",detail[i],29,.34f,.38f,.94f,.64f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Muted;
-            ShopCatalogView.Label(card,"State","전투 진입 연동 준비 중",25,.06f,.08f,.51f,.24f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Muted;
-            var button=ShopCatalogView.Button(card,"Unavailable","연결 준비 중",.54f,.07f,.94f,.25f);
+            var button=ShopCatalogView.Button(card,"Unavailable","준비 중",.54f,.07f,.94f,.25f);
             button.GetComponent<LobbyNeonGraphic>().UseMidnightButtonGloss();button.interactable=false;
             // This is presentation only: no entry counts, fabricated rewards, or launch callback.
         }

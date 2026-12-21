@@ -907,8 +907,9 @@ namespace MyDefense.Battle.Tests
             Assert.That(GetField<GameObject>(executor, "_currentBossInstance"), Is.Null);
         }
 
-        [Test]
-        public void DailyToxicDamageApplication_ReducedTicksReachRealMonsterHealthAndAttackerAudit()
+        [TestCase(0UL)]
+        [TestCase(702UL)]
+        public void DailyToxicDamageApplication_ReducedTicksReachRealMonsterHealthAndAttackerAudit(ulong sourceProjectileId)
         {
             BattleWaveExecutor executor = CreateMutationSnapshotExecutor();
             SetField(executor, "_currentRound", 4);
@@ -922,13 +923,13 @@ namespace MyDefense.Battle.Tests
             for (int tick = 1; tick <= 3; tick++)
             {
                 AlienAttackSnapshot consumed = ConsumeDailySnapshot(executor, consumer, source, true);
-                DamagePayload payload = ApplyDerivedDamage(monster, consumed);
+                DamagePayload payload = ApplyDerivedDamage(monster, consumed, sourceProjectileId);
 
                 Assert.That(payload.ObservationKind, Is.EqualTo(DamageObservationKind.DamageOverTime));
                 Assert.That(payload.Amount, Is.EqualTo(19.8f).Within(0.001f));
                 Assert.That(payload.BattleSessionId, Is.EqualTo("daily-derived-damage"));
                 Assert.That(payload.TargetRuntimeId, Is.EqualTo(901UL));
-                Assert.That(payload.RuntimeProjectileId, Is.Zero, "DoT is not a new Projectile hit.");
+                Assert.That(payload.RuntimeProjectileId, Is.EqualTo(sourceProjectileId), "DoT must retain the original shot attribution, never create a new hit ID.");
                 Assert.That(payload.AttackerId, Is.EqualTo(source.AttackerServerId));
                 Assert.That(payload.ActiveMutationType, Is.EqualTo("TOXIC"));
                 Assert.That(payload.IsCritical, Is.False);
@@ -1059,7 +1060,7 @@ namespace MyDefense.Battle.Tests
             return monster;
         }
 
-        private static DamagePayload ApplyDerivedDamage(MonsterStat monster, AlienAttackSnapshot consumed)
+        private static DamagePayload ApplyDerivedDamage(MonsterStat monster, AlienAttackSnapshot consumed, ulong sourceProjectileId = 0)
         {
             // Only the existing payload/application boundary runs here. Fusion authority,
             // TickTimer, network Spawn and Physics candidate selection require separate live tests.
@@ -1073,7 +1074,7 @@ namespace MyDefense.Battle.Tests
             return (DamagePayload)applyDot.Invoke(null, new object[]
             {
                 monster, "daily-derived-damage", 901UL, consumed.AttackerServerId,
-                consumed.DotDamagePerTick, consumed.ActiveMutationType
+                consumed.DotDamagePerTick, consumed.ActiveMutationType, sourceProjectileId
             });
         }
 

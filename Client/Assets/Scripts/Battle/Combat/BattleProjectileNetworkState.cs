@@ -340,10 +340,15 @@ namespace MyDefense.Battle.Combat
                     SlowMultiplier,
                     SlowDurationSeconds,
                     AttackerServerId,
-                    ActiveMutationType.ToString());
+                    ActiveMutationType.ToString(),
+                    RuntimeProjectileId);
             }
             if (transaction.SplashCount > 0)
                 ApplySplashDamage(monster, payload);
+#if UNITY_EDITOR
+            if (IsUnitSpecial && hasNetworkState && _presentationSpawner != null)
+                ApplyShowroomChain(monster, payload);
+#endif
             if (transaction.GoldCount > 0)
                 AwardMutationHitGold();
             if (transaction.HitEventCount > 0)
@@ -458,6 +463,63 @@ namespace MyDefense.Battle.Combat
                     primaryPayload, Damage, SplashDamageMultiplier);
             }
         }
+
+#if UNITY_EDITOR
+        private void ApplyShowroomChain(BattleMonsterNetworkState primary, DamagePayload payload)
+        {
+            var authority = _presentationSpawner.GetComponent<BattleWaveStateAuthority>();
+            if (authority == null || authority.Runner != Runner || !authority.IsBalanceShowroomFreeSession
+                || authority.CombatDraft is not { } draft || draft.Id != AttackerAlienSpecId
+                || draft.Active?.Recipe is not { } recipe || primary == null
+                || primary.Runner != Runner || primary.BattleSessionId != BattleSessionId) return;
+
+            Vector3 origin = primary.transform.position;
+            try { draft.Fx?.Impact(origin, SplashRadius); }
+            catch (Exception error) { Debug.LogWarning($"[Showroom] 특수기 타격 연출 실패: {error}"); }
+            if (!recipe.chain) return;
+
+            // Each jump starts at the last victim. The primary and splash victims already
+            // belong to _hitTargets, including monsters represented by several colliders.
+            // The furthest reachable victim is at most jumps * radius away from the first.
+            // Resolve colliders once per projectile, still measuring each hop from its own origin.
+            using var lease = UnityEngine.Pool.ListPool<BattleMonsterNetworkState>.Get(out var targets);
+            foreach (var hit in Physics.OverlapSphere(origin, recipe.chainRadius * recipe.chainJumps))
+            {
+                var candidate = hit.GetComponentInParent<BattleMonsterNetworkState>();
+                if (HasValidNetworkState(candidate) && candidate.Runner == Runner && candidate.IsInitialized
+                    && candidate.BattleSessionId == BattleSessionId && !_hitTargets.Contains(candidate.Object.Id))
+                    targets.Add(candidate);
+            }
+            payload.ObservationKind = DamageObservationKind.Splash;
+            for (int i = 0; i < recipe.chainJumps; ++i)
+            {
+                BattleMonsterNetworkState closest = null;
+                IDamageable receiver = null;
+                float best = recipe.chainRadius * recipe.chainRadius;
+                foreach (var other in targets)
+                {
+                    if (!HasValidNetworkState(other) || _hitTargets.Contains(other.Object.Id)) continue;
+                    float distance = (other.transform.position - origin).sqrMagnitude;
+                    if (distance > best || (distance == best && closest != null
+                        && other.RuntimeMonsterId >= closest.RuntimeMonsterId)) continue;
+                    var victim = other.GetComponentInChildren<IDamageable>();
+                    if (!IsEligibleLivingTarget(other, victim)) continue;
+                    closest = other;
+                    receiver = victim;
+                    best = distance;
+                }
+                if (closest == null) break;
+                _hitTargets.Add(closest.Object.Id);
+                Vector3 previous = origin;
+                origin = closest.transform.position;
+                payload.TargetRuntimeId = closest.RuntimeMonsterId;
+                payload.Amount = recipe.NextChainDamage(payload.Amount);
+                receiver.ApplyDamage(payload);
+                try { draft.Fx?.Chain(previous, origin, i); }
+                catch (Exception error) { Debug.LogWarning($"[Showroom] 연쇄 번개 연출 실패: {error}"); }
+            }
+        }
+#endif
 
         private static DamagePayload ApplySplashDamageToTarget(
             IDamageable target, ulong targetRuntimeId, DamagePayload primaryPayload,

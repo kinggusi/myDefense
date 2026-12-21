@@ -39,6 +39,10 @@ namespace MyDefense.Battle
         [Networked] private long MutationDotAttackerId { get; set; }
         [Networked] private NetworkString<_16> MutationDotType { get; set; }
         [Networked] private TickTimer MutationSlowTimer { get; set; }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Authority-local attribution only. Never use a recycled board slot to identify a DoT source.
+        private ulong _mutationDotProjectileId;
+#endif
 
         private MonsterStat _monsterStat;
         private BattleWaveStateAuthority _waveAuthority;
@@ -51,6 +55,10 @@ namespace MyDefense.Battle
         public BattleMonsterLanePolicy LanePolicy => (BattleMonsterLanePolicy)LanePolicyValue;
         public bool IsInitialized => RuntimeMonsterId != 0 && !string.IsNullOrEmpty(BattleSessionId.ToString());
         public float CurrentMoveSpeedMultiplier => MutationMoveSpeedMultiplier <= 0f ? 1f : MutationMoveSpeedMultiplier;
+#if UNITY_EDITOR
+        internal bool ShowroomPoisonActive => Object != null && Object.IsValid && !IsDead
+            && MutationDotTicksRemaining > 0 && MutationDotTimer.IsRunning;
+#endif
 
         public override void Spawned()
         {
@@ -83,13 +91,30 @@ namespace MyDefense.Battle
                 MutationSlowTimer = default;
                 MutationMoveSpeedMultiplier = 1f;
             }
-            if (!MutationDotTimer.IsRunning || !MutationDotTimer.Expired(Runner) || MutationDotTicksRemaining <= 0)
-                return;
+            if (CurrentDotDeadline() == DotDeadline.Due)
+                ApplyDueDotTick();
+        }
 
+        private enum DotDeadline { Idle, Waiting, Due }
+
+        private DotDeadline CurrentDotDeadline() =>
+            ResolveDotDeadline(MutationDotTimer.IsRunning, MutationDotTimer.Expired(Runner), MutationDotTicksRemaining);
+
+        private static DotDeadline ResolveDotDeadline(bool running, bool expired, int ticksRemaining) =>
+            !running || ticksRemaining <= 0 ? DotDeadline.Idle : expired ? DotDeadline.Due : DotDeadline.Waiting;
+
+        private void ApplyDueDotTick()
+        {
             _monsterStat ??= GetComponent<MonsterStat>();
             if (_monsterStat != null)
+            {
+                ulong sourceProjectileId = 0;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                sourceProjectileId = _mutationDotProjectileId;
+#endif
                 ApplyDotDamage(_monsterStat, BattleSessionId.ToString(), RuntimeMonsterId,
-                    MutationDotAttackerId, MutationDotDamage, MutationDotType.ToString());
+                    MutationDotAttackerId, MutationDotDamage, MutationDotType.ToString(), sourceProjectileId);
+            }
 
             bool targetDied = IsDead || _monsterStat == null || _monsterStat.IsDead;
             DotTickPlan tickPlan = ResolveDotTickAfterDamage(targetDied, MutationDotTicksRemaining);
@@ -103,15 +128,19 @@ namespace MyDefense.Battle
             MutationDotTimer = tickPlan.ScheduleTimer
                 ? TickTimer.CreateFromSeconds(Runner, MutationDotIntervalSeconds)
                 : default;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!tickPlan.ScheduleTimer) _mutationDotProjectileId = 0;
+#endif
         }
 
         private static DamagePayload ApplyDotDamage(
             MonsterStat target, string battleSessionId, ulong targetRuntimeId,
-            long attackerId, float damage, string mutationType)
+            long attackerId, float damage, string mutationType, ulong sourceProjectileId)
         {
             var payload = new DamagePayload
             {
                 BattleSessionId = battleSessionId,
+                RuntimeProjectileId = sourceProjectileId,
                 TargetRuntimeId = targetRuntimeId,
                 AttackerId = attackerId,
                 Amount = damage,
@@ -129,18 +158,33 @@ namespace MyDefense.Battle
             float slowMultiplier,
             float slowDurationSeconds,
             long attackerId,
-            string mutationType)
+            string mutationType,
+            ulong sourceProjectileId = 0)
         {
             if (!HasStateAuthority || Runner == null || !Runner.IsRunning || IsDead)
                 return;
             if (dotDamage > 0f && dotTicks > 0 && dotIntervalSeconds > 0f)
             {
+                // A projectile may run before this monster on the expiry tick. Pay
+                // the old attacker's tick before replacing the single DoT payload.
+                DotDeadline deadline = CurrentDotDeadline();
+                if (deadline == DotDeadline.Due)
+                {
+                    ApplyDueDotTick();
+                    if (IsDead || _monsterStat == null || _monsterStat.IsDead) return;
+                    deadline = CurrentDotDeadline();
+                }
                 MutationDotDamage = dotDamage;
                 MutationDotTicksRemaining = dotTicks;
                 MutationDotIntervalSeconds = dotIntervalSeconds;
                 MutationDotAttackerId = attackerId;
                 MutationDotType = mutationType ?? "NONE";
-                MutationDotTimer = TickTimer.CreateFromSeconds(Runner, dotIntervalSeconds);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                _mutationDotProjectileId = sourceProjectileId;
+#endif
+                // All attackers refresh duration, never postpone a pending tick.
+                if (deadline == DotDeadline.Idle)
+                    MutationDotTimer = TickTimer.CreateFromSeconds(Runner, dotIntervalSeconds);
             }
             if (slowMultiplier > 0f && slowMultiplier < 1f && slowDurationSeconds > 0f)
             {
@@ -444,6 +488,9 @@ namespace MyDefense.Battle
             MutationDotIntervalSeconds = 0f;
             MutationDotAttackerId = 0;
             MutationDotType = "NONE";
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _mutationDotProjectileId = 0;
+#endif
             MutationSlowTimer = default;
             MutationMoveSpeedMultiplier = 1f;
         }

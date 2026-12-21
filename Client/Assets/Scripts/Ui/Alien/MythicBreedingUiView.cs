@@ -18,12 +18,29 @@ public sealed class MythicBreedingUiView : MonoBehaviour
     public GameObject combinationPanel;
     public Button combinationCloseButton;
     public Text combinationText;
+    private Canvas presentationCanvas;
+    private GridLayoutGroup candidateGrid;
+    private void LateUpdate()
+    {
+        if(!MidnightLobbyTheme.Enabled)return;
+        MidnightSecondaryPresentation.FitOverlay((RectTransform)transform,ref presentationCanvas,24,160);
+        FitCandidateGrid(candidateGrid);
+    }
+    public static void FitCandidateGrid(GridLayoutGroup grid)
+    {
+        if(grid==null)return;
+        float width=((RectTransform)grid.transform).rect.width;
+        if(width<=0)return;
+        float available=width-grid.padding.horizontal-grid.spacing.x*3;
+        var size=new Vector2(Mathf.Clamp(Mathf.Floor(available/4f),1,220),145);
+        if(grid.cellSize!=size)grid.cellSize=size;
+    }
     private void OnEnable(){if(MidnightLobbyTheme.Enabled)ApplyMidnightPresentation();}
     public void ApplyMidnightPresentation()
     {
         MidnightSecondaryPresentation.Panel(gameObject,true);
         var rect=(RectTransform)transform;rect.anchorMin=Vector2.zero;rect.anchorMax=Vector2.one;
-        rect.offsetMin=new Vector2(0,24+MidnightSecondaryPresentation.SafeBottom(this));rect.offsetMax=new Vector2(0,-160);
+        MidnightSecondaryPresentation.FitOverlay(rect,ref presentationCanvas,24,160);
         var header=backButton.transform.parent;
         MidnightSecondaryPresentation.Panel(header.gameObject);
         MidnightSecondaryPresentation.Place(header,0,.86f,1,1);
@@ -36,8 +53,13 @@ public sealed class MythicBreedingUiView : MonoBehaviour
         MidnightSecondaryPresentation.Text(parentSelectionText,28);
         var scroll=candidateRoot.GetComponentInParent<ScrollRect>();
         if(scroll!=null)MidnightSecondaryPresentation.Place(scroll,.035f,.22f,.965f,.625f);
-        var grid=candidateRoot.GetComponent<GridLayoutGroup>();
-        if(grid!=null){grid.constraintCount=4;grid.cellSize=new Vector2(220,145);grid.spacing=new Vector2(14,14);}
+        candidateGrid=candidateRoot.GetComponent<GridLayoutGroup>();
+        if(candidateGrid!=null)
+        {
+            candidateGrid.constraint=GridLayoutGroup.Constraint.FixedColumnCount;
+            candidateGrid.constraintCount=4;candidateGrid.spacing=new Vector2(14,14);
+            FitCandidateGrid(candidateGrid);
+        }
         var action=primaryActionButton.transform.parent;
         MidnightSecondaryPresentation.Panel(action.gameObject,true);
         MidnightSecondaryPresentation.Place(action,0,0,1,.21f);

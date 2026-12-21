@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using GachaShop.Core;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace MyDefense.Shop
@@ -45,6 +47,89 @@ namespace MyDefense.Shop
     [Serializable] public sealed class ShopRerollResponse { public string requestId; public ShopCatalog catalog; }
     [Serializable] public sealed class ShopPendingRequest { public string kind, json; }
 
+    public static class ShopResponseValidation
+    {
+        public static ShopCatalog ReadCatalog(string json)
+        {
+            // JsonUtility silently treats missing balances as zero, which is also a valid balance.
+            var document = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+            if (!(document["wallet"] is JObject wallet)) throw new FormatException();
+            foreach (var field in new[] { "gold", "diamond", "universalPiece", "growthCell" })
+                if (wallet[field]?.Type != JTokenType.Integer) throw new FormatException();
+            var catalog = document.ToObject<ShopCatalog>();
+            if (!ValidCatalog(catalog)) throw new FormatException();
+            return catalog;
+        }
+
+        public static bool ValidCatalog(ShopCatalog catalog)
+        {
+            var wallet = catalog?.wallet;
+            if (wallet == null || wallet.gold < 0 || wallet.diamond < 0 || wallet.growthCell < 0 || wallet.universalPiece < 0
+                || string.IsNullOrWhiteSpace(catalog.catalogRevision) || catalog.rerollsRemaining < 0 || catalog.luckyPurchasesRemaining < -1
+                || catalog.offers == null || catalog.offers.Length == 0) return false;
+            var seen = new HashSet<(string, string)>();
+            foreach (var offer in catalog.offers)
+            {
+                if (offer == null || string.IsNullOrWhiteSpace(offer.offerId) || !seen.Add((offer.offerId, offer.slotKey ?? ""))
+                    || (offer.currencyType != "GOLD" && offer.currencyType != "DIAMOND")
+                    || offer.price <= 0 || offer.regularPrice < offer.price || offer.rewardAmount <= 0
+                    || offer.remainingPurchases < -1 || offer.discountRemaining < 0) return false;
+                bool slotted = offer.category == "DAILY" || offer.category == "LUCKY";
+                if (slotted != !string.IsNullOrWhiteSpace(offer.slotKey)) return false;
+                switch (offer.rewardType)
+                {
+                    case "GACHA":
+                        if (offer.category != "GACHA" || offer.alienId != 0) return false;
+                        break;
+                    case "ALIEN_PIECE":
+                        if (offer.category != "DAILY" || offer.alienId <= 0 || string.IsNullOrWhiteSpace(offer.grade)) return false;
+                        break;
+                    case "DNA": case "GOLD": case "GROWTH_CELL":
+                        if ((offer.category != "RESOURCE" && offer.category != "LUCKY") || offer.alienId != 0) return false;
+                        break;
+                    default: return false;
+                }
+            }
+            return true;
+        }
+
+        public static bool Matches(ShopPurchaseRequest request, ShopPurchaseResponse receipt)
+        {
+            if (request == null || receipt == null || string.IsNullOrEmpty(request.requestId)
+                || receipt.requestId != request.requestId || receipt.offerId != request.offerId
+                || receipt.currencyType != request.expectedCurrency || receipt.chargedPrice != request.expectedPrice
+                || !ValidCatalog(receipt.catalog)) return false;
+            // This is the receipt's own post-purchase snapshot, not today's catalog. A final discount
+            // changes the next price, so only the confirmed request determines the expected charge.
+            var offer = Array.Find(receipt.catalog.offers, item => item.offerId == request.offerId
+                && (item.slotKey ?? "") == (request.slotKey ?? ""));
+            if (offer == null || offer.currencyType != receipt.currencyType || offer.rewardType != receipt.rewardType
+                || offer.rewardAmount != receipt.rewardAmount || offer.alienId != receipt.alienId
+                || (!string.IsNullOrEmpty(request.slotKey) && !offer.purchased)) return false;
+            var gacha = receipt.gacha;
+            if (receipt.rewardType != "GACHA") return gacha == null || (string.IsNullOrEmpty(gacha.productId) && gacha.drawCount == 0);
+            if (gacha == null || ShopPresentation.GachaOfferId(gacha.productId) != request.offerId
+                || gacha.price != receipt.chargedPrice || gacha.currencyType != receipt.currencyType || gacha.remainingDiamond < 0
+                || gacha.drawCount != receipt.rewardAmount || gacha.draws?.Length != gacha.drawCount || gacha.rewards == null) return false;
+            var counts = new Dictionary<(long, string), int>();
+            for (int i = 0; i < gacha.draws.Length; i++)
+            {
+                var draw = gacha.draws[i];
+                if (draw == null || draw.order != i + 1 || draw.alienId <= 0 || string.IsNullOrWhiteSpace(draw.grade)) return false;
+                var key = (draw.alienId, draw.grade);
+                counts.TryGetValue(key, out int count);
+                counts[key] = count + 1;
+            }
+            foreach (var reward in gacha.rewards)
+            {
+                if (reward == null || !counts.TryGetValue((reward.alienId, reward.grade), out int count)
+                    || reward.occurrenceCount != count || reward.piecesAdded < 0 || reward.currentPieces < 0) return false;
+                counts.Remove((reward.alienId, reward.grade));
+            }
+            return counts.Count == 0;
+        }
+    }
+
     public static class ShopPresentation
     {
         public static string Currency(string value) => value == "GOLD" ? "골드" : "다이아";
@@ -67,6 +152,7 @@ namespace MyDefense.Shop
         public static string GachaOfferId(string legacyId) => legacyId == "ALIEN_GACHA_SINGLE" ? "GACHA_SINGLE" : legacyId == "ALIEN_GACHA_TEN" ? "GACHA_TEN" : legacyId;
         public static bool IsDefinitiveRejection(long status,string code)
         {
+            if(status==404)return code=="SHOP_PRODUCT_NOT_FOUND";
             if(status!=400&&status!=409&&status!=422)return false;
             switch(code)
             {

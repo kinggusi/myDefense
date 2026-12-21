@@ -18,6 +18,8 @@ namespace MyDefense.Clans
         private int page,serial,binding;
         private bool busy,blocked,shown,fresh;
         private double statusAt;
+        private double nextCooldownCheck=double.PositiveInfinity;
+        private double Elapsed=>Time.realtimeSinceStartupAsDouble-statusAt;
         public ClanStatus Status=>status;
         public ClanPolicyDto Policy=>policy;
         public bool HasPending=>pending!=null;
@@ -43,6 +45,7 @@ namespace MyDefense.Clans
         {
             binding++;serial++;busy=false;blocked=false;fresh=false;status=null;policy=null;search=null;pending=null;page=0;query="";section="NOTICE";message="";
             view=screen;transport=accountTransport;store=pendingStore;walletChanged=onWalletChanged;
+            view.ClearFormDraft();
             view.CloseModal();view.RefreshRequested=Refresh;view.RetryRequested=Retry;view.CreateRequested=Create;
             view.SearchRequested=Search;view.PageRequested=Page;view.DetailRequested=Detail;view.CommandRequested=Action;view.SettingsRequested=Settings;
             view.BindCoreActions();
@@ -59,7 +62,15 @@ namespace MyDefense.Clans
         }
         private void Update()
         {
-            if(status!=null&&!Valid){status=null;policy=null;search=null;serial++;busy=false;view.CloseModal();message="계정이 변경됐어요. 다시 로그인해 주세요. 이전 요청은 보존됩니다.";Render();}
+            if(status!=null&&!Valid){status=null;policy=null;search=null;serial++;busy=false;view.CloseModal();view.ClearFormDraft();message="계정이 변경됐어요. 다시 로그인해 주세요. 이전 요청은 보존됩니다.";Render();}
+            if(shown&&status!=null&&status.clan==null&&Time.realtimeSinceStartupAsDouble>=nextCooldownCheck)
+            {
+                double elapsed=Elapsed;
+                nextCooldownCheck=ClanClientContract.CooldownSeconds(status,elapsed)>0
+                    ? Time.realtimeSinceStartupAsDouble+1 : double.PositiveInfinity;
+                // Do not rebuild rows or discard a modal/search draft while the cooldown ticks.
+                view.RefreshEligibility(status,policy,CanMutate,elapsed,CanMutate&&string.IsNullOrEmpty(message));
+            }
         }
         private bool Accept(int request,int generation)=>Valid&&request==serial&&generation==binding;
         public void Refresh()
@@ -102,6 +113,7 @@ namespace MyDefense.Clans
             if(!ClanClientContract.ValidStatus(value,transport.UserId))throw new InvalidOperationException("Invalid clan status");
             if(status?.clan!=null&&value.clan?.clan.clanId==status.clan.clan.clanId&&value.clan.revision<status.clan.revision)throw new InvalidOperationException("Stale clan response");
             status=value;fresh=true;statusAt=Time.realtimeSinceStartupAsDouble;
+            nextCooldownCheck=ClanClientContract.CooldownSeconds(status)>0?statusAt+1:double.PositiveInfinity;
             if(!ClanClientContract.Officer(status.role)&&section=="MANAGE")section="NOTICE";
         }
         public void Search(string value){if(!Valid||busy)return;query=value??"";page=0;Refresh();}
@@ -109,7 +121,7 @@ namespace MyDefense.Clans
         private bool CanMutate=>Valid&&fresh&&!busy&&!blocked&&pending==null&&status!=null&&policy!=null;
         public void Create()
         {
-            if(!CanMutate||!ClanClientContract.Eligible(status,policy,Time.realtimeSinceStartupAsDouble-statusAt))return;
+            if(!CanMutate||!ClanClientContract.Eligible(status,policy,Elapsed))return;
             var quoted=policy;int accountBinding=binding;
             view.ShowForm(policy,null,(name,description,notice,mode)=>
             {
@@ -128,7 +140,7 @@ namespace MyDefense.Clans
                 {
                     if(!response.Success)throw new InvalidOperationException();var detail=ClanJson.Read<ClanDetail>(response.Body);
                     if(!ClanClientContract.ValidDetail(detail)||detail.clan.clanId!=summary.clanId)throw new InvalidOperationException();
-                    Render();if(shown)view.ShowDetail(detail,status,policy,CanMutate,op=>Action(op,detail.clan.clanId,0));
+                    Render();if(shown)view.ShowDetail(detail,status,policy,CanMutate,op=>Action(op,detail.clan.clanId,0),Elapsed);
                 }
                 catch(Exception){ReadFailure();}
             });
@@ -144,6 +156,7 @@ namespace MyDefense.Clans
         {
             if(operation.StartsWith("SECTION_",StringComparison.Ordinal)){section=operation.Substring(8);Render();return;}
             if(!CanMutate)return;
+            if((operation=="JOIN"||operation=="APPLY")&&!ClanClientContract.Eligible(status,policy,Elapsed))return;
             long revision=status.clan?.revision??0;int accountBinding=binding;
             string payload;
             try{payload=ClanClientContract.Command(operation,clanId,revision,targetUserId);}catch(Exception){return;}
@@ -154,7 +167,9 @@ namespace MyDefense.Clans
         private void Queue(string json)
         {
             if(!CanMutate)return;
-            try{ClanClientContract.ReadCommand(json);store.Save(json);pending=json;}
+            try{ClanClientContract.ReadCommand(json);}
+            catch(Exception){message="입력 내용을 확인해 주세요. 다시 입력할 수 있어요.";Render();return;}
+            try{store.Save(json);pending=json;}
             catch(Exception){blocked=true;message="요청을 안전하게 저장하지 못해 전송하지 않았어요.";Render();return;}
             Retry();
         }
@@ -170,6 +185,7 @@ namespace MyDefense.Clans
                     try{Apply(ClanJson.Read<ClanStatus>(response.Body));}
                     catch(Exception){message="응답을 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.";Render();return;}
                     if(!ClearPending())return;
+                    view.ClearFormDraft();
                     message=response.Body==null?"처리 완료":"클랜 정보가 저장되었습니다.";Render();walletChanged?.Invoke();
                     if(shown)Refresh();
                     return;
@@ -189,7 +205,7 @@ namespace MyDefense.Clans
             try{store.Clear();pending=null;return true;}
             catch(Exception){blocked=true;message="서버 응답은 받았지만 요청 기록을 정리하지 못했어요. 기록은 보존했습니다.";Render();return false;}
         }
-        private void Render(){if(view!=null)view.Render(status,policy,search,section,busy,pending!=null,blocked,message,Time.realtimeSinceStartupAsDouble-statusAt,fresh);}
+        private void Render(){if(view!=null)view.Render(status,policy,search,section,busy,pending!=null,blocked,message,Elapsed,fresh);}
         private void OnDestroy(){serial++;binding++;if(view!=null)view.CloseModal();}
     }
 }

@@ -478,7 +478,7 @@ namespace MyDefense.Battle.Showroom
         private void ConfigureArt(GameObject unit, long attacker)
         {
             BattleUnitArtView view = null;
-            if (_runningSettings.previewVisual < 0 && _profiles.TryGet(_runningSettings.alienId, out UnitPresentationProfile profile))
+            if (_runningSettings.previewVisual < 0 && _profiles.TryGet(_runningSettings.alienId, _measurement.Result.grade, out UnitPresentationProfile profile))
             {
                 view = unit.AddComponent<BattleUnitArtView>();
                 if (!view.Configure(profile, _runningSettings.darkBold)) throw new InvalidOperationException("등록 외형의 포즈/DarkBold를 확인하세요.");

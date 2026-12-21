@@ -44,6 +44,17 @@ public Button backButton;
     private readonly AlienUpgradeFlow flow = new AlienUpgradeFlow();
     private bool upgradeSubmittedForCurrentOpen;
     private Coroutine upgradeRearmCoroutine;
+    private int requestVersion;
+    private Canvas presentationCanvas;
+    internal void FitUpgradeOverlay()
+    {
+        if(alienDetailScreen!=null)
+            MidnightSecondaryPresentation.FitOverlay((RectTransform)alienDetailScreen.transform,ref presentationCanvas,0,145);
+    }
+    private void LateUpdate()
+    {
+        if(MidnightLobbyTheme.Enabled&&alienDetailScreen!=null&&alienDetailScreen.activeInHierarchy)FitUpgradeOverlay();
+    }
     private void Awake()
     {
         if (alienDetailScreen == null)
@@ -60,6 +71,8 @@ public Button backButton;
 
     private void OnDisable()
     {
+        requestVersion++;
+        if(flow.IsRequesting)flow.Fail("상세 정보를 다시 확인해 주세요.");
         UnbindListeners();
         if (upgradeRearmCoroutine != null)
         {
@@ -182,10 +195,12 @@ public void Open(long alienId)
             return;
         }
 
+        int version=++requestVersion;
+        var session=MyDefense.Auth.AuthSession.Instance;int generation=session?.Generation??0;
         NetworkManager.Instance.PostJsonAsync<EmptyRequestBody, AlienUpgradeResponseDto>(
             uri,
             new EmptyRequestBody(),
-            HandleUpgradeResult);
+            result=>{if(AcceptRequest(version,session,generation))HandleUpgradeResult(result);});
     }
 
     private void RequestStatus(long alienId)
@@ -199,16 +214,48 @@ public void Open(long alienId)
             return;
         }
 
+        int version=++requestVersion;
+        var session=MyDefense.Auth.AuthSession.Instance;int generation=session?.Generation??0;
         NetworkManager.Instance.Get(
             uri,
             json =>
             {
-                AlienUpgradeStatusDto response = JsonUtility.FromJson<AlienUpgradeStatusDto>(json);
-                flow.CompleteStatus(response);
-                SetRequestingUi(false);
-                RefreshUi();
+                if(!AcceptRequest(version,session,generation))return;
+                HandleStatusResponse(json,alienId);
             },
-            error => HandleFailure("Alien 강화 정보를 불러오지 못했습니다."));
+            error => {if(AcceptRequest(version,session,generation))HandleFailure("강화 정보를 불러오지 못했습니다. 다시 열어 주세요.");});
+    }
+
+    private bool AcceptRequest(int version,MyDefense.Auth.AuthSession session,int generation)
+    {
+        if(this==null||version!=requestVersion)return false;
+        if(session==MyDefense.Auth.AuthSession.Instance&&(session==null||generation==session.Generation))return true;
+        HandleFailure("계정이 변경됐습니다. 닫은 뒤 다시 열어 주세요.",false);
+        return false;
+    }
+
+    private void HandleStatusResponse(string json,long expectedAlienId)
+    {
+        try
+        {
+            var document=Newtonsoft.Json.Linq.JObject.Parse(json);
+            foreach(string field in new[]{"alienId","currentLevel","maxLevel","currentPieces","universalPiece","gold","growthCell","requiredPieces","requiredUniversalPiece","requiredGold","requiredGrowthCell"})
+            {
+                var number=document[field];
+                if(number==null||number.Type!=Newtonsoft.Json.Linq.JTokenType.Integer||(long)number<0||(field!="alienId"&&(long)number>int.MaxValue))throw new System.FormatException();
+            }
+            foreach(string field in new[]{"owned","specLocked","maxLevelReached","canUpgrade"})
+                if(document[field]?.Type!=Newtonsoft.Json.Linq.JTokenType.Boolean)throw new System.FormatException();
+            foreach(string field in new[]{"currentAtk","currentMp","currentAtkSpeed","currentRange"})
+                if(document[field]==null||(document[field].Type!=Newtonsoft.Json.Linq.JTokenType.Integer&&document[field].Type!=Newtonsoft.Json.Linq.JTokenType.Float))throw new System.FormatException();
+            var response=JsonUtility.FromJson<AlienUpgradeStatusDto>(json);
+            if(response==null||response.alienId!=expectedAlienId||response.currentLevel<1||response.maxLevel<response.currentLevel
+                ||string.IsNullOrWhiteSpace(response.alienName)||string.IsNullOrWhiteSpace(response.grade))throw new System.FormatException();
+            foreach(double value in new[]{response.currentAtk,response.currentMp,response.currentAtkSpeed,response.currentRange})
+                if(double.IsNaN(value)||double.IsInfinity(value)||value<0)throw new System.FormatException();
+            flow.CompleteStatus(response);SetRequestingUi(false);RefreshUi();
+        }
+        catch(System.Exception){HandleFailure("강화 정보를 확인하지 못했습니다. 닫은 뒤 다시 열어 주세요.");}
     }
 
     private void HandleUpgradeResult(ApiResult<AlienUpgradeResponseDto> result)
@@ -251,6 +298,7 @@ public void Open(long alienId)
 
     private void HandleLobbyRefreshCompleted(bool succeeded)
     {
+        if(this==null||!isActiveAndEnabled)return;
         flow.CompleteLobbyRefresh(
             succeeded ? null : "강화는 완료됐지만 로비 정보를 갱신하지 못했습니다. 다시 강화하기 전에 상세 정보를 확인해 주세요.");
         SetRequestingUi(false);

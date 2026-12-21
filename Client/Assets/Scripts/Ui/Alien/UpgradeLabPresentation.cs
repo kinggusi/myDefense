@@ -15,8 +15,7 @@ public static class UpgradeLabPresentation
         if(view==null||view.alienDetailScreen==null)return;
         var root=(RectTransform)view.alienDetailScreen.transform;
         root.anchorMin=Vector2.zero;root.anchorMax=Vector2.one;
-        root.offsetMin=new Vector2(0,MidnightSecondaryPresentation.SafeBottom(view));
-        root.offsetMax=new Vector2(0,-145);
+        view.FitUpgradeOverlay();
         // Keep serialized objects; relocate before hiding legacy decorative containers.
         Component[] fields={view.backButton,view.upgradeButton,view.alienImage,view.alienNameText,view.gradeText,view.levelText,
             view.attackText,view.attackSpeedText,view.rangeText,view.mpText,view.piecesText,view.goldText,view.growthCellText,view.universalPieceText,view.errorText};

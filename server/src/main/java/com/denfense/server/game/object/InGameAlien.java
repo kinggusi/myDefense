@@ -18,6 +18,7 @@ public class InGameAlien extends BoardObject {
     // Legacy entry data may still carry inherited DNA in pendingMutationType.
     // New board objects expose one active Mutation at every grade.
     private final MutationType pendingMutationType = MutationType.NONE;
+    @Setter(lombok.AccessLevel.NONE)
     private MutationType activeMutationType;
     
     private int mutationRerollCount;    // 재변이 리롤 횟수 카운터
@@ -29,6 +30,16 @@ public class InGameAlien extends BoardObject {
         MutationType dna = activeMutationType != null && activeMutationType != MutationType.NONE
                 ? activeMutationType : pendingMutationType;
         this.activeMutationType = dna != null ? dna : MutationType.NONE;
+    }
+
+    public void setActiveMutationType(MutationType activeMutationType) {
+        this.activeMutationType = activeMutationType != null ? activeMutationType : MutationType.NONE;
+    }
+
+    /** Legacy pending-only state is normalized without overwriting an existing active DNA. */
+    public void setPendingMutationType(MutationType pendingMutationType) {
+        if (this.activeMutationType == null || this.activeMutationType == MutationType.NONE)
+            this.activeMutationType = pendingMutationType != null ? pendingMutationType : MutationType.NONE;
     }
 
     @Override

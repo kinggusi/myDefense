@@ -100,6 +100,8 @@ namespace MyDefenseGame.Editor.FeatureTesting
         {
             return new FeatureTestCatalog(new[]
             {
+                Case("P0-11-SHOWROOM-BALANCE-V2", "실제 상·하 전투판 밸런스 쇼룸", "jjangash", BattleBalanceShowroom.ScenePath, FeatureTestType.FusionSolo,
+                    "Editor/Development Fusion Single. 실제 레벨은 loopback local/dev 서버. 계정/정산 미사용", "새 세션 준비: 보드/Gold/임시 수치 초기화", "BattleBalanceShowroomTests", "상하 실제 맵·소환·드래그·합성·인젝터·사거리·DPS·적/Boss·연속Wave·모드격리·한글UI. 두 담당자 최종 인수", "docs/test-reports/P0-11-SHOWROOM-BALANCE-V2.md"),
                 Case("P0-11-SHOWROOM-BALANCE-LAB", "유닛 등록·DPS 밸런스 실험실", "jjangash", DevelopmentBalanceLab.ScenePath, FeatureTestType.FusionSolo,
                     "Editor/Development 전용 Fusion Single, 실제 레벨 조회는 loopback local/dev 서버. 실제 계정·보상 사용 안 함", "중단/Reset 또는 Play 재시작. 반복별 새 Runner·새 표적 사용", "BalanceLabTests;BalanceLabPlaySmokeTests;DevelopmentBalanceLabControllerTest", "실제/임시 능력치, HP·속도·수·간격, 10/30/60초·반복·중단·결과 저장, 신규 외형 등록 후 표시, 두 담당자 최종 인수", "docs/test-reports/P0-11-SHOWROOM-BALANCE-LAB.md"),
                 Case("UI-MIDNIGHT", "Midnight 로비 표현·복귀 회귀", "jjangash", "Assets/Scenes/Tests/UserSystem/P2_06_01_Shop_Test.unity", FeatureTestType.EditMode,

@@ -6,6 +6,9 @@ public sealed class QuestController : MonoBehaviour
 {
     private const string ScreenResource = "Prefabs/Lobby/Quest/QuestScreen";
     private const string ShortcutResource = "Prefabs/Lobby/Quest/QuestShortcut";
+    private const string Received = "보상을 받았습니다.";
+    private const string AlreadyReceived = "이미 받은 보상입니다.";
+    private const string BalanceCap = "보유 한도 초과 · 재화를 사용한 뒤 다시 받아 주세요.";
 
     private LobbyManager lobby;
     private QuestUiView view;
@@ -13,6 +16,25 @@ public sealed class QuestController : MonoBehaviour
     private QuestBoardResponse board;
     private Tab selectedTab;
     private bool requesting;
+    private bool boardFresh;
+    private bool reconcileClaimWallet;
+    private string boardFailure;
+    private int requestVersion;
+    private System.Func<bool> RequestGuard()
+    {
+        int version=++requestVersion;string username=lobby.CurrentUsername;
+        var session=MyDefense.Auth.AuthSession.Instance;int generation=session?.Generation??0;
+        return ()=>
+        {
+            if(this==null||version!=requestVersion)return false;
+            if(lobby!=null&&lobby.CurrentUsername==username&&session==MyDefense.Auth.AuthSession.Instance&&(session==null||session.Generation==generation))return true;
+            requesting=false;boardFresh=false;board=null;reconcileClaimWallet=false;boardFailure=null;
+            if(shortcut!=null)shortcut.SetClaimable(0);
+            SetBusy(true);SetStatus("계정이 변경됐습니다. 퀘스트를 다시 열어 주세요.");
+            return false;
+        };
+    }
+    private void OnDestroy(){requestVersion++;}
 
     public void Initialize(LobbyManager manager)
     {
@@ -88,26 +110,36 @@ public sealed class QuestController : MonoBehaviour
         Render();
     }
 
-    private void RequestBoard()
+    private void RequestBoard(string claimNotice = null)
     {
+        if(lobby==null||NetworkManager.Instance==null){Fail(claimNotice);return;}
         requesting = true;
+        boardFresh=false;
         SetBusy(true);
+        var valid=RequestGuard();
         string path = QuestClientContract.BoardPath + UnityWebRequest.EscapeURL(lobby.CurrentUsername);
         NetworkManager.Instance.Get(path, json =>
         {
+            if(!valid())return;
             requesting = false;
-            board = JsonUtility.FromJson<QuestBoardResponse>(json);
+            var parsed=QuestClientContract.ReadBoard(json,lobby.CurrentUsername);
+            if(parsed==null){Fail(claimNotice);return;}
+            board = parsed;boardFresh=true;boardFailure=null;
+            if(reconcileClaimWallet){lobby.UpdateQuestWallet(board.wallet.gold,board.wallet.universalPiece,board.wallet.diamond);reconcileClaimWallet=false;}
             shortcut.SetClaimable(QuestClientContract.CountClaimable(board?.daily)
                                   + QuestClientContract.CountClaimable(board?.weekly)
                                   + QuestClientContract.CountClaimable(board?.achievements));
             SetBusy(false);
-            if (view.gameObject.activeSelf) Render();
-        }, Fail);
+            if (view.gameObject.activeSelf) RenderWithNotice(claimNotice);
+        }, _=>{if(valid())Fail(claimNotice);});
     }
 
-    private void Render()
+    private void Render() => RenderWithNotice(boardFailure);
+
+    private void RenderWithNotice(string claimNotice)
     {
         if (view == null || board == null) return;
+        SetStatus(claimNotice ?? string.Empty);
         if (selectedTab == Tab.Achievement)
         {
             RenderAchievements();
@@ -139,7 +171,7 @@ public sealed class QuestController : MonoBehaviour
                 button.GetComponentInChildren<Text>().text = milestone.requiredActivityPoints + "\n"
                     + QuestClientContract.FormatReward(milestone.reward) + "\n"
                     + (milestone.claimed ? "수령 완료" : milestone.unlocked ? "받기" : "잠김");
-                button.interactable = milestone.unlocked && !milestone.claimed && !requesting;
+                button.interactable = milestone.unlocked && !milestone.claimed && !requesting && boardFresh;
                 int points = milestone.requiredActivityPoints;
                 button.onClick.AddListener(() => ClaimMilestone(cycle.cycleType, points));
                 view.StyleMidnightMilestone(button,points,QuestClientContract.FormatReward(milestone.reward),milestone.claimed);
@@ -154,12 +186,11 @@ public sealed class QuestController : MonoBehaviour
                     + QuestClientContract.FormatProgress(quest.progress, quest.targetAmount) + "\n"
                     + QuestClientContract.FormatReward(quest.reward) + "   "
                     + (quest.claimed ? "수령 완료" : quest.completed ? "받기" : "진행 중");
-                button.interactable = quest.completed && !quest.claimed && !requesting;
+                button.interactable = quest.completed && !quest.claimed && !requesting && boardFresh;
                 string questId = quest.questId;
                 button.onClick.AddListener(() => ClaimQuest(questId));
                 view.StyleMidnightQuest(button,quest.title,quest.description,QuestClientContract.FormatProgress(quest.progress,quest.targetAmount),QuestClientContract.FormatReward(quest.reward),quest.claimed);
             }
-        SetStatus(string.Empty);
     }
 
     private void RenderAchievements()
@@ -184,12 +215,11 @@ public sealed class QuestController : MonoBehaviour
                     + QuestClientContract.FormatProgress(achievement.progress, achievement.targetAmount) + "\n"
                     + QuestClientContract.FormatReward(achievement.reward) + "   "
                     + (achievement.claimed ? "수령 완료" : achievement.completed ? "받기" : "진행 중");
-                button.interactable = achievement.completed && !achievement.claimed && !requesting;
+                button.interactable = achievement.completed && !achievement.claimed && !requesting && boardFresh;
                 string achievementId = achievement.achievementId;
                 button.onClick.AddListener(() => ClaimAchievement(achievementId));
                 view.StyleMidnightQuest(button,achievement.title+"  T"+achievement.tier,achievement.description,QuestClientContract.FormatProgress(achievement.progress,achievement.targetAmount),QuestClientContract.FormatReward(achievement.reward),achievement.claimed);
             }
-        SetStatus(string.Empty);
     }
 
     private void SetCyclePanelsVisible(bool visible)
@@ -234,25 +264,52 @@ public sealed class QuestController : MonoBehaviour
 
     private void PostClaim(string path, string body)
     {
-        if (requesting) return;
+        if (requesting||!boardFresh||NetworkManager.Instance==null) return;
         requesting = true;
+        boardFresh=false;
         SetBusy(true);
+        var valid=RequestGuard();
         NetworkManager.Instance.PostJson(path, body, json =>
         {
-            QuestClaimResponse response = JsonUtility.FromJson<QuestClaimResponse>(json);
+            if(!valid())return;
+            var response=QuestClientContract.ReadClaim(json);
+            if(response==null){RecoverClaim();return;}
             lobby.UpdateQuestWallet(response.wallet.gold, response.wallet.universalPiece, response.wallet.diamond);
             requesting = false;
-            SetStatus(response.alreadyProcessed ? "이미 받은 보상입니다." : "보상을 받았습니다.");
-            RequestBoard();
-        }, Fail);
+            string notice = response.alreadyProcessed ? AlreadyReceived : Received;
+            SetStatus(notice);
+            RequestBoard(notice);
+        }, error=>{if(valid())RecoverClaim(error);});
     }
 
-    private void Fail(string error)
+    private void RecoverClaim(string error = null)
+    {
+        requesting=false;boardFresh=false;
+        reconcileClaimWallet=true;
+        string notice = QuestClientContract.IsBalanceCap(error) ? BalanceCap : null;
+        SetStatus(notice ?? "보상 수령 여부 확인 중…");
+        RequestBoard(notice);
+    }
+
+    private void Fail(string claimNotice)
     {
         requesting = false;
+        boardFresh=false;
+        // A failed GET does not invalidate a confirmed POST. Keep stale claims locked until a fresh board arrives.
+        switch(claimNotice)
+        {
+            case Received: boardFailure="보상 수령 완료 · 목록 갱신 실패";break;
+            case AlreadyReceived: boardFailure="이미 받은 보상 · 목록 갱신 실패";break;
+            case BalanceCap: boardFailure="보유 한도 초과로 미수령 · 목록 갱신 실패";break;
+            default:
+                if(boardFailure==null)boardFailure=reconcileClaimWallet
+                    ? "수령 여부 미확인 · 다시 열어 확인하세요."
+                    : "퀘스트 조회 실패 · 다시 열어 주세요.";
+                break;
+        }
         SetBusy(false);
-        SetStatus("요청 실패: " + error);
-        Debug.LogError("[Quest] " + error);
+        if(view!=null&&view.gameObject.activeInHierarchy&&board!=null)Render();
+        else SetStatus(boardFailure);
     }
 
     private void SetBusy(bool busy)
@@ -263,6 +320,11 @@ public sealed class QuestController : MonoBehaviour
         view.inputCanvasGroup.interactable = true;
         view.inputCanvasGroup.blocksRaycasts = true;
         view.closeButton.interactable = true;
+        if(busy)
+        {
+            if(view.questRoot!=null)foreach(var button in view.questRoot.GetComponentsInChildren<Button>(true))button.interactable=false;
+            if(view.milestoneRoot!=null)foreach(var button in view.milestoneRoot.GetComponentsInChildren<Button>(true))button.interactable=false;
+        }
     }
 
     private void SetStatus(string message)

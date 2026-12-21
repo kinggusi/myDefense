@@ -453,6 +453,7 @@ public class GameSession {
             throw new BusinessException(ErrorCode.INVALID_INJECTOR, "사용 불가능한 인젝터입니다.");
         }
 
+        // 전 등급 즉시 활성화. 기존 DNA도 인젝터 DNA로 교체하며 Gold는 소비하지 않는다.
         alien.setActiveMutationType(mutationType);
 
         // 8. boardObjects와 grid에서 Injector 제거 (공통 removeBoardObject 재사용)

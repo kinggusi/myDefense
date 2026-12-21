@@ -124,6 +124,41 @@ class MythicBreedingIntegrationTest {
         assertThat(users.findById(rich.getId()).orElseThrow().getDiamond()).isEqualTo(5600);
     }
 
+    @Test void accelerationRoundsUpEvenOneMicrosecondBeyondUnitBoundary() {
+        Instant now = Instant.parse("2026-11-29T00:00:00.123456Z");
+        Instant boundary = now.plusSeconds(600);
+        assertThat(MythicBreedingService.remainingUnits(now, now, 600)).isZero();
+        assertThat(MythicBreedingService.remainingUnits(now, now.plusNanos(1000), 600)).isOne();
+        assertThat(MythicBreedingService.remainingUnits(now, boundary.minusNanos(1000), 600)).isOne();
+        assertThat(MythicBreedingService.remainingUnits(now, boundary, 600)).isOne();
+        assertThat(MythicBreedingService.remainingUnits(now, boundary.plusNanos(1000), 600)).isEqualTo(2);
+    }
+
+    @Test void accelerationAndOtherOperationsCannotReuseEachOthersRequestIds() {
+        User u = user("breed-cross-operation", 20000);
+        UserAlien a = owned(u, 29), b = owned(u, 30);
+        String name = u.getUsername();
+        var start = new MythicBreedingDtos.StartRequest(a.getId(), b.getId(), "start-id");
+        var original = service.start(name, 1, start);
+        assertThatThrownBy(() -> service.accelerate(name, 1,
+                new MythicBreedingDtos.AccelerateRequest("start-id", 1)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MYTHIC_BREEDING_REQUEST_CONFLICT));
+        assertThat(slots.findByUserAndSlotNo(u, 1).orElseThrow().getReadyAt()).isEqualTo(original.readyAt());
+        assertThat(service.start(name, 1, start)).isEqualTo(original);
+
+        var speedUp = new MythicBreedingDtos.AccelerateRequest("speed-id", 1);
+        var accelerated = service.accelerate(name, 1, speedUp);
+        assertThatThrownBy(() -> service.unlock(name, 2, "speed-id"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MYTHIC_BREEDING_REQUEST_CONFLICT));
+        assertThat(slots.findByUserAndSlotNo(u, 2).orElseThrow().getStatus()).isEqualTo(MythicBreedingSlotStatus.LOCKED);
+        assertThat(service.accelerate(name, 1, speedUp)).isEqualTo(accelerated);
+        assertThat(users.findById(u.getId()).orElseThrow().getDiamond()).isEqualTo(19900);
+        assertThat(accelerations.count()).isOne();
+        assertThat(requests.count()).isOne();
+    }
+
     @Test void accelerationRequestScopeIsPerUserAndPayloadConflictIsRejected() {
         User first=user("breed-acc-scope-a",1000); UserAlien a=owned(first,29), b=owned(first,30);
         service.start(first.getUsername(),1,new MythicBreedingDtos.StartRequest(a.getId(),b.getId(),"start-scope-a"));

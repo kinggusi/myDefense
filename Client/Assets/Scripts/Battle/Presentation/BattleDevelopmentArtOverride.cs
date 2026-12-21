@@ -44,6 +44,9 @@ namespace MyDefense.Battle.Presentation
             _catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
             _board=GetComponent<FusionKidnapBoardView>();
             if(_board!=null){_board.UnitViewChanged-=UnitChanged;_board.UnitViewChanged+=UnitChanged;}
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_board != null && _selection != Selection.Off) _board.OnDevelopmentArtworkChanged(true);
+#endif
             BattleProjectileNetworkState.PresentationSpawned += ObserveSpawn;
             BattleProjectileSpawner.PresentationPrimaryArtHit += ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset += ResetForSession;
@@ -78,8 +81,9 @@ namespace MyDefense.Battle.Presentation
         public void SetSelection(Selection selection)
         {
             if (!Enum.IsDefined(typeof(Selection), selection)) return;
-            ReleaseViews();
+            if (_selection != Selection.Off) ReleaseViews();
             _selection = selection; _error = null; _nextRefresh = 0f;
+            if (_board != null) _board.OnDevelopmentArtworkChanged(selection != Selection.Off);
             if (selection == Selection.Off) RestoreCamera();
             Debug.Log("[BattleArt] Development local visual override=" + selection
                 + "; canonical IDs/statistics/commands are unchanged.");
@@ -130,6 +134,13 @@ namespace MyDefense.Battle.Presentation
             if (unit == null || unit.gameObject.scene != gameObject.scene
                 || unit.name != "FusionKidnapUnit" || unit.specId <= 0) return null;
             var shell = unit.GetComponent<BattleMutationShellView>();
+            if (unit.TryGetComponent<BattleUnitArtView>(out var bound) && bound.enabled && bound.IsArtworkActive
+                && bound.Profile != null && bound.BoundSpecId == unit.specId)
+            {
+                _views.Remove(unit);
+                if (shell != null) shell.Hide();
+                return bound;
+            }
             bool animated = TryGetVisual(unit.specId, out BattleUnitVisual kind);
             if (!animated && !BattleRosterArt.UsesFront(unit.specId))
             {
@@ -163,10 +174,9 @@ namespace MyDefense.Battle.Presentation
             {
                 if (!_views.TryGetValue(unit, out var front) || front == null || !front.enabled)
                 {
-                    var registered = unit.GetComponent<BattleUnitArtView>();
-                    if (registered != null && registered.enabled && registered.IsArtworkActive &&
-                        registered.BoundSpecId == unit.specId && registered.Profile != null) return registered;
-                    front = unit.gameObject.AddComponent<BattleUnitArtView>();
+                    // Reuse the view released by a previous profile or development override.
+                    front = bound != null ? bound : unit.gameObject.AddComponent<BattleUnitArtView>();
+                    front.enabled = true;
                     _views[unit] = front;
                 }
                 if (front.IsFrontOnly && front.BoundSpecId == unit.specId) return front;
@@ -182,11 +192,14 @@ namespace MyDefense.Battle.Presentation
                 { _error = "Artwork unavailable for merged unit: " + kind; return null; }
                 return current;
             }
-            var art = unit.gameObject.AddComponent<BattleUnitArtView>();
+            // Retain one component for the lifetime of the board unit. Destroy is deferred in
+            // Play Mode and can otherwise remove a view already rebound by a same-frame toggle.
+            var art = unit.GetComponent<BattleUnitArtView>() ?? unit.gameObject.AddComponent<BattleUnitArtView>();
+            art.enabled = true;
             if (!art.Configure(_catalog, kind, _darkBold))
             {
                 _error = "Artwork unavailable for " + kind + (_darkBold ? " / Dark + Bold" : " / Original");
-                BattleSpriteGeometry.Release(art); return null;
+                art.ReleaseArtwork(); art.enabled = false; return null;
             }
             _views[unit] = art;
             return art;
@@ -224,6 +237,7 @@ namespace MyDefense.Battle.Presentation
                 || (!TryGetVisual(data.specId, out _) && !BattleRosterArt.UsesFront(data.specId))) return true;
             BattleUnitArtView art = EnsureView(data);
             if (art == null || !art.enabled) return false;
+            if (art.Profile != null) return true; // Registered projectile presentation belongs to the board.
             if (art.IsFrontOnly)
             {
                 art.PlayFrontAttack(projectile);
@@ -247,6 +261,7 @@ namespace MyDefense.Battle.Presentation
                 || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)) return;
             if (!_shots.TryGetValue(projectileId, out ShotArt shot))
             {
+                if (_board != null && _board.HasRegisteredShot(projectileId)) return;
                 if (BattleRosterArt.UsesFront(species) && !TryGetVisual(species, out _)) return;
                 // A short-lived shot may never spawn on this peer. Its authority stamp can identify
                 // the impact without binding to a slot that has since been emptied or swapped.
@@ -371,7 +386,11 @@ namespace MyDefense.Battle.Presentation
         private void ReleaseViews()
         {
             foreach (var pair in _views)
-                if (pair.Value != null) { pair.Value.ReleaseArtwork(); pair.Value.enabled = false; BattleSpriteGeometry.Release(pair.Value); }
+                if (pair.Value != null && pair.Value.Profile == null)
+                {
+                    pair.Value.ReleaseArtwork();
+                    pair.Value.enabled = false;
+                }
             _views.Clear();
             _shots.Clear();
             _pendingProjectiles.Clear();
@@ -391,7 +410,11 @@ namespace MyDefense.Battle.Presentation
             BattleProjectileNetworkState.PresentationSpawned -= ObserveSpawn;
             BattleProjectileSpawner.PresentationPrimaryArtHit -= ObserveHit;
             BattleProjectileSpawner.PresentationSessionReset -= ResetForSession;
-            ReleaseViews(); RestoreCamera();
+            ReleaseViews();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_board != null && _selection != Selection.Off) _board.OnDevelopmentArtworkChanged(false);
+#endif
+            RestoreCamera();
         }
     }
 }

@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.assertj.core.api.Assertions.*;
+import java.time.ZonedDateTime;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 
@@ -56,6 +57,58 @@ class QuestServiceIntegrationTest {
                 .contains("ACH_BATTLE_001", "ACH_PLANET_SUN");
         assertThat(response.daily().nextResetAt()).isAfter(response.serverTime());
         assertThat(response.weekly().nextResetAt()).isAfter(response.serverTime());
+    }
+
+    @Test
+    void oneBoardKeepsDailyAndWeeklyKeysAndResetTimesTogetherAcrossMondayMidnight() {
+        var sunday = ZonedDateTime.of(2026, 9, 20, 23, 59, 59, 0, QuestTimeProvider.KST);
+        var monday = sunday.plusSeconds(1);
+        var clock = new QuestTimeProvider() {
+            private int reads;
+            @Override public ZonedDateTime now() { return reads++ == 0 ? sunday : monday; }
+        };
+        var crossing = new QuestService(users, progresses, permanentProgresses, claims, balances, clock);
+        User user = user();
+        var before = crossing.getBoard(user.getUsername());
+        assertThat(before.serverTime()).isEqualTo(sunday.toInstant());
+        assertThat(before.daily().cycleKey()).isEqualTo("2026-09-20");
+        assertThat(before.weekly().cycleKey()).isEqualTo("2026-09-14");
+        assertThat(before.daily().nextResetAt()).isEqualTo(monday.toInstant());
+        assertThat(before.weekly().nextResetAt()).isEqualTo(monday.toInstant());
+
+        var after = crossing.getBoard(user.getUsername());
+        assertThat(after.daily().cycleKey()).isEqualTo("2026-09-21");
+        assertThat(after.weekly().cycleKey()).isEqualTo("2026-09-21");
+        assertThat(after.daily().nextResetAt()).isEqualTo(monday.plusDays(1).toInstant());
+        assertThat(after.weekly().nextResetAt()).isEqualTo(monday.plusWeeks(1).toInstant());
+    }
+
+    @Test
+    void overflowingRewardRemainsClaimableUntilTheFullAmountFits() {
+        User user = user();
+        var quest = balances.requireQuest("DAILY_PLAY_1");
+        int originalGold = Integer.MAX_VALUE - quest.rewardGold() + 1;
+        user.setGold(originalGold);
+        users.saveAndFlush(user);
+        QuestCycleProgress progress = new QuestCycleProgress(
+                user, quest.questId(), QuestCycleType.DAILY, time.cycleKey(QuestCycleType.DAILY));
+        progress.add(1);
+        progresses.saveAndFlush(progress);
+        var request = new QuestDtos.QuestClaimRequest("cap", user.getUsername(), quest.questId());
+
+        assertThatThrownBy(() -> service.claimQuest(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.QUEST_BALANCE_CAP));
+        assertThat(claims.count()).isZero();
+        User after = users.findById(user.getId()).orElseThrow();
+        assertThat(after.getGold()).isEqualTo(originalGold);
+
+        after.spendGold(1);
+        users.saveAndFlush(after);
+        assertThat(service.claimQuest(request).alreadyProcessed()).isFalse();
+        assertThat(service.claimQuest(request).alreadyProcessed()).isTrue();
+        assertThat(claims.count()).isEqualTo(1);
+        assertThat(users.findById(user.getId()).orElseThrow().getGold()).isEqualTo(Integer.MAX_VALUE);
     }
 
     @Test

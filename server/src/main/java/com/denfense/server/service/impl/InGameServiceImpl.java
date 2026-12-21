@@ -19,6 +19,7 @@ import com.denfense.server.repository.UserRepository;
 import com.denfense.server.service.InGameService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +41,7 @@ public class InGameServiceImpl implements InGameService {
      * 머지 처리 메인 로직
      */
     @Override
+    @Transactional(readOnly = true)
     public InGameAlien processMerge(Long userId, Long sourceId, Long targetId) {
 
         GameSession session = sessionManager.getSession(userId);
@@ -177,6 +179,7 @@ public class InGameServiceImpl implements InGameService {
         GameSession session = sessionManager.getSession(userId);
         checkGameOver(session);
 
+        // synchronized 세션 원자 처리 메서드 호출 (전 등급 즉시 활성/교체)
         InGameAlien alien = session.applyInjector(injectorId, alienId);
 
         return new UseInjectorResponseDto(

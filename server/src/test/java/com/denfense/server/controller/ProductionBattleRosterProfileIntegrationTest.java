@@ -17,6 +17,7 @@ class ProductionBattleRosterProfileIntegrationTest {
     @Test
     void productionContextDoesNotExposeLocalRosterControllerOrAdapter() {
         assertThat(context.getBeansOfType(LocalBattleSessionRosterController.class)).isEmpty();
+        assertThat(context.getBeansOfType(AlphaMatchController.class)).isEmpty();
         assertThat(context.getBeansOfType(LocalFusionSessionRosterAdapter.class)).isEmpty();
         assertThat(context.getBeansOfType(QuestController.class)).isEmpty();
     }

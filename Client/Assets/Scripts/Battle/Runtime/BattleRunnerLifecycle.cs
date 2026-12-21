@@ -43,10 +43,13 @@ namespace MyDefense.Battle.Runtime
         public BattleSessionContext SessionContext { get; private set; }
         public bool IsBattleStarted => MatchStart.State == BattleStartState.STARTED;
         public string LastError { get; private set; }
+        internal AlphaBattleSession Alpha { get; set; }
+        internal ShutdownReason LastStartFailure { get; private set; }
         public string MapId
         {
             get
             {
+                if (Alpha != null) return Alpha.Ticket.Map;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (_dailyBattleDevelopmentProfile != null)
                     return _dailyBattleDevelopmentProfile.MapId;
@@ -182,6 +185,7 @@ namespace MyDefense.Battle.Runtime
 
             State = BattleRunnerLifecycleState.STARTING;
             LastError = null;
+            LastStartFailure = ShutdownReason.Ok;
             _runnerObject = new GameObject("FusionRunner");
             // Fusion keeps the runner alive across network scene changes.
             // It must remain a root object for DontDestroyOnLoad to work.
@@ -202,7 +206,7 @@ namespace MyDefense.Battle.Runtime
                 if (scene.SceneCount == 0)
                     scene = CreateActiveSceneInfo();
 
-                Task<StartGameResult> startTask = _runner.StartGame(new StartGameArgs
+                var args = new StartGameArgs
                 {
                     GameMode = mode,
                     Config = ResolveRunnerConfig(),
@@ -212,7 +216,12 @@ namespace MyDefense.Battle.Runtime
                     ObjectProvider = objectProvider,
                     ConnectionToken = string.IsNullOrWhiteSpace(userId) ? null : BattlePlayerIdentityToken.Encode(userId),
                     OnGameStarted = _ => { }
-                });
+                };
+                if (Alpha != null)
+                {
+                    Alpha.PrepareRoom(PlayerRoster, ref args);
+                }
+                Task<StartGameResult> startTask = _runner.StartGame(args);
                 _lifecycleTask = startTask;
                 var result = await startTask;
                 _lifecycleTask = null;
@@ -225,6 +234,7 @@ namespace MyDefense.Battle.Runtime
                 }
 
                 LastError = result.ErrorMessage;
+                LastStartFailure = result.ShutdownReason;
                 State = BattleRunnerLifecycleState.FAULTED;
                 await StopInternalAsync(result.ShutdownReason);
             }

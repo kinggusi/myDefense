@@ -40,13 +40,16 @@ class BattleEntryAttackSnapshotControllerTest {
                         4,
                         new BigDecimal("25.00"),
                         new BigDecimal("1.2500"),
-                        new BigDecimal("4.5000")))));
+                        new BigDecimal("4.5000"))),
+                List.of(29L, 30L)));
 
         mockMvc.perform(get("/api/battle/entry/attack-snapshots").param("playerId", "player-a"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.playerId").value("player-a"))
                 .andExpect(jsonPath("$.balanceVersion").value("1-version"))
                 .andExpect(jsonPath("$.contentHash").value("content-hash"))
+                .andExpect(jsonPath("$.unlockedMythicIds[0]").value(29))
+                .andExpect(jsonPath("$.unlockedMythicIds[1]").value(30))
                 .andExpect(jsonPath("$.aliens[0].alienId").value(7))
                 .andExpect(jsonPath("$.aliens[0].level").value(4))
                 .andExpect(jsonPath("$.aliens[0].damage").value(25.0))

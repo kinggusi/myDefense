@@ -95,10 +95,14 @@ public static class MidnightLobbyTheme
         Place(card.text_Grade,.07f,.88f,.73f,.98f,23,TextAnchor.MiddleLeft);
         if(card.text_Grade!=null){card.text_Grade.color=Color.white;card.text_Grade.fontStyle=FontStyle.BoldAndItalic;}
         Place(card.text_Name,.07f,.15f,.94f,.29f,28,TextAnchor.MiddleLeft);
-        Place(card.text_Level,.07f,.025f,.49f,.14f,25,TextAnchor.MiddleLeft);
-        Place(card.text_Pieces,.53f,.025f,.94f,.14f,25,TextAnchor.MiddleCenter);
+        if(card.text_Name!=null)card.text_Name.resizeTextMinSize=17;
+        float split=card.text_Pieces!=null&&card.text_Pieces.text.Length>6?.39f:.51f;
+        Place(card.text_Level,.07f,.025f,split-.02f,.14f,25,TextAnchor.MiddleLeft);
+        Place(card.text_Pieces,split+.02f,.025f,.94f,.14f,25,TextAnchor.MiddleCenter);
+        if(card.text_Level!=null)card.text_Level.resizeTextMinSize=16;
+        if(card.text_Pieces!=null)card.text_Pieces.resizeTextMinSize=14;
         var countPlate=LobbyFinalPresentation.Child(card.transform,"MidnightQuantityPlate");
-        LobbyFinalPresentation.Place(countPlate,.51f,.028f,.95f,.13f);
+        LobbyFinalPresentation.Place(countPlate,split,.028f,.95f,.13f);
         var plate=LobbyFinalPresentation.Get<Image>(countPlate.gameObject);plate.color=new Color(.36f,.44f,.56f,.30f);plate.raycastTarget=false;
         countPlate.SetAsLastSibling();if(card.text_Pieces!=null)card.text_Pieces.transform.SetAsLastSibling();
         var well=card.transform.Find("PortraitWell") as RectTransform;

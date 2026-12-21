@@ -133,11 +133,11 @@ namespace MyDefense.Battle.Balance
     /// </summary>
     public sealed class CanonicalBattleAlienIdProvider : IAlienIdProvider
     {
-        private readonly HashSet<long> _alienIds;
+        private readonly Dictionary<long, string> _grades;
 
-        private CanonicalBattleAlienIdProvider(IEnumerable<long> alienIds)
+        private CanonicalBattleAlienIdProvider(Dictionary<long, string> grades)
         {
-            _alienIds = new HashSet<long>(alienIds ?? System.Array.Empty<long>());
+            _grades = grades;
         }
 
         public static bool TryCreate(out CanonicalBattleAlienIdProvider provider, out string error)
@@ -155,10 +155,10 @@ namespace MyDefense.Battle.Balance
             {
                 AlienSpecArray document = JsonUtility.FromJson<AlienSpecArray>(
                     "{\"items\":" + Encoding.UTF8.GetString(bytes) + "}");
-                var ids = new HashSet<long>();
+                var ids = new Dictionary<long, string>();
                 foreach (AlienSpec item in document?.items ?? System.Array.Empty<AlienSpec>())
                 {
-                    if (item == null || item.alienId <= 0 || !ids.Add(item.alienId))
+                    if (item == null || item.alienId <= 0 || !ids.TryAdd(item.alienId, item.grade))
                     {
                         error = "Canonical alien-spec.json contains an invalid or duplicate alienId.";
                         return false;
@@ -181,7 +181,8 @@ namespace MyDefense.Battle.Balance
             }
         }
 
-        public bool Contains(long alienId) => _alienIds.Contains(alienId);
+        public bool Contains(long alienId) => _grades.ContainsKey(alienId);
+        public bool TryGetGrade(long alienId, out string grade) => _grades.TryGetValue(alienId, out grade);
 
         [System.Serializable]
         private sealed class AlienSpecArray
@@ -193,6 +194,7 @@ namespace MyDefense.Battle.Balance
         private sealed class AlienSpec
         {
             public long alienId;
+            public string grade;
         }
     }
 }

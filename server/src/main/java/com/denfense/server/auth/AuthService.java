@@ -7,6 +7,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service @RequiredArgsConstructor
@@ -90,6 +93,18 @@ public class AuthService {
     public AuthDtos.UserInfo userInfo(long userId) {
         User user = users.findById(userId).orElseThrow(AuthException::unauthorized);
         return new AuthDtos.UserInfo(user.getId(), user.getUsername(), isGuest(userId));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Long, String> displayNames(Set<Long> userIds) {
+        if (userIds.isEmpty()) return Map.of();
+        Map<Long, String> names = new HashMap<>();
+        for (var profile : users.findProfileNames(userIds)) {
+            long id = profile.getUserId();
+            names.put(id, profile.getGuest() ? "Guest-" + id : profile.getUsername());
+        }
+        if (names.size() != userIds.size()) throw AuthException.unauthorized();
+        return names;
     }
 
     private AuthDtos.SessionResponse issue(User user, String familyId, Instant expiresAt) {

@@ -453,7 +453,9 @@ namespace MyDefense.Battle.Runtime
             EnsureSettlementCoordinator(sessionContext, playerIdentityProvider);
             SessionContext = sessionContext;
             IsInitialized = true;
-            if (_stateAuthority == null || _stateAuthority.IsAuthoritative)
+            if (_runnerLifecycle?.Alpha != null)
+                _rosterRegistration.EnsureRegistered();
+            else if (_stateAuthority == null || _stateAuthority.IsAuthoritative)
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (isP1ValidationSession)
@@ -661,11 +663,12 @@ namespace MyDefense.Battle.Runtime
         {
             if (_runnerLifecycle == null || _waveExecutor == null || _stateAuthority == null)
                 return;
-            if (_stateAuthority.IsAuthoritative)
+            if (_stateAuthority.IsAuthoritative || _runnerLifecycle.Alpha != null)
             {
                 if (_rosterRegistration != null)
                     _rosterRegistration.Registered -= HandleRosterRegistered;
-                _rosterRegistration = BattleSessionRosterRegistrationFactory.ResolveOrCreate(gameObject);
+                _rosterRegistration = _runnerLifecycle.Alpha != null ? _runnerLifecycle.Alpha
+                    : BattleSessionRosterRegistrationFactory.ResolveOrCreate(gameObject);
                 _rosterRegistration.Configure(sessionContext, playerIdentityProvider);
                 _rosterRegistration.Registered -= HandleRosterRegistered;
                 _rosterRegistration.Registered += HandleRosterRegistered;

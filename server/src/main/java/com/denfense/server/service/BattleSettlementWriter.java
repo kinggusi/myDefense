@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -32,6 +33,12 @@ public class BattleSettlementWriter {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public WriteResult create(BattleSettlementDtos.Request request, SessionSource sessionSource) {
+        return create(request, sessionSource, Set.of());
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public WriteResult create(BattleSettlementDtos.Request request, SessionSource sessionSource,
+                              Set<Integer> forfeitedSlots) {
         Map<Integer, User> usersBySlot = request.players().stream().collect(Collectors.toMap(
                 BattleSettlementDtos.Player::playerSlot,
                 player -> users.findByUsername(player.playerId())
@@ -66,7 +73,7 @@ public class BattleSettlementWriter {
                     settlement, user, player.playerSlot(), player.eliminated(), player.eliminatedWave(),
                     player.kills(), player.supportKills(), player.bossKills(),
                     player.initialInGameGold(), player.inGameGoldEarned(), player.inGameGoldSpent(),
-                    player.finalInGameGold(), player.abandoned()));
+                    player.finalInGameGold(), player.abandoned() || forfeitedSlots.contains(player.playerSlot())));
         }
         settlements.flush();
         players.flush();

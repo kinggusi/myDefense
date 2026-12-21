@@ -24,6 +24,19 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:in-game-service;MODE=MySQL")
 class InGameServiceTest {
 
+    @Test
+    void legendMergeKeepsActiveDnaOnMythicWithoutActivationCost() {
+        GameSession session = sessionManager.getSession(testUser.getId());
+        InGameAlien source = session.spawnAlien(legendAlienSpec, MutationType.NONE, MutationType.SWIFT, 0, 0, 0);
+        InGameAlien target = session.spawnAlien(legendAlienSpec, MutationType.NONE, MutationType.NONE, 0, 1, 0);
+        int before = session.getInGameGold();
+        InGameAlien result = inGameService.processMerge(testUser.getId(), source.getId(), target.getId());
+        assertEquals(AlienSpec.Grade.MYTHIC, result.getAlienSpec().getGrade());
+        assertEquals(MutationType.SWIFT, result.getActiveMutationType());
+        assertEquals(MutationType.NONE, result.getPendingMutationType());
+        assertEquals(before, session.getInGameGold());
+    }
+
     @Autowired
     private InGameService inGameService;
 
@@ -208,8 +221,9 @@ class InGameServiceTest {
         assertFalse(session.getBoardObjects().containsKey(targetId));
         assertNull(session.getGrid()[1][1]);
 
-        assertEquals(MutationType.NONE, result.getPendingMutationType());
+        // 계승 DNA 즉시 활성 및 리롤 횟수 초기화
         assertTrue(result.getActiveMutationType() == MutationType.BERSERK || result.getActiveMutationType() == MutationType.SWIFT);
+        assertEquals(MutationType.NONE, result.getPendingMutationType());
         assertEquals(0, result.getMutationRerollCount());
     }
 }

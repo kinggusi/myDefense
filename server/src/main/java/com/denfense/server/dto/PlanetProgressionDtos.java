@@ -7,9 +7,9 @@ public final class PlanetProgressionDtos {
     private PlanetProgressionDtos() {
     }
 
-    public record Planet(String mapId, int order, boolean unlocked, LocalDateTime unlockedAt) {
+    public record Planet(String mapId, int order, boolean unlocked, LocalDateTime unlockedAt, int bestWave) {
     }
 
-    public record Response(Long userId, List<Planet> planets) {
+    public record Response(Long userId, List<Planet> planets, int maxWave) {
     }
 }

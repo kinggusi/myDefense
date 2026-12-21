@@ -16,7 +16,8 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
     [SerializeField] private float targetSearchInterval = 0.2f;
     private float nextTargetSearchTime;
 
-    private float fireCountdown = 0f;
+    private const int MaxShotsPerUpdate = 4;
+    private double fireCountdown;
     private Transform target;
     private UnitData cachedUnitData;
 
@@ -149,6 +150,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
             }
         }
 
+        bool keptTarget = target != null;
         // Throttle target searches while no valid target exists.
         if (target == null)
         {
@@ -161,14 +163,29 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
             }
         }
 
-        fireCountdown -= Time.deltaTime;
-
-        if (target != null && fireCountdown <= 0f)
-        {
+        float currentFireRate = IsSnapshotValid() ? attackSnapshot.AttackRate : fireRate;
+        int shots = AdvanceFireCountdown(ref fireCountdown, Time.deltaTime, currentFireRate, target != null, keptTarget);
+        for (int i = 0; i < shots && target != null; i++)
             Shoot();
-            float currentFireRate = Mathf.Max(0.01f, IsSnapshotValid() ? attackSnapshot.AttackRate : fireRate);
-            fireCountdown = 1f / currentFireRate;
+    }
+
+    private static int AdvanceFireCountdown(ref double remaining, float elapsed, float rate, bool hasTarget, bool keptTarget)
+    {
+        remaining -= elapsed;
+        // Idle time cools down the last shot, but never banks shots for a new target.
+        if (!hasTarget || !keptTarget) remaining = System.Math.Max(0d, remaining);
+        if (!hasTarget || remaining > 0d) return 0;
+
+        double interval = 1d / Mathf.Max(0.01f, rate);
+        int shots = 0;
+        while (remaining <= 0d && shots < MaxShotsPerUpdate)
+        {
+            remaining += interval;
+            shots++;
         }
+        // Drop a long hitch's excess backlog rather than bursting for several frames.
+        if (remaining <= 0d) remaining = interval;
+        return shots;
     }
 
     internal bool IsAttackSuppressedByMythicChoice()
@@ -279,8 +296,19 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         casterSpecies = cachedUnitData.specId;
         casterSession = session;
         nextBasicPattern = 0;
-        executor.TryGetCanonicalUnitSkill(casterSpecies, 0, out basicSkill);
-        executor.TryGetCanonicalUnitSkill(casterSpecies, 1, out activeSkill);
+#if UNITY_EDITOR
+        var draft = battleAuthority.CombatDraft;
+        if (draft != null && draft.Id == casterSpecies && battleAuthority.IsBalanceShowroomFreeSession)
+        {
+            basicSkill = draft.Basic;
+            activeSkill = draft.Active;
+        }
+        else
+#endif
+        {
+            executor.TryGetCanonicalUnitSkill(casterSpecies, 0, out basicSkill);
+            executor.TryGetCanonicalUnitSkill(casterSpecies, 1, out activeSkill);
+        }
         specialCooldown = activeSkill == null ? default
             : TickTimer.CreateFromSeconds(battleAuthority.Runner, activeSkill.Skill.CooldownSeconds);
         nextSpecialSearch = 0;
