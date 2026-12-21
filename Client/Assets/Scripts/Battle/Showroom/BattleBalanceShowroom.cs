@@ -55,6 +55,7 @@ namespace MyDefense.Battle.Showroom
         private bool _refreshBadges;
         private readonly List<MonsterStat> _expiredObservers = new();
         private BattleMonsterArtCatalog _monsterArt;
+        private BattleUnitArtCatalog _unitArt;
         private BattleBalanceShowroomMetrics _metrics;
         private ShowroomMetricsExport _baseline;
         private AlienRows _aliens;
@@ -108,6 +109,7 @@ namespace MyDefense.Battle.Showroom
                 if (!loaded.IsValid) throw new InvalidOperationException(string.Join("\n", loaded.Errors));
                 _canonical = loaded.Bundle;
                 _profiles = UnitPresentationRegistry.Load();
+                _unitArt = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
                 _monsterArt = Resources.Load<BattleMonsterArtCatalog>(BattleMonsterArtCatalog.ResourcePath);
                 if (_monsterArt == null || !_monsterArt.Available)
                     Debug.LogWarning("몬스터 외형 카탈로그가 없어 기본 모델로 표시합니다.");
@@ -754,6 +756,12 @@ namespace MyDefense.Battle.Showroom
             _metrics?.RegisterShot(projectile.RuntimeProjectileId, tune.generation, UnitLabel(player, tune), _measuring);
             var unit = _board.UnitAt(player, slot); var art = unit == null ? null : EnsureArtwork(unit.gameObject);
             if (art == null || !art.enabled) return;
+            if (art.IsFrontOnly)
+            {
+                // Front-only units use the original projectile, never a borrowed animated kit.
+                art.PlayFrontAttack(projectile);
+                return;
+            }
             var shot = art.CaptureShot(projectile); _paintedShots[projectile.RuntimeProjectileId] = shot;
             (projectile.GetComponent<BattlePaintedProjectileView>() ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>()).Configure(projectile, art, shot);
         }
@@ -781,7 +789,7 @@ namespace MyDefense.Battle.Showroom
                 {
                     var drag = unit.GetComponent<FusionKidnapUnitDrag>();
                     if (drag != null) drag.enabled = CommandsAllowed && !GrowthTrialActive;
-                    // Resolve only registered profiles. Missing art remains the real Battle fallback; never alias species.
+                    // Prefer registered profiles, then the explicit preview or the species' own Battle art.
                     var art = EnsureArtwork(unit);
                     var grade = unit.transform.Find("GradeLabel");
                     if (grade != null) grade.gameObject.SetActive(art == null || !art.IsArtworkActive);
@@ -813,14 +821,23 @@ namespace MyDefense.Battle.Showroom
                 return art;
             }
             var visual = (BattleUnitVisual)_settings.previewVisual;
-            if (_settings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(data.specId, out visual))
-            { if (art != null) Destroy(art); return null; }
-            var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
-            if (catalog == null) return null;
+            bool front = _settings.previewVisual < 0 && BattleRosterArt.UsesFront(data.specId);
+            if (_unitArt == null || (!front && _settings.previewVisual < 0
+                && !BattleUnitArtCatalog.TryGetCanonicalVisual(data.specId, out visual)))
+            {
+                if (art != null) art.ReleaseArtwork();
+                return null;
+            }
             if (art == null) art = unit.AddComponent<BattleUnitArtView>();
-            if ((!art.IsArtworkActive || art.Profile != null || art.Visual != visual || art.BoundSpecId != data.specId)
-                && art.Configure(catalog, visual, false))
-                CacheUnitPictures(unit.transform);
+            if (art.IsArtworkActive && art.Profile == null && art.BoundSpecId == data.specId
+                && art.IsFrontOnly == front && (front || art.Visual == visual)) return art;
+            bool configured = front ? art.ConfigureFront(_unitArt, data.specId) : art.Configure(_unitArt, visual, false);
+            if (!configured)
+            {
+                art.ReleaseArtwork();
+                return null;
+            }
+            CacheUnitPictures(unit.transform);
             return art;
         }
         private async Task StopSession()

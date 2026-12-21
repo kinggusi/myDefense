@@ -66,7 +66,11 @@ namespace MyDefense.Battle.Runtime
 
     public sealed class DailyBattleExecutionPlan
     {
-        public DailyBattleSessionContext SessionContext { get; }
+        private readonly DailyBattleSessionContext _sessionContext;
+
+        // The Shared DTO remains mutable; the validated plan must not expose or
+        // retain a caller-owned reference that can change terminal result identity.
+        public DailyBattleSessionContext SessionContext => CopySessionContext(_sessionContext);
         public DailyBattleSessionTrust Trust { get; }
         public int TimeLimitSeconds { get; }
         public IReadOnlyList<DailyBattleWavePlan> Waves { get; }
@@ -77,10 +81,25 @@ namespace MyDefense.Battle.Runtime
             int timeLimitSeconds,
             IEnumerable<DailyBattleWavePlan> waves)
         {
-            SessionContext = sessionContext;
+            _sessionContext = CopySessionContext(sessionContext);
             Trust = trust;
             TimeLimitSeconds = timeLimitSeconds;
             Waves = Array.AsReadOnly(new List<DailyBattleWavePlan>(waves).ToArray());
+        }
+
+        private static DailyBattleSessionContext CopySessionContext(DailyBattleSessionContext source)
+        {
+            return new DailyBattleSessionContext
+            {
+                schemaVersion = source.schemaVersion,
+                runId = source.runId,
+                battleSessionId = source.battleSessionId,
+                contentType = source.contentType,
+                stage = source.stage,
+                mapId = source.mapId,
+                balanceVersion = source.balanceVersion,
+                contentHash = source.contentHash
+            };
         }
 
         public bool TryGetWaveAfter(int completedWave, out DailyBattleWavePlan wave)

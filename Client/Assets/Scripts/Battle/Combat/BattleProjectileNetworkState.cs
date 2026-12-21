@@ -459,11 +459,8 @@ namespace MyDefense.Battle.Combat
                 if (!IsEligibleLivingTarget(nearby, nearbyDamageable)
                     || !_hitTargets.Add(nearby.Object.Id))
                     continue;
-                DamagePayload splash = primaryPayload;
-                splash.TargetRuntimeId = nearby.RuntimeMonsterId;
-                splash.Amount = Damage * SplashDamageMultiplier;
-                splash.ObservationKind = DamageObservationKind.Splash;
-                nearbyDamageable.ApplyDamage(splash);
+                ApplySplashDamageToTarget(nearbyDamageable, nearby.RuntimeMonsterId,
+                    primaryPayload, Damage, SplashDamageMultiplier);
             }
         }
 
@@ -523,6 +520,18 @@ namespace MyDefense.Battle.Combat
             }
         }
 #endif
+
+        private static DamagePayload ApplySplashDamageToTarget(
+            IDamageable target, ulong targetRuntimeId, DamagePayload primaryPayload,
+            float damage, float splashDamageMultiplier)
+        {
+            DamagePayload splash = primaryPayload;
+            splash.TargetRuntimeId = targetRuntimeId;
+            splash.Amount = damage * splashDamageMultiplier;
+            splash.ObservationKind = DamageObservationKind.Splash;
+            target.ApplyDamage(splash);
+            return splash;
+        }
 
         private void AwardMutationHitGold()
         {

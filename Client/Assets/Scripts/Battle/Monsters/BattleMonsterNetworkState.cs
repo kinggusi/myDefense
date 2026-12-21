@@ -106,18 +106,15 @@ namespace MyDefense.Battle
         private void ApplyDueDotTick()
         {
             _monsterStat ??= GetComponent<MonsterStat>();
-            _monsterStat?.ApplyDamage(new DamagePayload
+            if (_monsterStat != null)
             {
-                BattleSessionId = BattleSessionId.ToString(),
+                ulong sourceProjectileId = 0;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                RuntimeProjectileId = _mutationDotProjectileId,
+                sourceProjectileId = _mutationDotProjectileId;
 #endif
-                TargetRuntimeId = RuntimeMonsterId,
-                AttackerId = MutationDotAttackerId,
-                Amount = MutationDotDamage,
-                ObservationKind = DamageObservationKind.DamageOverTime,
-                ActiveMutationType = MutationDotType.ToString()
-            });
+                ApplyDotDamage(_monsterStat, BattleSessionId.ToString(), RuntimeMonsterId,
+                    MutationDotAttackerId, MutationDotDamage, MutationDotType.ToString(), sourceProjectileId);
+            }
 
             bool targetDied = IsDead || _monsterStat == null || _monsterStat.IsDead;
             DotTickPlan tickPlan = ResolveDotTickAfterDamage(targetDied, MutationDotTicksRemaining);
@@ -134,6 +131,24 @@ namespace MyDefense.Battle
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!tickPlan.ScheduleTimer) _mutationDotProjectileId = 0;
 #endif
+        }
+
+        private static DamagePayload ApplyDotDamage(
+            MonsterStat target, string battleSessionId, ulong targetRuntimeId,
+            long attackerId, float damage, string mutationType, ulong sourceProjectileId)
+        {
+            var payload = new DamagePayload
+            {
+                BattleSessionId = battleSessionId,
+                RuntimeProjectileId = sourceProjectileId,
+                TargetRuntimeId = targetRuntimeId,
+                AttackerId = attackerId,
+                Amount = damage,
+                ObservationKind = DamageObservationKind.DamageOverTime,
+                ActiveMutationType = mutationType
+            };
+            target.ApplyDamage(payload);
+            return payload;
         }
 
         public void ApplyMutationEffect(

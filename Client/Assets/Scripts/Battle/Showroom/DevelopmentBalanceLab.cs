@@ -486,10 +486,13 @@ namespace MyDefense.Battle.Showroom
             else
             {
                 var visual = (BattleUnitVisual)_runningSettings.previewVisual;
-                if (_runningSettings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(_runningSettings.alienId, out visual)) return;
                 var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+                bool front = _runningSettings.previewVisual < 0 && BattleRosterArt.UsesFront(_runningSettings.alienId);
+                if (!front && _runningSettings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(_runningSettings.alienId, out visual)) return;
                 view = unit.AddComponent<BattleUnitArtView>();
-                if (!view.Configure(catalog, visual, _runningSettings.darkBold)) throw new InvalidOperationException("선택한 유닛 외형이 없습니다.");
+                bool configured = front ? view.ConfigureFront(catalog, _runningSettings.alienId)
+                    : view.Configure(catalog, visual, _runningSettings.darkBold);
+                if (!configured) throw new InvalidOperationException("선택한 유닛 외형이 없습니다.");
             }
             if (view != null) _art.Add(attacker, view);
         }
@@ -499,6 +502,11 @@ namespace MyDefense.Battle.Showroom
             _measurement.Shot(projectile.BattleSessionId.ToString(), projectile.AttackerServerId);
             if (_art.TryGetValue(projectile.AttackerServerId, out BattleUnitArtView view) && view != null)
             {
+                if (view.IsFrontOnly)
+                {
+                    view.PlayFrontAttack(projectile);
+                    return;
+                }
                 var painted = projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
                 var shot = view.CaptureShot(projectile);
                 _shots[projectile.RuntimeProjectileId] = shot;

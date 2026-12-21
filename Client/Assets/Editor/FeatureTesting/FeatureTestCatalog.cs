@@ -171,7 +171,7 @@ namespace MyDefenseGame.Editor.FeatureTesting
                 Case("P2-2-3", "변이 연구소 S1~S5 Solo Daily", "kinggusi", "Assets/Scenes/Battle.unity", FeatureTestType.FusionSolo,
                     "Development Build; local Spring; scripts/Start-P22Daily.ps1 -Content MUT -Stage 1 (S1~S5); 서버 Attack Snapshot GET와 빌드 manifest 일치",
                     "기존 창 종료 후 런처 재실행: 고유 P22-MUT-S{1..5} Session, dev-daily Host 1개; Result POST 없음",
-                    "DailyCultivationBattleTests;DailyBattleContentTests;FeatureTestCatalogTests",
+                    "DailyCultivationBattleTests;DailyBattleContentTests;BattleShowroomCombatPlaySmokeTests.GiantSplash_;FeatureTestCatalogTests",
                     "Player 1 공격속도·공격력 감소 및 Wave 전환 복원; TOXIC·GIANT 파생 피해; 최종 Boss Player 1 Lane·처치; 3~7 Wave·120~240초; Player 2 비활성; 실패·재실행; 최종 Profile 비주얼",
                     "docs/test-reports/P2-2-3.md")
             });

@@ -42,6 +42,16 @@
 
 > 실제 전투 밸런스 쇼룸·출시 안정성 보완(2026-11-29): 사용자 지정으로 상/하 실제 보드·명령·실제 피해 경로를 사용하는 `P0-11-SHOWROOM-BALANCE-V2`를 추가했다. FREE 양쪽 배치로 실제 Wave2 진행, FREE/RULES 새 세션 초기화, 전 등급 Injector 즉시 적용·DNA Merge 계승 및 RUNNING 전용 Kidnap을 API 스모크로 확인했다. 집중 Unity **56/56**, UI **173/173**, 서버 전체 **602/602 PASS**, 독립 코드 리뷰 필수 수정 0. 클랜 입력 잠김·강화/퀘스트 응답 검증과 실패 복구·계정 전환·정산 경합 재시도 검증도 보완했다. MCP PlayMode 결과 콜백 유실은 별도 미확정으로 기록하며 직접 assert 코루틴 결과와 구분한다. 실사용 드래그/원격 RPC·모바일 안전 영역/터치·최종 사람 인수 및 기존 운영 인증/매칭 유예는 남아 **부분 완료**다. 이번 변경 커밋·푸시 없음. [쇼룸 결과](test-reports/P0-11-SHOWROOM-BALANCE-V2.md) · [출시 준비 감사](test-reports/RELEASE-READINESS-2026-11-29.md).
 
+> 2026-12-21 Battle 개인 브랜치에서 40종 외형을 연결했다. 노말부터 레전더리까지 등급별 7종, 신화 12종으로 퍼펫티어 두 안을 포함한다. 개발용 두 창에서 48칸의 ID·등급 일치와 W079 클리어를 확인했다. 별도 198마리 부하 시험에서 승인 명중 706건의 연출 기록이 일치했다. 401.68ms 정지는 이번에 재현되지 않았다. 다음은 기기별 아트 인수와 모바일 GPU 비용 확인, 36종의 방향별 동작, 신화 33~40의 명칭·스킬·해금 협의다. [도감](test-reports/BATTLE-ROSTER-40.html) · [검증 기록](test-reports/BATTLE-ROSTER-40-20261221.md)
+
+> 2026-12-21 Battle W079 그래픽 두 창 3회 클리어. 250ms 이상 정지는 Host 1회, Client 0회였다. Host 최장 401.68ms 중 화면 전환 대기·시간 갱신 279.29ms, Fusion 갱신·표시 2.28ms로 확인했다. 다음은 측정 구간 밖의 지연과 메인 스레드 대기를 객체 반환 시점과 대조하는 작업이다. 원인 확정, 198마리 명중 연출 재검증 및 사람 인수는 대기한다. [W079 지연 분석](test-reports/BATTLE-WINDOW-TIMING-20261221.md)
+
+> 2026-12-20 Battle 그래픽 두 창에서 해왕성 W079를 두 번 클리어했다. 캡처 없이도 250ms 이상 간격이 Host 15회, Client 9회 관측됐다. 개인 브랜치에서 실측 도구를 추가했다. 다음은 PC 부하를 구분한 반복 측정과 Unity 렌더 대기·Fusion 처리 분리다. 수동 조작 및 두 담당자 인수는 대기한다. [그래픽 두 창 검증](test-reports/BATTLE-WINDOW-W079-20261220.md)
+
+> 2026-12-20 Battle 개인 브랜치의 W079 추가 검증에서 Client의 원격 프리팹 갱신 중 긴 정지를 확인했다. 개발 빌드에 Fusion Release DLL을 사용한 두 방에서 최장 제거 프레임이 줄었다. 네 방의 명중 2,902건은 양쪽 모두 일치했다. 과부하 시 연출 누락과 15 FPS 유지 문제는 남아 있다. 다음은 같은 빌드로 PC 부하를 분리해 일반 틱·렌더링 및 실제 화면을 검증하는 작업이다. [Fusion 단계별 비교](test-reports/BATTLE-FUSION-PHASES-20261220.md)
+
+> 2026-12-20 Battle 개인 브랜치에서 W001~019 양쪽 프레임과 W079 대량 제거 비용을 측정했다. 병합본 기준 두 방에서 명중 1,435건이 양쪽에 일치했고 Client 최장 제거 프레임은 461~481ms였다. 다음은 같은 프레임에서 Fusion 재시뮬레이션과 메시지 처리 시간을 구분하는 작업이다. [프레임 및 명중 검증 결과](test-reports/BATTLE-FRAME-COSTS-20261220.md)
+
 > 2026-12-08 Battle 개인 브랜치에서 제거 직후 명중 위치와 같은 Lane의 포탈 역순 재생을 수정했다. 해왕성 W080을 두 번 완주했고 몬스터 HP와 서버 정산 재시도가 일치했다. 저프레임 조건의 목표 FPS 미달과 몬스터 일괄 제거 중 Client 명중 연출 지연은 남아 있다. 다음은 Fusion 적용·외형 정리·검증 로그 비용을 같은 프레임에서 나눠 측정하는 작업이다. [야간 결과와 후속 작업](test-reports/BATTLE-NIGHT-20261208.md) · [명중·재접속 재현 절차](test-reports/BATTLE-HIT-DELIVERY-20261208.md)
 
 > 2026-12-06 Battle 개인 브랜치에서 P0-4-6 관전 카메라·입력과 P0-8 근거리 투사체의 Client 타격 표시를 수정했다. P0-7-8 신화 선택 중 재료의 공격 잠금과 P0-6·P0-9 보스 도중 재접속도 실제 두 프로세스로 확인했다. 자동 검증 조건과 남은 인수 항목은 [관전·공격 연출과 전투 종료 검증](test-reports/BATTLE-SPECTATOR-COMBAT-20261206.md)에 기록한다.
@@ -562,10 +572,10 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P2-1-1 | jjangash | 완료 | 행성 Stage 해금·입장·보상 서버 구현 |
 | P2-1-2 | kinggusi | 검증 대기 | 단일 `Battle.unity`의 `PlanetContentProfile + 환경 Prefab` 기반 행성 Presentation 구현 — P2-1-1 local/dev 입장·roster `mapId` 연결 호환 및 자동검증 PASS, Shared Snapshot `mapId`·production Adapter·jjangash 사람 비주얼 검증 대기 |
 | P2-2-1 | jjangash | 완료 | 일일 콘텐츠 횟수·초기화·보상 서버 구현 |
-| P2-2-2 | kinggusi | 부분 완료 | 배양 구역 5 Stage solo Battle·canonical 실행·P1 환경 구현. 전체 EditMode 573/573, S1~S5 서버 Snapshot·정상 Kidnap·Fixture 기능 완주 확인. S5 최초 NONE 구성 timeout FAIL 및 GIANT 추가 재실행 PASS 별도 기록. 정상 구성 난이도·사람 검증·trusted Daily Result Adapter E2E 대기. `docs/test-reports/P2-2-2.md` |
-| P2-2-3 | kinggusi | 부분 완료 | 변이 연구소 5 Stage·상태 이상·P1 Lane 최종 Boss·환경 구현. 전체 EditMode 573/573, S1~S5 Fixture 최종 Boss/완주 smoke, S2~S5 실제 UnitAttack 소비 수치·종료 복원 PASS. 실제 DoT/Splash 피해량·정상 구성 난이도·사람 검증·trusted Daily Result E2E 대기. `docs/test-reports/P2-2-3.md` |
+| P2-2-2 | kinggusi | 부분 완료 | 배양 구역 5 Stage와 Daily 문맥 보호. 11월 개발용 Gold로 일반 Kidnap S1~S5 완주, CLEARED·FAILED 후 반복 요청에도 Gold·횟수·보드 불변 확인. 9월 S5 NONE 시간 초과와 GIANT 추가 완주는 별도 기록. 정상 시작 재화 난이도·사람 검증·trusted Daily Result E2E 대기. [검증 기록](test-reports/P2-2-2.md) |
+| P2-2-3 | kinggusi | 부분 완료 | 변이 연구소 S1~S5 일반 Kidnap 완주·P1 Lane Boss·상태 복원 확인. 9월 S5 TOXIC 113 Tick·GIANT 49 Splash HP 대조, 11월 S4~5 재검증. 다중 Collider·사망·치명 적중은 Fusion Single로 검사. 일반 재화 난이도·사람 검증·실기기 성능·trusted Daily Result E2E 대기. [검증 기록](test-reports/P2-2-3.md) |
 | P2-3-1 | jjangash | 검증 대기 | Settlement 기반 Quest 사실 장부, KST 일일·주간 진행/초기화, 개별·활동도 보상 멱등 수령 API, 메인 로비 Quest UI 구현 — 사용자 UI 수동 검증 대기 |
-| P2-3-2 | kinggusi | 부분 완료 | Battle Quest 진행 이벤트 제공 |
+| P2-3-2 | kinggusi | 부분 완료 | 미완료 Wave Spawn·Kill 장부와 로컬 2인 FAILED 정산·재전송 확인. 11월 8일 `54e3ee7` 서버 회귀 72/72 통과. Quest 처리기 연결·멱등성·개발 및 검증 세션 제외 확인. P1-5-7 이후 운영 인증·매칭과 Quest E2E 대기. [검증 기록](test-reports/P2-3-2-BATTLE-SETTLEMENT-LEDGER.md) |
 | P2-3-3 | jjangash | 검증 대기 | 영구 Achievement 27종, 단계형 누적 진행·멱등 보상 API, Quest 화면 업적 탭 구현 — 사용자 UI 수동 검증 대기 |
 | P2-4-1 | jjangash | 정책 선행 | 무한 Wave 시즌·랭킹·구간 보상 서버 구현 |
 | P2-4-2 | kinggusi | 정책 선행 | 무한 Wave 전투 모드 구현 |
@@ -622,7 +632,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 
 1. 승인된 클랜 정책·서버 1차(P3-1-1/2)는 완료했고 **P3-1-3 UI는 부분 완료**다. 확장 후 서버552/552·Balance84/84·클랜UI49/49 및 독립 코드 리뷰를 통과했다. 최종 전체Unity805 중804 PASS/기존Battle hash1 FAIL이다. 실제HTTP 생성/신청/승인/한줄설정/일반멤버 권한은 확인했다. 다음 게이트는 역할변경·위임·추방·탈퇴·해산 등 실제HTTP 잔여/실사용 드래그/최종 사람 인수다. 자동drag 입력이 held 이동을 전달하지 못함을 확인했으며 서버·자동 테스트 완료를 UI 인수 완료로 간주하지 않는다.
 2. 상점 1차는 `deb00df` 커밋·푸시 후 잔여 검증을 유지한다. P2-7-2·3 튜토리얼 User/System 1차는 당시 서버511/511·Balance84/84·Unity24/24 통과, 실제 로비 시작/닫기/Play 재시작 복구를 확인했다. Battle 연습 Adapter·완주 E2E·최종 사람 인수는 남긴다. 상점 자동 검증과 최종 사람 인수도 구분한다.
-3. Unity 전체 검증의 `BattleCanonicalBalanceTests` 고정 Balance hash 실패는 Battle 담당 인계/승인 대상으로 유지한다. 이번 클랜 서버 작업에서 재검증하지 않았으며 테스트 제외·데이터 롤백·User/System의 무단 수정으로 우회하지 않는다.
+3. 클랜 회귀 당시 `BattleCanonicalBalanceTests`의 고정 Balance hash 검사가 실패했다. 11월 8일 Battle 검증용 작업 폴더에서 현행 bundle을 대조해 Unity 879건 통과를 확인했다. 통합 브랜치의 후속 조치는 위 11월 11일 Battle canonical hash 기록을 따른다.
 4. 새로 발견한 화면 오류나 계획과 다른 동작은 사용자에게 보고하고 수정 승인을 받은 뒤 재검증한다. 클랜 출석·기부·채팅·Boss·상점·시즌 및 상점 후속 광고 SDK·스킨·패스·현금 상품은 이번 완료 범위에 포함하지 않는다.
 5. P1-5-7 잔여 운영 구현은 실오픈 준비 시점에 재개하며, 공개 서비스 전에 외부 로그인·모바일 보안 저장·trusted matchmaking/Photon identity·운영 E2E 게이트를 완료한다. 유예 기간에도 production Adapter 미구성 시 거부하는 경계는 유지한다.
 

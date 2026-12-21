@@ -418,6 +418,56 @@ namespace MyDefenseGame.Editor.Tests
             Assert.AreEqual("CANONICAL",v.ExportSnapshot().wavePlanVersion);
         }
 
+        [UnityTest] public IEnumerator RosterAndRegisteredArtSurviveManualPreviewRoundTrip()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            var field = typeof(BattleBalanceShowroom).GetField("_profiles", BindingFlags.NonPublic | BindingFlags.Instance);
+            var original = field.GetValue(v);
+            var profile = ScriptableObject.CreateInstance<UnitPresentationProfile>();
+            try
+            {
+                profile.alienSpecId = 22;
+                profile.registeredGrade = "NORMAL";
+                profile.presentationKey = "showroom-preview-test";
+                profile.fallbackCatalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+                profile.body = profile.fallbackCatalog.Unit(BattleUnitVisual.Diad);
+                profile.useCustomBody = true;
+                field.SetValue(v, new UnitPresentationRegistry(new[] { profile }));
+                int[] ids = { 22, 23, 29, 40 };
+                v.Settings.spawnPlayer = 1;
+                for (int slot = 0; slot < ids.Length; slot++)
+                {
+                    v.Settings.spawnId = ids[slot];
+                    v.Select(1, slot);
+                    Assert.True(v.SpawnUnit(), v.Status);
+                }
+                // The Diad enum value is also the default of a front-only view.
+                foreach (int preview in new[] { -1, (int)BattleUnitVisual.Diad, -1 })
+                {
+                    v.Settings.previewVisual = preview;
+                    for (int frame = 0; frame < 12; frame++) yield return null;
+                    for (int slot = 0; slot < ids.Length; slot++)
+                    {
+                        var unit = v.Board.UnitAt(1, slot);
+                        var view = unit.GetComponents<BattleUnitArtView>().Single();
+                        Assert.True(view.IsArtworkActive);
+                        Assert.AreEqual(ids[slot], view.BoundSpecId);
+                        Assert.AreSame(slot == 0 ? profile : null, view.Profile);
+                        Assert.AreEqual(slot != 0 && preview < 0 && BattleRosterArt.UsesFront(ids[slot]), view.IsFrontOnly);
+                        Assert.AreEqual(ids[slot], v.Authority.GetBoardAlienId(1, slot));
+                    }
+                }
+            }
+            finally
+            {
+                field.SetValue(v, original);
+                Object.Destroy(profile);
+            }
+        }
+
         [UnityTest] public IEnumerator ActualBoardMutationMergeMetricsAndTerminalKidnapStayConsistent()
         {
             var v = Object.FindFirstObjectByType<BattleBalanceShowroom>(); Assert.NotNull(v);

@@ -141,7 +141,8 @@ namespace MyDefense.Battle.Presentation
                 if (shell != null) shell.Hide();
                 return bound;
             }
-            if (!TryGetVisual(unit.specId, out BattleUnitVisual kind))
+            bool animated = TryGetVisual(unit.specId, out BattleUnitVisual kind);
+            if (!animated && !BattleRosterArt.UsesFront(unit.specId))
             {
                 if (_views.Remove(unit, out BattleUnitArtView old) && old != null)
                 {
@@ -169,9 +170,24 @@ namespace MyDefense.Battle.Presentation
             }
             if (shell != null) shell.Hide();
             if (_catalog == null) return null;
+            if (!animated)
+            {
+                if (!_views.TryGetValue(unit, out var front) || front == null || !front.enabled)
+                {
+                    // Reuse the view released by a previous profile or development override.
+                    front = bound != null ? bound : unit.gameObject.AddComponent<BattleUnitArtView>();
+                    front.enabled = true;
+                    _views[unit] = front;
+                }
+                if (front.IsFrontOnly && front.BoundSpecId == unit.specId) return front;
+                if (front.ConfigureFront(_catalog, unit.specId)) return front;
+                front.ReleaseArtwork();
+                _error = "Missing roster art for Alien " + unit.specId;
+                return null;
+            }
             if (_views.TryGetValue(unit, out BattleUnitArtView current) && current != null && current.enabled)
             {
-                if ((current.Visual != kind || current.BoundSpecId != unit.specId || current.DarkBold != _darkBold)
+                if ((current.IsFrontOnly || current.Visual != kind || current.BoundSpecId != unit.specId || current.DarkBold != _darkBold)
                     && !current.Configure(_catalog, kind, _darkBold))
                 { _error = "Artwork unavailable for merged unit: " + kind; return null; }
                 return current;
@@ -192,7 +208,8 @@ namespace MyDefense.Battle.Presentation
         private void ObserveSpawn(BattleProjectileNetworkState projectile)
         {
             if (projectile == null || FusionKidnapBoardView.Active == null) return;
-            if (projectile.AttackerAlienSpecId > 0 && !TryGetVisual(projectile.AttackerAlienSpecId, out _)) return;
+            if (projectile.AttackerAlienSpecId > 0 && !TryGetVisual(projectile.AttackerAlienSpecId, out _)
+                && !BattleRosterArt.UsesFront(projectile.AttackerAlienSpecId)) return;
             if (projectile.gameObject.scene != gameObject.scene) return;
             if (!TryObserveSpawn(projectile) && !_pendingProjectiles.Contains(projectile))
                 _pendingProjectiles.Add(projectile);
@@ -217,10 +234,15 @@ namespace MyDefense.Battle.Presentation
             // The first real shot can precede the periodic board scan.
             var data = unit.GetComponent<UnitData>();
             if (data == null || (projectile.AttackerAlienSpecId > 0 && projectile.AttackerAlienSpecId != data.specId)
-                || !TryGetVisual(data.specId, out _)) return true;
+                || (!TryGetVisual(data.specId, out _) && !BattleRosterArt.UsesFront(data.specId))) return true;
             BattleUnitArtView art = EnsureView(data);
             if (art == null || !art.enabled) return false;
             if (art.Profile != null) return true; // Registered projectile presentation belongs to the board.
+            if (art.IsFrontOnly)
+            {
+                art.PlayFrontAttack(projectile);
+                return true;
+            }
             BattleUnitArtShot shot = art.CaptureShot(projectile);
             var painted = projectile.GetComponent<BattlePaintedProjectileView>()
                 ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
@@ -240,6 +262,7 @@ namespace MyDefense.Battle.Presentation
             if (!_shots.TryGetValue(projectileId, out ShotArt shot))
             {
                 if (_board != null && _board.HasRegisteredShot(projectileId)) return;
+                if (BattleRosterArt.UsesFront(species) && !TryGetVisual(species, out _)) return;
                 // A short-lived shot may never spawn on this peer. Its authority stamp can identify
                 // the impact without binding to a slot that has since been emptied or swapped.
                 if (!FusionKidnapBoardView.TryDecodeUnitServerId(attackerId, out _, out _)
