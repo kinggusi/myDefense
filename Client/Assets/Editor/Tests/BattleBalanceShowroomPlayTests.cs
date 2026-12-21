@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using MyDefense.Battle;
 using MyDefense.Battle.Balance.Canonical;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Presentation;
 using MyDefense.Battle.Runtime;
 using MyDefense.Battle.Showroom;
@@ -33,6 +34,217 @@ namespace MyDefenseGame.Editor.Tests
         }
         private static AlienAttackSnapshot Snapshot(UnitAttack unit)
             => (AlienAttackSnapshot)typeof(UnitAttack).GetField("attackSnapshot", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(unit);
+
+        [UnityTest] public IEnumerator RecipeFxCanBeHiddenWithoutSuppressingSpecialDamage()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            Assert.True(v.Authority.Executor.TryGetCanonicalUnitSkill(1, 0, out var basic));
+            var recipe = new ShowroomSkillRecipe { damageMultiplier = 2, cooldown = 1.5f, range = 10,
+                freeze = true, freezeSeconds = .65f, splash = true, splashRadius = 2, splashMultiplier = .5f };
+            Assert.True(v.TryApplyUnitDraft(1, 100, 1, .1f, basic, null, out var error, recipe), error);
+            v.Settings.stationary = true; v.Settings.monsterCount = 2;
+            v.Settings.spawnInterval = 0; v.Settings.monsterHp = 10000;
+            for (int cast = 1; cast <= 2; cast++)
+            {
+                v.SkillFxVisible = cast == 2;
+                if (cast == 1) v.SpawnEnemies();
+                end = Time.realtimeSinceStartupAsDouble + 8;
+                while (v.Metrics.Damage < cast * 300 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                yield return null;
+                Assert.AreEqual(cast * 300, v.Metrics.Damage);
+                Assert.AreEqual(cast - 1, v.SkillFxCounts.impacts);
+                Assert.AreEqual(cast - 1, v.SkillFxCounts.frozen);
+                Assert.Zero(v.SkillFxCounts.arcs);
+            }
+            Assert.True(v.RemoveSelected());
+            while (v.SkillFxCounts.lines > 0 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.Zero(v.SkillFxCounts.lines);
+            v.ClearEnemies();
+            Assert.Zero(v.AliveCount);
+        }
+
+        [UnityTest] public IEnumerator RecipeFiresDistinctShotsWithBoundedChainAndStatusEffects()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            string previousKey = null;
+            foreach (bool splash in new[] { false, true })
+            {
+                Assert.True(v.Authority.Executor.TryGetCanonicalUnitSkill(1, 0, out var basic));
+                var recipe = new ShowroomSkillRecipe
+                {
+                    damageMultiplier = 2, cooldown = 2, range = 10, targets = 2,
+                    poison = true, poisonTicks = 2, poisonInterval = .15f, poisonMultiplier = .1f,
+                    freeze = true, freezeSeconds = 3, slowPercent = 60,
+                    chain = true, chainJumps = 2, chainMultiplier = .5f, chainRadius = 4,
+                    splash = splash, splashRadius = 3, splashMultiplier = .25f
+                };
+                // Only the special can reach the stationary cluster. Check each projectile separately.
+                Assert.True(v.TryApplyUnitDraft(1, 100, 1, .1f, basic, null, out var reason, recipe), reason);
+                Assert.True(v.SkillFxVisible);
+                recipe.targets = 1;
+                Assert.AreEqual(2, v.ExportSnapshot().customSkill.targets);
+                v.Settings.stationary = true; v.Settings.monsterCount = 4;
+                v.Settings.spawnInterval = 0; v.Settings.monsterHp = 10000;
+                v.SpawnEnemies();
+                end = Time.realtimeSinceStartupAsDouble + 10;
+                while (v.AliveCount < 4 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                var monsters = Object.FindObjectsByType<BattleMonsterNetworkState>(FindObjectsSortMode.None)
+                    .Where(m => m.Object != null && m.Object.IsValid && m.Runner == v.Authority.Runner).ToArray();
+                Assert.AreEqual(4, monsters.Length);
+                var hits = new System.Collections.Generic.List<DamagePayload>();
+                foreach (var monster in monsters)
+                    monster.GetComponent<MonsterStat>().DevelopmentDamageApplied += observation => hits.Add(observation.Payload);
+                int arcs = 0, poisoned = 0, impactsSeen = 0;
+                while (v.Metrics.DotDamage < 80 && Time.realtimeSinceStartupAsDouble < end)
+                {
+                    yield return null;
+                    var fx = v.SkillFxCounts;
+                    arcs = Mathf.Max(arcs, fx.arcs);
+                    impactsSeen = Mathf.Max(impactsSeen, fx.impacts);
+                    poisoned = Mathf.Max(poisoned, fx.poisoned);
+                }
+                Assert.AreEqual(80, v.Metrics.DotDamage, v.Status);
+                Assert.AreEqual(2, impactsSeen);
+                Assert.AreEqual(2, poisoned);
+                Assert.AreEqual(splash ? 0 : 4, arcs);
+                yield return null;
+                Assert.Zero(v.SkillFxCounts.poisoned);
+                Assert.AreEqual(2, v.SkillFxCounts.frozen);
+                v.SkillFxVisible = false;
+                Assert.Zero(v.SkillFxCounts.lines);
+                Assert.False(v.GetComponentsInChildren<LineRenderer>().Any(l => l.enabled && l.name == "Skill stroke"));
+                v.SkillFxVisible = true;
+                yield return null;
+                Assert.AreEqual(2, v.SkillFxCounts.frozen);
+                Assert.Zero(v.SkillFxCounts.impacts, "재표시해도 과거 명중은 재생하지 않는다.");
+                var result = v.ExportSnapshot();
+                string key = result.units.Single().label.Split("제작-").Last().TrimEnd(']');
+                Assert.AreEqual(8, key.Length);
+                Assert.AreNotEqual(previousKey, key);
+                Assert.That(BattleBalanceShowroomMetrics.Csv(result), Does.Contain("제작-" + key));
+                previousKey = key;
+                Assert.AreEqual(2, monsters.Count(m => Mathf.Abs(m.CurrentMoveSpeedMultiplier - .4f) < .001f));
+                var impacts = hits.Where(p => p.ObservationKind != DamageObservationKind.DamageOverTime).ToArray();
+                Assert.AreEqual(2, impacts.Where(p => p.ObservationKind == DamageObservationKind.Direct)
+                    .Select(p => p.TargetRuntimeId).Distinct().Count());
+                var shots = impacts.GroupBy(p => p.RuntimeProjectileId).ToArray();
+                Assert.AreEqual(2, shots.Length);
+                foreach (var shot in shots)
+                {
+                    Assert.AreEqual(shot.Count(), shot.Select(p => p.TargetRuntimeId).Distinct().Count());
+                    CollectionAssert.AreEquivalent(splash ? new[] { 200f, 50f, 50f, 50f } : new[] { 200f, 100f, 50f },
+                        shot.Select(p => p.Amount).ToArray());
+                }
+                var reset = v.RebuildSession();
+                end = Time.realtimeSinceStartupAsDouble + 20;
+                while (!reset.IsCompleted && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                Assert.True(reset.IsCompletedSuccessfully && v.Free, v.Status);
+                Assert.IsNull(v.ExportSnapshot().customSkill);
+                Assert.False(v.SkillFxVisible);
+                Assert.Zero(v.SkillFxCounts.lines);
+                Assert.IsNull(v.transform.Find("Showroom skill effects"));
+            }
+        }
+
+        [UnityTest] public IEnumerator UnitDraftFiresWithLocalSkillsAndResetsWithSession()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            var executor = v.Authority.Executor;
+            Assert.True(executor.TryGetCanonicalUnitSkill(29, 0, out var basic));
+            Assert.True(executor.TryGetCanonicalUnitSkill(30, 1, out var special));
+            bool Apply() => v.TryApplyUnitDraft(1, 100, 5, 100, basic, special, out _);
+            v.GrowthTrialActive = true; Assert.False(Apply()); v.GrowthTrialActive = false;
+            Assert.False(v.TryApplyUnitDraft(1, 100, 5, 100, special, basic, out _));
+            Assert.True(v.TryApplyUnitDraft(1, 100, 5, 100, basic, special, out string error), error);
+            Assert.False(Apply());
+            Assert.IsNull(v.SaveBoardPreset());
+            Assert.That(v.ExportSnapshot().limitations, Does.Contain("MECHARON_MISSILES"));
+            Assert.True(executor.TryGetCanonicalUnitSkill(1, 0, out var original));
+            Assert.AreEqual("SKILL_BASIC", original.Skill.SkillId);
+            v.Settings.stationary = true; v.Settings.monsterCount = 1; v.Settings.monsterHp = 100;
+            v.SpawnEnemies();
+            end = Time.realtimeSinceStartupAsDouble + 10;
+            while (v.Metrics.Kills == 0 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.AreEqual(1, v.Metrics.Kills, v.Status);
+            Assert.That(BattleBalanceShowroomMetrics.Csv(v.ExportSnapshot()), Does.Contain("DIAD_ALTERNATE / MECHARON_MISSILES"));
+            var attack = v.Board.UnitAt(1, 0).GetComponent<UnitAttack>();
+            Assert.AreEqual(100, Snapshot(attack).Damage);
+            bool specialFired = false;
+            void OnCast(BattleProjectileSpawner source, string session, ulong shot, long attacker, long species,
+                bool isSpecial, byte pattern, int tick)
+            {
+                if (session == v.Metrics.Session && species == 1 && isSpecial) specialFired = true;
+            }
+            BattleProjectileSpawner.PresentationCastAccepted += OnCast;
+            try
+            {
+                v.Settings.monsterHp = 100000;
+                v.SpawnEnemies();
+                end = Time.realtimeSinceStartupAsDouble + special.Skill.CooldownSeconds + 8;
+                while (!specialFired && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                Assert.True(specialFired, "기본 공격만 있던 ID 1에서 특수기 발사 승인 누락");
+            }
+            finally { BattleProjectileSpawner.PresentationCastAccepted -= OnCast; }
+            v.Settings.spawnPlayer = 2;
+            Assert.True(v.SpawnUnit());
+            yield return null;
+            Assert.AreEqual(100, Snapshot(v.Board.UnitAt(2, 0).GetComponent<UnitAttack>()).Damage);
+            var reset = v.RebuildSession();
+            end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!reset.IsCompleted && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(reset.IsCompletedSuccessfully && v.Free, v.Status);
+            Assert.That(v.ExportSnapshot().limitations, Does.Not.Contain("초안"));
+            Assert.True(v.SpawnUnit());
+            yield return null;
+            Assert.False(v.ExportSnapshot().board.Single().manual);
+            Assert.False(Apply());
+        }
+
+        [UnityTest] public IEnumerator ProgressUsesIndependentWalletsAndRejectsInvalidCommands()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double deadline = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.True(v.Free, v.Status);
+            v.Settings.startingGold = BattleWaveStateAuthority.DefaultInitialInGameGold;
+            var task = v.RebuildSession();
+            while (!task.IsCompleted && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.True(task.IsCompletedSuccessfully && v.Free, v.Status);
+            var a = v.Authority;
+            Assert.False(a.TryProgressKidnap(0));
+            Assert.False(a.TryProgressKidnap(3));
+            Assert.False(a.TryProgressMerge(2,0,1));
+            Assert.False(a.TryProgressChoice(2,0));
+            Assert.False(a.TryProgressInjector(1,0,1));
+            Assert.False(a.TryProgressResonance(2,CanonicalResonanceTrack.MYTHIC));
+            for (int player = 1; player <= 2; player++)
+            {
+                Assert.AreEqual(500,a.GetInGameGoldForPlayerSlot(player));
+                for (int slot = 0; slot < 6; slot++)
+                {
+                    Assert.True(a.TryProgressKidnap(player));
+                    Assert.True(a.IsBoardOccupied(player,slot));
+                }
+                Assert.False(a.TryProgressKidnap(player));
+                Assert.False(a.IsBoardOccupied(player,6));
+                Assert.AreEqual(6,a.GetKidnapCount(player));
+                Assert.AreEqual(450,a.GetInGameGoldSpentForPlayerSlot(player));
+                Assert.AreEqual(50,a.GetInGameGoldForPlayerSlot(player));
+            }
+        }
 
         [UnityTest] public IEnumerator EntryOwnershipGuardsLegendaryMaterialsAndRerollCosts()
         {
@@ -158,6 +370,52 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(v.Metrics.Rows.Count, Is.EqualTo(2)); Assert.That(v.Metrics.Damage, Is.Zero);
             }
             finally { File.Delete(path); }
+        }
+
+        [UnityTest] public IEnumerator FreeWavePlansMatchPreviewAndResetBetweenSessions()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free,v.Status);
+            var bundle = CanonicalBalanceLoader.Load(new StreamingAssetsCanonicalBalanceFileSource(),
+                new ExistingMonsterPrefabRuntimeMapping()).Bundle;
+            foreach (bool compact in new[] { false, true })
+            {
+                v.Settings.mapId = "SUN";
+                var rebuild = v.RebuildSession();
+                end = Time.realtimeSinceStartupAsDouble + 20;
+                while (!rebuild.IsCompleted && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                Assert.That(rebuild.Status,Is.EqualTo(TaskStatus.RanToCompletion));
+                Assert.True(v.Free,v.Status);
+                Assert.AreEqual("NONE",v.ExportSnapshot().wavePlanVersion);
+                Assert.True(v.ConfigureWaves(80,compact));
+                v.StartWaves();
+                Assert.True(v.CanonicalWavesStarted,v.Status);
+                Assert.False(v.ConfigureWaves(1,!compact));
+                end = Time.realtimeSinceStartupAsDouble + 8;
+                while (v.AliveCount == 0 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+                v.ResetMeasurement();
+                var snapshot = v.ExportSnapshot();
+                Assert.AreEqual("SUN",snapshot.mapId);
+                Assert.AreEqual(80,snapshot.startingWave);
+                Assert.AreEqual(compact ? "SHORT_V1" : "CANONICAL",snapshot.wavePlanVersion);
+                StringAssert.Contains(snapshot.wavePlanVersion,BattleBalanceShowroomMetrics.Csv(snapshot));
+                Assert.AreEqual(1,snapshot.enemies.Length);
+                Assert.True(ShowroomWavePlan.TryPreview(bundle,"SUN",80,compact,out var preview));
+                Assert.That(snapshot.enemies[0].currentHp,Is.EqualTo(preview.TeamHp).Within(.1f));
+                Assert.AreEqual(preview.BossSeconds,v.Authority.Executor.ActiveBossTimeLimitSeconds);
+            }
+            v.Settings.mapId = "NEPTUNE";
+            var reset = v.RebuildSession();
+            end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!reset.IsCompleted && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.That(reset.Status,Is.EqualTo(TaskStatus.RanToCompletion));
+            Assert.True(v.Free,v.Status);
+            v.StartWaves();
+            Assert.AreEqual(1,v.ExportSnapshot().startingWave);
+            Assert.AreEqual("CANONICAL",v.ExportSnapshot().wavePlanVersion);
         }
 
         [UnityTest] public IEnumerator ActualBoardMutationMergeMetricsAndTerminalKidnapStayConsistent()

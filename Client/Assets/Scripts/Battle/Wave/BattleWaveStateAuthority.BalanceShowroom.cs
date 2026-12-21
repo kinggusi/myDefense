@@ -16,6 +16,11 @@ namespace MyDefense.Battle
         public bool IsBalanceShowroomFreeSession => IsBalanceShowroomSession
             && _executor.RuntimeSession.BattleSessionId.StartsWith("BALANCE-SHOWROOM-FREE-", StringComparison.Ordinal);
 
+#if UNITY_EDITOR
+        // Instance-only: each new Single session creates its own authority.
+        internal Showroom.BattleBalanceShowroom.UnitDraft CombatDraft { get; set; }
+#endif
+
         public bool TryBalanceShowroomSpawn(int player, int slot, long alienId, string mutation, bool injector = false)
         {
             if (!IsBalanceShowroomFreeSession || MatchState != MyDefense.Shared.Contracts.MatchState.RUNNING || player < 1 || player > 2
@@ -57,6 +62,119 @@ namespace MyDefense.Battle
             RPC_MutationApplied(player, -1, slot, active ? mutation : string.Empty);
             return true;
         }
+#if UNITY_EDITOR
+        private bool CanRunProgressTrial(int player) => IsBalanceShowroomFreeSession && CanProcessBoardCommand
+            && Runner.IsRunning && (player == 1 || player == 2)
+            && IsPlayerActionAllowed(player == 1 ? LaneType.Player1Lane : LaneType.Player2Lane);
+
+        public bool TryProgressKidnap(int player)
+        {
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player) || ForceNextInjector) return false;
+            int count = GetKidnapCount(player), gold = GetInGameGoldForPlayerSlot(player);
+            var board = player == 1 ? Player1BoardOccupied : Player2BoardOccupied;
+            int empty = FindFirstEmptyBoardSlot(board);
+            if (empty < 0 || !_executor.TryGetCanonicalSummonCost(count, out int cost) || cost <= 0 || gold < cost) return false;
+            var roster = ResolveLocalLifecycle()?.PlayerRoster;
+            if (roster == null) return false;
+            if (!roster.TryGetByUserIdForSlot(player, out var identity))
+            {
+                // The Single runner has only one real connection. Register a local-only second identity.
+                if (player != 2 || !roster.TryGetByUserIdForSlot(1, out var first)
+                    || first.PlayerRef != Runner.LocalPlayer || first.UserId != "balance-lab-p1") return false;
+                var second = PlayerRef.FromIndex(0);
+                if (second == Runner.LocalPlayer) second = PlayerRef.FromIndex(1);
+                if (roster.TryGet(second, out _) || !roster.TryAdd(second, "balance-lab-p2", out identity)) return false;
+            }
+            if (identity.PlayerSlot != player || identity.UserId != "balance-lab-p" + player) return false;
+            ProcessKidnap(identity.PlayerRef);
+            return GetKidnapCount(player) == count + 1 && IsBoardOccupied(player, empty)
+                && GetInGameGoldForPlayerSlot(player) == gold - cost;
+        }
+
+        public bool TryProgressMerge(int player, int source, int target)
+        {
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player)
+                || !IsValidBoardIndex(source) || !IsValidBoardIndex(target)
+                || !CanMerge(source, target, IsBoardOccupied(player, source), IsBoardOccupied(player, target),
+                    GetBoardAlienId(player, source), GetBoardAlienId(player, target), GetBoardGrade(player, source), GetBoardGrade(player, target))) return false;
+            byte grade = GetBoardGrade(player, source);
+            if (grade == 3 && (GetMythicPool(player)?.Distinct().Count() ?? 0) < 3) return false;
+            ApplyMerge(player, source, target);
+            return !IsBoardOccupied(player, source) && IsBoardOccupied(player, target)
+                && (grade == 3 ? IsMythicChoiceActive(player) : GetBoardGrade(player, target) == grade + 1);
+        }
+
+        public bool TryProgressChoice(int player, int candidateIndex)
+        {
+            if (!CanRunProgressTrial(player) || !IsMythicChoiceActive(player) || candidateIndex < 0 || candidateIndex >= 3) return false;
+            int target = GetMythicChoiceSlot(player);
+            long candidate = GetMythicChoiceCandidate(player, candidateIndex);
+            if (!IsValidBoardIndex(target) || candidate <= 0 || !IsBoardOccupied(player, target) || GetBoardGrade(player, target) != 3) return false;
+            ApplyMythicChoice(player, candidateIndex);
+            return !IsMythicChoiceActive(player) && GetBoardAlienId(player, target) == candidate && GetBoardGrade(player, target) == 4;
+        }
+
+        public bool TryProgressInjector(int player, int source, int target)
+        {
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player) || !IsValidBoardIndex(source) || !IsValidBoardIndex(target)
+                || source == target || !IsBoardOccupied(player, source) || !IsBoardInjector(player, source)
+                || !IsBoardOccupied(player, target) || IsBoardInjector(player, target)) return false;
+            string dna = GetBoardMutationType(player, source);
+            long targetId = GetBoardAlienId(player, target);
+            int gold = GetInGameGoldForPlayerSlot(player);
+            if (targetId <= 0 || string.IsNullOrWhiteSpace(dna)) return false;
+            ApplyUseInjector(player, source, target);
+            return !IsBoardOccupied(player, source) && IsBoardOccupied(player, target)
+                && GetBoardAlienId(player, target) == targetId && GetBoardMutationState(player, target) == MutationStateActive
+                && string.Equals(GetBoardMutationType(player, target), dna, StringComparison.Ordinal)
+                && GetInGameGoldForPlayerSlot(player) == gold;
+        }
+
+        public bool TryProgressResonance(int player, CanonicalResonanceTrack track)
+        {
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player) || !IsSupportedResonanceTrack(track)) return false;
+            int level = GetResonanceLevel(player, track), gold = GetInGameGoldForPlayerSlot(player);
+            if (!_executor.TryGetCanonicalResonanceLevel(track, level + 1, out var balance)
+                || balance == null || balance.RequiredGold <= 0 || gold < balance.RequiredGold) return false;
+            ApplyResonanceUpgrade(player, track);
+            return GetResonanceLevel(player, track) == level + 1 && GetInGameGoldForPlayerSlot(player) == gold - balance.RequiredGold;
+        }
+
+        private bool CanRunGrowthTrial(int player) => IsBalanceShowroomFreeSession
+            && MatchState == MyDefense.Shared.Contracts.MatchState.RUNNING
+            && !_executor.BalanceShowroomWavesStarted && (player == 1 || player == 2);
+
+        // Editor validation only: use the real upgrade path, including its Gold cost.
+        public bool TryTrialResonance(int player, CanonicalResonanceTrack track)
+        {
+            if (!CanRunGrowthTrial(player) || !IsSupportedResonanceTrack(track)) return false;
+            int beforeLevel = GetResonanceLevel(player, track);
+            int beforeGold = GetInGameGoldForPlayerSlot(player);
+            if (!_executor.TryGetCanonicalResonanceLevel(track, beforeLevel + 1, out var balance)
+                || balance == null || balance.RequiredGold <= 0 || beforeGold < balance.RequiredGold) return false;
+            ApplyResonanceUpgrade(player, track);
+            return GetResonanceLevel(player, track) == beforeLevel + 1
+                && GetInGameGoldForPlayerSlot(player) == beforeGold - balance.RequiredGold;
+        }
+
+        // Both local boards can exercise the real consumption/application path before waves start.
+        public bool TryTrialInjector(int player, int source, int target)
+        {
+            if (!CanRunGrowthTrial(player) || !IsValidBoardIndex(source) || !IsValidBoardIndex(target)
+                || source == target || !IsBoardOccupied(player, source) || !IsBoardInjector(player, source)
+                || !IsBoardOccupied(player, target) || IsBoardInjector(player, target)) return false;
+            string dna = GetBoardMutationType(player, source);
+            long targetId = GetBoardAlienId(player, target);
+            int beforeGold = GetInGameGoldForPlayerSlot(player);
+            if (targetId <= 0 || string.IsNullOrWhiteSpace(dna)) return false;
+            ApplyUseInjector(player, source, target);
+            return !IsBoardOccupied(player, source) && IsBoardOccupied(player, target)
+                && GetBoardAlienId(player, target) == targetId
+                && GetBoardMutationState(player, target) == MutationStateActive
+                && string.Equals(GetBoardMutationType(player, target), dna, StringComparison.Ordinal)
+                && GetInGameGoldForPlayerSlot(player) == beforeGold;
+        }
+#endif
         public static bool TryBalanceShowroomGrade(long id, out byte grade)
         {
             grade = 0;

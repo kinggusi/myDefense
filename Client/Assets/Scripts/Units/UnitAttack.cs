@@ -296,8 +296,19 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         casterSpecies = cachedUnitData.specId;
         casterSession = session;
         nextBasicPattern = 0;
-        executor.TryGetCanonicalUnitSkill(casterSpecies, 0, out basicSkill);
-        executor.TryGetCanonicalUnitSkill(casterSpecies, 1, out activeSkill);
+#if UNITY_EDITOR
+        var draft = battleAuthority.CombatDraft;
+        if (draft != null && draft.Id == casterSpecies && battleAuthority.IsBalanceShowroomFreeSession)
+        {
+            basicSkill = draft.Basic;
+            activeSkill = draft.Active;
+        }
+        else
+#endif
+        {
+            executor.TryGetCanonicalUnitSkill(casterSpecies, 0, out basicSkill);
+            executor.TryGetCanonicalUnitSkill(casterSpecies, 1, out activeSkill);
+        }
         specialCooldown = activeSkill == null ? default
             : TickTimer.CreateFromSeconds(battleAuthority.Runner, activeSkill.Skill.CooldownSeconds);
         nextSpecialSearch = 0;

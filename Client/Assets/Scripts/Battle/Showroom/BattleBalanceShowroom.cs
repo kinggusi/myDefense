@@ -71,6 +71,14 @@ namespace MyDefense.Battle.Showroom
         private Coroutine _spawnRoutine;
         private UnityWebRequest _request;
         private int _nextObservedFrame;
+        // Session-only development choices: never serialized into saved settings or board presets.
+        private int _startingWave = 1, _startedWave;
+        private bool _compactWaves;
+        private string _startedWavePlan = "NONE";
+        private string _wavePreviewMap;
+        private int _wavePreviewNumber;
+        private bool _wavePreviewCompact, _wavePreviewAvailable;
+        private ShowroomWavePreview _originalWavePreview, _compactWavePreview;
         public bool Ready => !_busy && _authority != null && _authority.IsBalanceShowroomSession;
         public bool Free => Ready && !_appliedSettings.realRules;
         public bool CanonicalWavesStarted => Ready && _executor.BalanceShowroomWavesStarted;
@@ -85,6 +93,7 @@ namespace MyDefense.Battle.Showroom
         public static long Key(int player, int slot) => ((long)player << 32) | (uint)(slot + 1);
         private bool CommandsAllowed => Ready && !_finished && _authority.MatchState == MatchState.RUNNING;
         private bool Editable => Free && CommandsAllowed;
+        private bool CanConfigureWaves => Free && CommandsAllowed && !CanonicalWavesStarted;
         public bool SessionChangesPending => Ready && (_appliedSettings.realRules != _settings.realRules
             || _appliedSettings.mapId != _settings.mapId || _appliedSettings.EffectiveStartingGold != _settings.EffectiveStartingGold
             || _appliedSettings.accountLevel != _settings.accountLevel || !ReferenceEquals(_sessionLevel, Catalog(_settings.accountLevel)));
@@ -143,6 +152,7 @@ namespace MyDefense.Battle.Showroom
             {
                 await StopSession();
                 if (_quitting || !this) return false;
+                ResetWaveConfiguration();
                 _appliedSettings = startSettings; _tuning.Clear(); _generation = 0;
                 _appliedSettings.startingGold = startSettings.EffectiveStartingGold;
                 // A later lookup must not silently change existing or future units mid-experiment.
@@ -209,6 +219,136 @@ namespace MyDefense.Battle.Showroom
             catch (Exception e) { _status = "세션 준비 실패: " + e.Message; Debug.LogWarning(_status); await StopSession(); return false; }
             finally { _busy = false; }
         }
+#if UNITY_EDITOR
+        internal sealed class UnitDraft
+        {
+            public long Id;
+            public float Damage, Rate, Range;
+            public BattleUnitSkillCast Basic, Active;
+            public string RecipeKey;
+            internal ShowroomSkillFx Fx;
+            public string Label => $"초안 #{Id} · {Basic.Skill.SkillId} / {RecipeKey ?? Active?.Skill.SkillId ?? "없음"}";
+        }
+
+        private UnitDraft Draft => _authority != null ? _authority.CombatDraft : null;
+
+        private ShowroomSkillFx _skillFx;
+        public (int impacts, int arcs, int poisoned, int frozen, int lines) SkillFxCounts =>
+            _skillFx == null ? default : (_skillFx.ImpactCount, _skillFx.ChainCount,
+                _skillFx.PoisonCount, _skillFx.FrozenCount, _skillFx.ActiveLineCount);
+        public bool SkillFxVisible
+        {
+            get => Draft?.Fx != null;
+            set
+            {
+                if (Draft is not { } draft || draft.Active?.Recipe == null || value == SkillFxVisible) return;
+                if (value && Free && !_finished)
+                {
+                    _skillFx ??= new ShowroomSkillFx(transform);
+                    draft.Fx = _skillFx;
+                }
+                else
+                {
+                    draft.Fx = null;
+                    _skillFx?.Clear();
+                }
+            }
+        }
+
+        private void RenderSkillFx()
+        {
+            if (Draft?.Fx is not { } fx) return;
+            fx.BeginFrame();
+            foreach (var stat in _observed.Keys)
+            {
+                if (!IsAlive(stat) || !stat.TryGetComponent<BattleMonsterNetworkState>(out var monster)
+                    || monster.Object == null || !monster.Object.IsValid || monster.IsDead) continue;
+                // The target owns one current DoT and slow, shared with DNA. Never
+                // predict the remaining duration or restart it on a visual toggle.
+                bool poison = monster.ShowroomPoisonActive;
+                bool frozen = monster.CurrentMoveSpeedMultiplier < 1f;
+                if (poison || frozen) fx.Status(monster.transform.position, poison, frozen);
+            }
+            fx.EndFrame();
+        }
+
+        public bool TryApplyUnitDraft(long id, float damage, float attackRate, float range,
+            BattleUnitSkillCast basic, BattleUnitSkillCast active, out string error, ShowroomSkillRecipe recipe = null)
+        {
+            error = "자유 실험에서 새 세션을 준비한 뒤 유닛과 적을 배치하기 전에 적용하세요.";
+            if (!Editable || !_authority.IsBalanceShowroomFreeSession || !BoardActionAllowed || GrowthTrialActive
+                || SessionChangesPending || CanonicalWavesStarted || Draft != null || _generation != 0
+                || _observed.Count != 0 || _freeTargets.Count != 0 || !InputsValid()) return false;
+            for (int player = 1; player <= 2; ++player)
+                for (int slot = 0; slot < 24; ++slot)
+                    if (_authority.IsBoardOccupied(player, slot)) return false;
+
+            var controls = _settings.Copy();
+            controls.spawnId = id;
+            controls.damage = damage; controls.attackRate = attackRate; controls.range = range;
+            if (!controls.Validate(out error)) return false;
+            // Resolve again from this session, not an EditorWindow's possibly stale catalog.
+            BattleUnitSkillCast Resolve(BattleUnitSkillCast requested, int slot)
+            {
+                if (requested == null) return null;
+                foreach (long species in _localLevelOne.Keys)
+                    if (_executor.TryGetCanonicalUnitSkill(species, slot, out var cast)
+                        && cast.Skill.SkillId == requested.Skill.SkillId) return cast;
+                return null;
+            }
+            var draft = new UnitDraft { Id = id, Damage = damage, Rate = attackRate, Range = range,
+                Basic = Resolve(basic, 0), Active = Resolve(active, 1) };
+            if (!_localLevelOne.ContainsKey(id) || draft.Basic == null || (active != null && draft.Active == null))
+            {
+                error = "공식 ID와 현재 세션의 기본·특수 스킬 연결을 확인하세요.";
+                return false;
+            }
+            if (recipe != null)
+            {
+                if (active != null) { error = "기존 특수기와 직접 제작 중 하나를 선택하세요."; return false; }
+                if (!recipe.Validate(out error)) return false;
+                draft.Active = BattleUnitSkillCast.CreateShowroomSpecial(draft.Basic.Projectile, recipe);
+                draft.RecipeKey = "제작-" + Hash128.Compute(JsonUtility.ToJson(draft.Active.Recipe)).ToString().Substring(0, 8);
+            }
+            _authority.CombatDraft = draft;
+            long previousId = _settings.spawnId;
+            _settings.spawnId = id;
+            ForgetInput("id");
+            if (!SpawnUnit())
+            {
+                _authority.CombatDraft = null;
+                _settings.spawnId = previousId;
+                error = _status;
+                return false;
+            }
+            if (recipe != null) SkillFxVisible = true;
+            ResetMeasurement();
+            _status = draft.Label + " · 같은 ID에 적용 중 · 새 세션 준비로 해제";
+            return true;
+        }
+
+        public bool GrowthTrialActive { get; set; }
+        public bool TrialFetching => _fetching;
+        public bool TrialLevelReady => !_fetching && HasLevel(_settings.accountLevel);
+        public bool TryFetchTrialLevel()
+        {
+            if (!Free || _fetching) return false;
+            _inputs.Clear();
+            _inputErrors.Clear();
+            FetchLevel();
+            return _fetching;
+        }
+        public void FinishGrowthTrial(BattleBalanceShowroomSettings previousControls)
+        {
+            _settings = previousControls;
+            _inputs.Clear();
+            _inputErrors.Clear();
+            GrowthTrialActive = false;
+            _status = "성장 비교 종료 · Console [Growth] 확인 · 입력값 복원됨 (새 세션부터 적용)";
+        }
+#else
+        private const bool GrowthTrialActive = false;
+#endif
         public void FetchLevel()
         {
             if (_fetching || _busy || !InputsValid()) return;
@@ -260,7 +400,14 @@ namespace MyDefense.Battle.Showroom
             if (_appliedSettings.realRules && tune.statsSource != ShowroomUnitTuning.Server) return null;
             return new FusionKidnapBoardView.BattleAlienAttackSnapshotJson { alienId = alien, level = tune.level, damage = tune.damage, attackRate = tune.rate, range = tune.range };
         }
-        private string UnitLabel(int player, ShowroomUnitTuning tune) => $"P{player} #{tune.generation} {NameFor(tune.alienId)}";
+        private string UnitLabel(int player, ShowroomUnitTuning tune)
+        {
+            var label = $"P{player} #{tune.generation} {NameFor(tune.alienId)}";
+#if UNITY_EDITOR
+            if (Draft is { } draft && draft.Id == tune.alienId) label += $" [{draft.Label}]";
+#endif
+            return label;
+        }
         private void Retire(long key)
         {
             if (_tuning.Remove(key, out var old)) _metrics?.Retire(old.generation, Elapsed);
@@ -274,6 +421,10 @@ namespace MyDefense.Battle.Showroom
                 tune = new ShowroomUnitTuning { alienId = alien, generation = ++_generation };
                 if (_sessionLevel != null) tune.Apply(_sessionLevel.aliens.First(a => a.alienId == alien), ShowroomUnitTuning.Server);
                 else tune.Apply(_localLevelOne[alien], ShowroomUnitTuning.Local);
+#if UNITY_EDITOR
+                if (Draft is { } draft && draft.Id == alien)
+                    tune.Override(draft.Damage, draft.Rate, draft.Range);
+#endif
                 _tuning[key] = tune;
                 if (!_busy && !_finished && !_authority.IsBoardSlotLockedForMythicChoice(player, slot))
                     _metrics?.Deploy(player, tune, UnitLabel(player, tune), Elapsed);
@@ -377,13 +528,40 @@ namespace MyDefense.Battle.Showroom
             }
             _selectedSlot = -1; ResetMeasurement(); _status = "보드를 비웠습니다.";
         }
+        private void ResetWaveConfiguration()
+        {
+            _startingWave = 1; _compactWaves = false;
+            _startedWave = 0; _startedWavePlan = "NONE";
+            _wavePreviewMap = null; _wavePreviewNumber = 0; _wavePreviewAvailable = false;
+            ForgetInput("startingWave");
+        }
+        public bool ConfigureWaves(int firstWave, bool compact)
+        {
+            if (!CanConfigureWaves || firstWave < 1 || firstWave > 80) return false;
+            if (_startingWave != firstWave) ForgetInput("startingWave");
+            _startingWave = firstWave; _compactWaves = compact;
+            RefreshWavePreview();
+            return true;
+        }
+        private void RefreshWavePreview()
+        {
+            string mapId = _appliedSettings?.mapId;
+            if (_wavePreviewMap == mapId && _wavePreviewNumber == _startingWave && _wavePreviewCompact == _compactWaves) return;
+            _wavePreviewMap = mapId; _wavePreviewNumber = _startingWave; _wavePreviewCompact = _compactWaves;
+            _wavePreviewAvailable = _canonical != null && !string.IsNullOrEmpty(mapId)
+                && ShowroomWavePlan.TryPreview(_canonical, mapId, _startingWave, false, out _originalWavePreview)
+                && ShowroomWavePlan.TryPreview(_canonical, mapId, _startingWave, true, out _compactWavePreview);
+        }
         public void StartWaves()
         {
             if (!CommandsAllowed || CanonicalWavesStarted || !InputsValid()) return;
+            int firstWave = Free ? _startingWave : 1;
+            bool compact = Free && _compactWaves;
             if (Free) ClearEnemies();
             ResetMeasurement();
-            if (!_executor.StartBalanceShowroomWaves()) { _status = "연속 Wave를 시작하지 못했습니다. 새 세션으로 다시 준비하세요."; return; }
-            _status = Free ? "자유 실험 보드로 실제 연속 Wave 실행 · 임시 적 생성/제거 잠금 · 재시작은 새 세션"
+            if (!_executor.StartBalanceShowroomWaves(firstWave, compact)) { _status = "연속 Wave를 시작하지 못했습니다. 새 세션으로 다시 준비하세요."; return; }
+            _startedWave = firstWave; _startedWavePlan = compact ? "SHORT_V1" : "CANONICAL";
+            _status = Free ? $"{(compact ? "단축안" : "원본")} Wave {firstWave}부터 실행 · 선택 고정 · 재시작은 새 세션"
                 : $"실제 연속 Wave 실행 중. 실전 시작 Gold {_appliedSettings.startingGold:N0} G.";
         }
         public void SpawnEnemies()
@@ -423,6 +601,9 @@ namespace MyDefense.Battle.Showroom
         public void ClearEnemies()
         {
             if (!Editable || CanonicalWavesStarted) return;
+#if UNITY_EDITOR
+            _skillFx?.Clear();
+#endif
             if (_spawnRoutine != null) StopCoroutine(_spawnRoutine); _spawnRoutine = null;
             // Despawn can synchronously invoke PresentationRemoved.
             foreach (var obj in _freeTargets.ToArray()) if (obj != null && obj.IsValid)
@@ -462,6 +643,9 @@ namespace MyDefense.Battle.Showroom
             _measuring = false;
             foreach (var tune in _tuning.Values) _metrics?.Retire(tune.generation, _frozenElapsed);
             _finished = true;
+#if UNITY_EDITOR
+            SkillFxVisible = false;
+#endif
             _status = state == MatchState.CLEARED ? "클리어 · 측정 종료" : "실패 · 측정 종료";
         }
         private bool IsCurrentMonster(BattleMonsterNetworkState state) =>
@@ -505,6 +689,9 @@ namespace MyDefense.Battle.Showroom
             if (camera == null) return;
             FaceCamera(_unitPictures, camera.transform.rotation, true);
             FaceCamera(_monsterPictures, camera.transform.rotation, false);
+#if UNITY_EDITOR
+            RenderSkillFx();
+#endif
         }
         // Battle poses are authored for a tilted camera; this lab uses a 90-degree overhead view.
         // Only modify the transient artwork, never the tile, collider, logical root or shared mesh.
@@ -592,14 +779,15 @@ namespace MyDefense.Battle.Showroom
                 _freeTargets.RemoveWhere(obj => obj == null || !obj.IsValid);
                 foreach (var unit in _board.VisibleUnits) if (unit != null)
                 {
-                    var drag = unit.GetComponent<FusionKidnapUnitDrag>(); if (drag != null) drag.enabled = CommandsAllowed;
+                    var drag = unit.GetComponent<FusionKidnapUnitDrag>();
+                    if (drag != null) drag.enabled = CommandsAllowed && !GrowthTrialActive;
                     // Resolve only registered profiles. Missing art remains the real Battle fallback; never alias species.
                     var art = EnsureArtwork(unit);
                     var grade = unit.transform.Find("GradeLabel");
                     if (grade != null) grade.gameObject.SetActive(art == null || !art.IsArtworkActive);
                 }
             }
-            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Camera.main != null
+            if (!GrowthTrialActive && Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Camera.main != null
                 && Camera.main.pixelRect.Contains(Mouse.current.position.ReadValue()))
             {
                 Vector2 pos = Mouse.current.position.ReadValue();
@@ -637,6 +825,11 @@ namespace MyDefense.Battle.Showroom
         }
         private async Task StopSession()
         {
+#if UNITY_EDITOR
+            if (Draft != null) Draft.Fx = null;
+            _skillFx?.Dispose();
+            _skillFx = null;
+#endif
             if (_executor != null) _executor.OnMatchStateChanged -= OnMatchStateChanged;
             if (_spawnRoutine != null) StopCoroutine(_spawnRoutine); _spawnRoutine = null;
             if (_projectiles != null) _projectiles.DevelopmentProjectileSpawned -= Shot;
@@ -672,10 +865,17 @@ namespace MyDefense.Battle.Showroom
         private static void ReleaseTransient(UnityEngine.Object value)
         { if (value == null) return; if (Application.isPlaying) Destroy(value); else DestroyImmediate(value); }
         public ShowroomMetricsExport ExportSnapshot() => new() { mode = _appliedSettings?.realRules == true ? "LOCAL_REAL_RULES" : "FREE_EXPERIMENT",
+#if UNITY_EDITOR
+            limitations = Draft == null ? Limitations : $"{Draft.Label} · 배치 기본값 {Draft.Damage}/{Draft.Rate}/{Draft.Range} · {Limitations}",
+            customSkill = Draft?.Active?.Recipe?.Copy(),
+#else
+            limitations = Limitations,
+#endif
             session = _metrics?.Session, mapId = _appliedSettings?.mapId, balanceVersion = _canonical?.Manifest.BalanceVersion,
-            contentHash = _canonical?.Manifest.ContentHash, settingsJson = JsonUtility.ToJson(_appliedSettings), limitations = Limitations,
+            contentHash = _canonical?.Manifest.ContentHash, settingsJson = JsonUtility.ToJson(_appliedSettings),
             seconds = Elapsed, damage = _metrics?.Damage ?? 0, dotDamage = _metrics?.DotDamage ?? 0, overkill = _metrics?.Overkill ?? 0, kills = _metrics?.Kills ?? 0,
             meanTtk = _metrics?.Kills > 0 ? _metrics.TtkSum / _metrics.Kills : -1, wave = _authority != null ? _authority.CurrentWave : 0,
+            startingWave = _startedWave, wavePlanVersion = _startedWavePlan,
             alive = AliveCount, spentGold = _authority != null ? _authority.GetInGameGoldSpentForPlayerSlot(1) : 0,
             units = _metrics?.Rows.OrderByDescending(r => r.damage).Select(r => r.Snapshot(Elapsed, _metrics.Damage)).ToArray() ?? Array.Empty<ShowroomDamageRow>(),
             currentControlsJson = JsonUtility.ToJson(_settings), board = CaptureBoard(), enemies = CaptureEnemies(),
@@ -766,6 +966,9 @@ namespace MyDefense.Battle.Showroom
 
         public string SaveBoardPreset()
         {
+#if UNITY_EDITOR
+            if (Draft != null) { _status = "스킬 초안은 보드 저장에서 제외됩니다. 측정 결과를 내보내세요."; return null; }
+#endif
             if (!BoardActionAllowed || !Free) return null;
             try
             {

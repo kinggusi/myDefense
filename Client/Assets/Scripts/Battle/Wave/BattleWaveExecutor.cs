@@ -1087,6 +1087,8 @@ namespace MyDefense.Battle
             _p1ValidationTargetWave = 0;
             _p1ValidationLookupCursor = 0;
             _developmentDailyInitialLookupCursor = null;
+            _showroomFirstWave = 1;
+            _showroomCompact = false;
 #endif
             PublishSessionState();
             Debug.Log("[BattleWaveExecutor] Battle session initialized.");
@@ -1322,11 +1324,19 @@ namespace MyDefense.Battle
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public bool BalanceShowroomWavesStarted => _configuredWaveExecutionStarted;
-        public bool StartBalanceShowroomWaves()
+        private int _showroomFirstWave = 1;
+        private bool _showroomCompact;
+        public bool StartBalanceShowroomWaves(int firstWave = 1, bool compact = false)
         {
             var authority = GetComponent<BattleWaveStateAuthority>();
             if (authority == null || !authority.IsBalanceShowroomSession
-                || _configuredWaveExecutionStarted || _matchState != MatchState.RUNNING || _p1ValidationArmed) return false;
+                || !Showroom.ShowroomWavePlan.CanStart(authority.IsBalanceShowroomFreeSession, firstWave, compact)
+                || _configuredWaveExecutionStarted || _currentRound != 0 || _dailyBattlePlan != null || _isFaulted
+                || _matchState != MatchState.RUNNING || _p1ValidationArmed || !EnsureBalanceInitialized()
+                || !_battleBalanceProvider.Catalog.Waves.TryGetNextEnabledWave(firstWave - 1, out var first)
+                || first.RoundNumber != firstWave) return false;
+            _showroomFirstWave = firstWave;
+            _showroomCompact = compact;
             // Same canonical loop as Battle, without P1VAL's intentional one-wave restriction.
             _autoStartOnPlay = true; _continuousWaves = true;
             StartConfiguredWaves(); return _configuredWaveExecutionStarted;
@@ -1475,6 +1485,8 @@ namespace MyDefense.Battle
             IReadOnlyList<WaveSpawnSpecData> spawns;
             int waveLookupCursor = _currentRound;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_currentRound == 0 && _showroomFirstWave > 1)
+                waveLookupCursor = _showroomFirstWave - 1;
             if (_p1ValidationArmed && !_p1ValidationStartConsumed)
                 waveLookupCursor = _p1ValidationLookupCursor;
             if (_developmentDailyInitialLookupCursor.HasValue)
@@ -1498,6 +1510,10 @@ namespace MyDefense.Battle
             else
             {
                 spawns = _battleBalanceProvider.Catalog.Waves.GetSpawns(nextWave.WaveId);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (_showroomCompact)
+                    Showroom.ShowroomWavePlan.ApplyShort(_runtimeSession.MapId, ref nextWave, ref spawns);
+#endif
             }
             if (spawns.Count == 0)
             {

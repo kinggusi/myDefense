@@ -55,6 +55,10 @@ namespace MyDefense.Battle
         public BattleMonsterLanePolicy LanePolicy => (BattleMonsterLanePolicy)LanePolicyValue;
         public bool IsInitialized => RuntimeMonsterId != 0 && !string.IsNullOrEmpty(BattleSessionId.ToString());
         public float CurrentMoveSpeedMultiplier => MutationMoveSpeedMultiplier <= 0f ? 1f : MutationMoveSpeedMultiplier;
+#if UNITY_EDITOR
+        internal bool ShowroomPoisonActive => Object != null && Object.IsValid && !IsDead
+            && MutationDotTicksRemaining > 0 && MutationDotTimer.IsRunning;
+#endif
 
         public override void Spawned()
         {

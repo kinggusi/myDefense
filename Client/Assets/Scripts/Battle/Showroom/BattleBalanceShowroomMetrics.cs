@@ -33,9 +33,14 @@ namespace MyDefense.Battle.Showroom
     [Serializable] public sealed class ShowroomMetricsExport
     {
         public string schema = "battle-balance-showroom-v2";
+#if UNITY_EDITOR
+        public Combat.ShowroomSkillRecipe customSkill;
+#endif
         public string mode, session, mapId, balanceVersion, contentHash, settingsJson, limitations;
         public float seconds, damage, overkill, meanTtk, dotDamage;
         public int kills, wave, alive, spentGold;
+        public int startingWave;
+        public string wavePlanVersion = "NONE";
         public ShowroomDamageRow[] units;
         public string currentControlsJson;
         public ShowroomBoardExport[] board;
@@ -126,8 +131,13 @@ namespace MyDefense.Battle.Showroom
         {
             string Q(string text) => "\"" + (text ?? "").Replace("\"", "\"\"") + "\"";
             string N(float number) => number.ToString("R", CultureInfo.InvariantCulture);
-            var b = new StringBuilder("session,mode,map,seconds,generation,label,damage,dps,overkill,hits,kills,shots,activeSeconds,activeDps,intervalDps,sharePercent,dotDamage,player,alienId,level,statsSource,baseDamage,baseAttackRate,baseRange\n");
-            foreach (var row in export.units ?? Array.Empty<ShowroomDamageRow>())
+            var b = new StringBuilder("session,mode,map,seconds,generation,label,damage,dps,overkill,hits,kills,shots,activeSeconds,activeDps,intervalDps,sharePercent,dotDamage,player,alienId,level,statsSource,baseDamage,baseAttackRate,baseRange,startingWave,wavePlanVersion\n");
+            // Session-only record: leave all unit columns empty, including IDs and DPS.
+            if (export.units == null || export.units.Length == 0)
+                return b.Append(Q(export.session)).Append(',').Append(Q(export.mode)).Append(',').Append(Q(export.mapId))
+                    .Append(',').Append(N(export.seconds)).Append(',', 21).Append(export.startingWave)
+                    .Append(',').Append(Q(export.wavePlanVersion ?? "NONE")).Append('\n').ToString();
+            foreach (var row in export.units)
                 b.Append(Q(export.session)).Append(',').Append(Q(export.mode)).Append(',').Append(Q(export.mapId)).Append(',')
                     .Append(N(export.seconds)).Append(',').Append(row.generation).Append(',').Append(Q(row.label)).Append(',')
                     .Append(N(row.damage)).Append(',').Append(N(row.IntervalDps(export.seconds))).Append(',')
@@ -135,7 +145,8 @@ namespace MyDefense.Battle.Showroom
                     .Append(N(row.activeSeconds)).Append(',').Append(N(row.activeDps)).Append(',').Append(N(row.IntervalDps(export.seconds))).Append(',')
                     .Append(N(row.SharePercent(export.damage))).Append(',').Append(N(row.dotDamage)).Append(',').Append(row.player).Append(',')
                     .Append(row.alienId).Append(',').Append(row.level).Append(',').Append(Q(row.statsSource)).Append(',')
-                    .Append(N(row.baseDamage)).Append(',').Append(N(row.baseAttackRate)).Append(',').Append(N(row.baseRange)).Append('\n');
+                    .Append(N(row.baseDamage)).Append(',').Append(N(row.baseAttackRate)).Append(',').Append(N(row.baseRange)).Append(',')
+                    .Append(export.startingWave).Append(',').Append(Q(export.wavePlanVersion ?? "NONE")).Append('\n');
             return b.ToString();
         }
     }

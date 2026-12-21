@@ -3,6 +3,9 @@ using System.Collections;
 using System.Linq;
 using System.IO;
 using Fusion;
+using MyDefense.Battle.Balance;
+using MyDefense.Battle.Balance.Canonical;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Presentation;
 using MyDefense.Battle.Showroom;
 using MyDefense.Shared.Contracts;
@@ -35,7 +38,10 @@ namespace MyDefenseGame.Editor.Tests
         }
         [Test] public void LabUiLongUnbrokenPathsWrapWithoutLosingCharacters()
         {
-            var style=new GUIStyle(EditorStyles.label){wordWrap=true};
+            var label = Application.isBatchMode
+                ? EditorGUIUtility.GetBuiltinSkin(EditorSkin.Inspector).label
+                : EditorStyles.label;
+            var style=new GUIStyle(label){wordWrap=true};
             string token="C:/Users/Test/AppData/LocalLow/MyDefense/BalanceLab/"+new string('W',100)+".json";
             string wrapped=DevelopmentBalanceLab.WrapLongTokens(token,180,style);
             Assert.That(wrapped,Does.Contain("\n"));Assert.That(wrapped.Replace("\n",""),Is.EqualTo(token));
@@ -119,6 +125,49 @@ namespace MyDefenseGame.Editor.Tests
             p.body = p.fallbackCatalog.Unit(BattleUnitVisual.Diad);
             p.useCustomBody = p.useInBattle = true;
             return p;
+        }
+
+        [Test]
+        public void PreviewUsesMatchingProfileWithoutEnablingLiveSkinAndRejectsGradeMismatch()
+        {
+            var p = ArtworkFixture(22, "NORMAL", "registration-test");
+            var unit = new GameObject("Preview", typeof(UnitData));
+            try
+            {
+                p.useInBattle = false;
+                var registry = new UnitPresentationRegistry(new[] { p });
+                var data = unit.GetComponent<UnitData>();
+                data.specId = 22;
+                data.grade = "EPIC";
+                Assert.False(BattleShowroomCharacter.TryPreviewArt(data, "NORMAL", registry, p.fallbackCatalog));
+                Assert.IsNull(unit.GetComponent<BattleUnitArtView>());
+                data.grade = "NORMAL";
+                Assert.IsNull(registry.BindBattle(unit));
+                Assert.True(BattleShowroomCharacter.TryPreviewArt(data, "NORMAL", registry, p.fallbackCatalog));
+                Assert.AreSame(p, unit.GetComponent<BattleUnitArtView>().Profile);
+                Assert.False(p.useInBattle);
+            }
+            finally { Object.DestroyImmediate(unit); Object.DestroyImmediate(p); }
+        }
+
+        [TestCase(29, "MYTHIC", true)]
+        [TestCase(30, "MYTHIC", true)]
+        [TestCase(22, "NORMAL", false)]
+        public void PreviewWithoutProfilesUsesOnlyBuiltInSpecies(int id, string grade, bool expected)
+        {
+            var registry = new UnitPresentationRegistry(Array.Empty<UnitPresentationProfile>());
+            var unit = new GameObject("Preview", typeof(UnitData));
+            try
+            {
+                var data = unit.GetComponent<UnitData>();
+                data.specId = id;
+                data.grade = grade;
+                var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+                Assert.AreEqual(expected, BattleShowroomCharacter.TryPreviewArt(data, grade, registry, catalog));
+                if (expected) Assert.AreEqual(id, unit.GetComponent<BattleUnitArtView>().BoundSpecId);
+                else Assert.IsNull(unit.GetComponent<BattleUnitArtView>());
+            }
+            finally { Object.DestroyImmediate(unit); }
         }
 
         [Test]
@@ -244,6 +293,80 @@ namespace MyDefenseGame.Editor.Tests
                 Object.DestroyImmediate(owner); Object.DestroyImmediate(unit);
                 Object.DestroyImmediate(normal); Object.DestroyImmediate(epic);
             }
+        }
+
+        [Test]
+        public void PortraitCannotBeReimportedAsPoseVariantOrEffect()
+        {
+            var book = Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath);
+            var png = book.Find(1, "LEGEND").texture;
+            var empty = Array.Empty<Texture2D>();
+            var sheet = new[] { png };
+            Assert.Throws<ArgumentException>(() => UnitPresentationRegistrationWindow.CheckPortraitSeparation(book.entries, sheet, empty, null));
+            Assert.Throws<ArgumentException>(() => UnitPresentationRegistrationWindow.CheckPortraitSeparation(book.entries, empty, sheet, null));
+            Assert.Throws<ArgumentException>(() => UnitPresentationRegistrationWindow.CheckPortraitSeparation(book.entries, empty, empty, png));
+        }
+
+        [Test]
+        public void RecipeIsOptionalForOldDraftsAndValidatesOnlySelectedEffects()
+        {
+            var catalog = UnitPresentationRegistrationWindow.ReadBattleBalance().Catalog;
+            var draft = JsonUtility.FromJson<UnitCombatDraftWindow.Draft>(
+                "{\"version\":1,\"id\":1,\"damage\":15,\"attackRate\":2,\"range\":4,\"basic\":\"SKILL_BASIC\",\"active\":\"DIAD_SEVER\"}");
+            bool Valid() => UnitCombatDraftWindow.TryResolve(draft, 1, catalog, out _, out _, out _);
+            Assert.True(Valid());
+            draft.custom = true; draft.recipe = null;
+            Assert.False(Valid());
+            draft.active = "REMOVED";
+            draft.recipe = new ShowroomSkillRecipe { targets = 3, poison = true, chain = true };
+            draft = JsonUtility.FromJson<UnitCombatDraftWindow.Draft>(JsonUtility.ToJson(draft));
+            Assert.True(UnitCombatDraftWindow.TryResolve(draft, 1, catalog, out _, out var active, out var error), error);
+            Assert.IsNull(active);
+            var r = draft.recipe;
+            Assert.True(r.poison && r.chain); Assert.AreEqual(3, r.targets);
+            r.cooldown = float.NaN; Assert.False(Valid());
+            r.cooldown = 2; r.targets = 6; Assert.False(Valid());
+            r.targets = 1; r.chainMultiplier = 1.1f; Assert.False(Valid());
+            r.chain = false; Assert.True(Valid());
+            r.poisonInterval = 0; Assert.False(Valid());
+            r.poison = false; r.freeze = true; r.slowPercent = 100; Assert.False(Valid());
+            r.freeze = false; r.splash = true; r.splashRadius = float.PositiveInfinity; Assert.False(Valid());
+        }
+
+        [Test]
+        public void UnitDraftRejectsStaleIdsInvalidStatsAndWrongSkillSlots()
+        {
+            var catalog = UnitPresentationRegistrationWindow.ReadBattleBalance().Catalog;
+            var draft = new UnitCombatDraftWindow.Draft { id = 1, damage = 25, attackRate = 2,
+                range = 8, basic = "DIAD_ALTERNATE", active = "MECHARON_MISSILES" };
+            bool Valid() => UnitCombatDraftWindow.TryResolve(draft, 1, catalog, out _, out _, out _);
+            Assert.True(Valid());
+            draft = JsonUtility.FromJson<UnitCombatDraftWindow.Draft>(JsonUtility.ToJson(draft));
+            Assert.True(Valid());
+            draft.active = "DIAD_ALTERNATE"; Assert.False(Valid());
+            draft.active = "REMOVED"; Assert.False(Valid());
+            draft.active = ""; Assert.True(Valid());
+            draft.id = 2; Assert.False(Valid());
+            draft.id = 1; draft.range = float.NaN; Assert.False(Valid());
+            draft.range = 8; draft.attackRate = 51; Assert.False(Valid());
+            draft.attackRate = 2; draft.damage = -1; Assert.False(Valid());
+            draft.damage = 25; draft.version = 2; Assert.False(Valid());
+            draft.version = 1; draft.basic = "DIAD_SEVER"; Assert.False(Valid());
+        }
+
+        [Test]
+        public void RegistrationShowsRuntimeSkillsAndRefusesUnknownPortraitIds()
+        {
+            Assert.True(CanonicalBattleAlienIdProvider.TryCreate(out var ids, out var error), error);
+            Assert.True(ids.TryGetGrade(29, out var grade));
+            Assert.AreEqual("MYTHIC", grade);
+            var data = CanonicalCompositeBattleBalanceProvider.LoadProduction(new ExistingMonsterPrefabRuntimeMapping(), ids);
+            Assert.True(data.IsValid, string.Join("\n", data.ValidationErrors));
+            Assert.AreEqual("DIAD_ALTERNATE", UnitPresentationRegistrationWindow.SkillLabel(data.Catalog, 29, 0));
+            Assert.AreEqual("DIAD_SEVER", UnitPresentationRegistrationWindow.SkillLabel(data.Catalog, 29, 1));
+            Assert.AreEqual("연결 확인 필요", UnitPresentationRegistrationWindow.SkillLabel(data.Catalog, long.MaxValue, 0));
+            Assert.Throws<ArgumentException>(() => UnitPresentationRegistrationWindow.RegisterPortrait(long.MaxValue, null));
+            Assert.Throws<ArgumentException>(() => UnitPresentationRegistrationWindow.RegisterPortrait(29, null));
         }
 
         [Test]

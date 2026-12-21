@@ -70,6 +70,14 @@ namespace MyDefense.Battle.Showroom
         private void OnGUI()
         {
             EnsureStyles(); UpdateViewport();
+#if UNITY_EDITOR
+            if (GrowthTrialActive)
+            {
+                GUI.Box(new Rect(8,8,Screen.width-16,62),
+                    $"성장 비교 중  ·  {_settings.mapId}  Lv.{_settings.accountLevel}  ·  {Elapsed:0.0}초\n{_status}", _textStyle);
+                return;
+            }
+#endif
             bool oldEnabled = GUI.enabled;
             Fill(new Rect(0, 0, Screen.width, 102), Background);
             GUI.Label(new Rect(18, 10, 240, 34), "밸런스 쇼룸", _titleStyle);
@@ -77,6 +85,9 @@ namespace MyDefense.Battle.Showroom
             {
                 string current = Ready ? $"현재: {SessionName(_appliedSettings)} · {SourceText(_sessionLevel == null ? ShowroomUnitTuning.Local : ShowroomUnitTuning.Server, _appliedSettings.accountLevel)}" : "로컬 전투 준비";
                 string next = SessionChangesPending ? $"    →    다음: {SessionName(_settings)} · {(HasLevel(_settings.accountLevel) ? $"서버 Lv.{_settings.accountLevel}" : _settings.realRules ? "서버 조회 필요" : "로컬 Lv.1")}" : "";
+#if UNITY_EDITOR
+                if (Draft != null) current = Draft.Label;
+#endif
                 GUI.Label(new Rect(193, 9, Screen.width - 206, 38), current + next, _textStyle);
             }
             else
@@ -243,6 +254,13 @@ namespace MyDefense.Battle.Showroom
                 Note("선택한 빈칸 우선 · 없으면 첫 빈칸\n직접 소환은 자유 실험 전용");
                 _settings.showRange = Switch(_settings.showRange, "사거리 표시");
                 Note("원은 수평 투영 · 실제 공격은 3D 거리 판정");
+#if UNITY_EDITOR
+                if (Draft?.Active?.Recipe != null && !_finished)
+                {
+                    SkillFxVisible = Switch(SkillFxVisible, "특수기 연출 / 상태 표시");
+                    Note("초록 기포: 중독  ·  얼음: 감속\nDNA 포함 · 끄더라도 피해는 동일");
+                }
+#endif
                 Header("생체변이 / 인젝터"); DrawDna();
                 if (Button("인젝터 1개 배치", Editable && _settings.dna != "NONE" && _settings.dna != "BLANK")) SpawnUnit(true);
                 if (Button("선택 유닛 DNA 직접 적용", Editable && _selectedSlot >= 0)) ApplyDna();
@@ -324,7 +342,8 @@ namespace MyDefense.Battle.Showroom
                 _settings.startingGold = (int)Number("gold", "시작 Gold", _settings.startingGold, 0, 1000000, true);
                 Note("자유 실험 시작 조건입니다. 새 세션에만 적용됩니다.");
             }
-            if (Button("실제 연속 Wave 시작", CommandsAllowed && !CanonicalWavesStarted)) StartWaves();
+            if (Free) DrawWaveComparison();
+            if (Button(Free ? "선택한 연속 Wave 시작" : "실제 연속 Wave 시작", CommandsAllowed && !CanonicalWavesStarted)) StartWaves();
             if (Free) Note("자유 실험의 양쪽 배치/임시 능력치로 행성 Wave를 시험합니다. 시작 시 임시 적과 측정 구간을 초기화합니다.");
             if (Ready && _executor.IsBossActive) Note("실제 Boss 제한시간 " + _authority.GetBossRemainingSeconds() + "초");
             Note(Limitations);
@@ -333,6 +352,37 @@ namespace MyDefense.Battle.Showroom
             if (Button("설정 불러오기", !_busy)) LoadSettings();
             DrawBoardPresets();
             if (Button("Feature Test Hub", !_busy)) ReturnHub();
+        }
+        private void DrawWaveComparison()
+        {
+            Header("웨이브 비교 (개발용)");
+            bool old = GUI.enabled;
+            GUI.enabled = old && CanConfigureWaves;
+            int selected = GUILayout.SelectionGrid(_compactWaves ? 1 : 0, new[] { "원본 (기본)", "단축안" }, 2,
+                _buttonStyle, GUILayout.Height(34));
+            int wave = (int)Number("startingWave", "시작 Wave", _startingWave, 1, 80, true);
+            if (CanConfigureWaves && (wave != _startingWave || (selected == 1) != _compactWaves))
+                ConfigureWaves(wave, selected == 1);
+            GUI.enabled = old;
+            Note(CanonicalWavesStarted ? "시작한 선택은 고정됩니다. 변경하려면 새 세션을 준비하세요."
+                : "선택은 저장 제외 · 새 세션/보드 복원 시 원본, Wave 1로 초기화됩니다.");
+            RefreshWavePreview();
+            int index = Array.IndexOf(BattleBalanceShowroomSettings.Maps, _appliedSettings.mapId);
+            string map = index >= 0 ? BattleBalanceShowroomSettings.MapNames[index] : _appliedSettings.mapId;
+            Note($"현재 적용: {map} · 시작 Wave {_startingWave}");
+            Note("양쪽 생존 기준 · HP는 적 전체 합계");
+            if (SessionChangesPending) Note("상단 변경 대기값이 아닌 현재 세션 기준입니다.");
+            if (!_wavePreviewAvailable) { Note("웨이브 비교 데이터를 확인할 수 없습니다."); return; }
+            void Summary(string title, ShowroomWavePreview preview)
+            {
+                Note($"{title} · 적 HP {preview.TeamHp:N0} / {preview.Count}마리\n등장 {preview.SpawnSeconds:0.##}초");
+                if (preview.BossSeconds > 0)
+                    Note($"보스 요구 팀 DPS {preview.TeamHp / preview.BossSeconds:N1} (제한 {preview.BossSeconds:0.##}초)");
+            }
+            Summary("원본", _originalWavePreview);
+            Summary("단축안", _compactWavePreview);
+            Note($"전체 1~80 최소 시간\n원본 {_originalWavePreview.MinimumSeconds / 60:0.0}분 / 단축 {_compactWavePreview.MinimumSeconds / 60:0.0}분");
+            Note("계산상 최소 시간이며 실제 클리어 시간과 다릅니다.");
         }
         private void DrawBoardPresets()
         {
@@ -434,5 +484,237 @@ namespace MyDefense.Battle.Showroom
         }
         private async void ReturnHub() { if (_busy) return; _busy = true; await StopSession(); if (this) BattleShowroomScenes.OpenInPlayMode(BattleShowroomScenes.Hub); }
     }
+
+#if UNITY_EDITOR
+    /// <summary>Passive, session-owned overlay. No physics, targeting, status timers or gameplay RNG.</summary>
+    internal sealed class ShowroomSkillFx : IDisposable
+    {
+        private const int MaxLines = 448;
+        private struct Pulse
+        {
+            public Vector3 From, To;
+            public float Radius, Start;
+            public int Hop; // -1 is an impact, otherwise a zero-based chain step.
+        }
+
+        private readonly Pulse[] _pulses = new Pulse[96];
+        private readonly List<LineRenderer> _pool = new();
+        private readonly GameObject _root;
+        private readonly Material _ink;
+        private int _pending, _previous;
+        private Vector3 _right, _up, _front;
+        private float _time;
+        internal int ActiveLineCount { get; private set; }
+        internal int ChainCount { get; private set; }
+        internal int ImpactCount { get; private set; }
+        internal int PoisonCount { get; private set; }
+        internal int FrozenCount { get; private set; }
+
+        internal ShowroomSkillFx(Transform parent)
+        {
+            _root = new GameObject("Showroom skill effects");
+            _root.transform.SetParent(parent, false);
+            // A sprite-less carrier shares Unity's sprite material with every stroke.
+            _ink = _root.AddComponent<SpriteRenderer>().sharedMaterial;
+            if (_ink == null) Debug.LogWarning("스킬 연출용 스프라이트 머티리얼이 없어 표시를 건너뜁니다.");
+        }
+
+        internal void Impact(Vector3 position, float splashRadius)
+            => Queue(new Pulse { From = position, Radius = splashRadius, Hop = -1, Start = -1 });
+
+        internal void Chain(Vector3 from, Vector3 to, int hop = 0)
+            => Queue(new Pulse { From = from, To = to, Hop = hop, Start = -1 });
+
+        private void Queue(Pulse pulse)
+        {
+            if (_root == null || _ink == null) return;
+            // Bound presentation cost even at the minimum cooldown on a full board.
+            if (_pending < _pulses.Length) _pulses[_pending++] = pulse;
+            else
+            {
+                int oldest = -1;
+                for (int i = 0; i < _pending; i++)
+                    if (_pulses[i].Start >= 0 && (oldest < 0 || _pulses[i].Start < _pulses[oldest].Start)) oldest = i;
+                if (oldest >= 0) _pulses[oldest] = pulse;
+            }
+        }
+
+        internal void BeginFrame()
+        {
+            _previous = ActiveLineCount;
+            ActiveLineCount = ImpactCount = ChainCount = PoisonCount = FrozenCount = 0;
+            if (_root == null || _ink == null) return;
+            var camera = Camera.main;
+            var facing = camera != null ? camera.transform.rotation : BattleSpriteGeometry.ViewRotation;
+            _right = facing * Vector3.right;
+            _up = facing * Vector3.up;
+            _front = facing * Vector3.back;
+            _time = Time.unscaledTime;
+            for (int i = _pending - 1; i >= 0; i--)
+            {
+                // Start on the first render, not during a possibly very long simulation tick.
+                ref Pulse pulse = ref _pulses[i];
+                if (pulse.Start < 0) pulse.Start = _time;
+                float age = (_time - pulse.Start) / (pulse.Hop < 0 ? .34f : .24f);
+                if (age >= 1) { _pulses[i] = _pulses[--_pending]; continue; }
+                if (pulse.Hop < 0) { DrawImpact(pulse, age); ImpactCount++; }
+                else { DrawBolt(pulse, age); ChainCount++; }
+            }
+        }
+
+        private static Vector3 Ground(Vector3 position)
+            => new(position.x, BattleMonsterArtView.FootHeight + .045f, position.z);
+
+        private Vector3 Center(Vector3 position) => Ground(position) + _up * .32f + _front * .3f;
+
+        private void DrawImpact(Pulse pulse, float age)
+        {
+            float fade = 1 - age;
+            var center = Center(pulse.From);
+            var star = Stroke(8, .026f, new Color(1, .95f, .72f, fade), true);
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI / 4 + age * .6f + .22f;
+                float radius = (i % 2 == 0 ? .32f : .058f) * fade;
+                star.SetPosition(i, center + (_right * Mathf.Cos(a) + _up * Mathf.Sin(a)) * radius);
+            }
+            if (pulse.Radius <= 0) return;
+            float wave = pulse.Radius * (1 - .86f * fade * fade);
+            var ground = Ground(pulse.From);
+            Ring(ground, Vector3.right, Vector3.forward, wave, 64, .115f, new Color(.44f, .25f, 1, .34f * fade));
+            Ring(ground, Vector3.right, Vector3.forward, wave, 64, .026f, new Color(.88f, .81f, 1, fade));
+            Ring(ground, Vector3.right, Vector3.forward, wave * .87f, 64, .013f, new Color(.57f, .83f, 1, .6f * fade));
+        }
+
+        private void DrawBolt(Pulse pulse, float age)
+        {
+            var start = Center(pulse.From);
+            var end = Center(pulse.To);
+            var side = Vector3.Cross(_front, end - start);
+            bool stacked = side.sqrMagnitude < .12f;
+            side = stacked ? _right : side.normalized;
+            float fade = 1 - age;
+            int steps = Mathf.Clamp(Mathf.CeilToInt((end - start).magnitude * 4), 8, 24);
+            var halo = Stroke(steps + 1, .155f * fade, new Color(.21f, .32f, 1, .24f * fade));
+            var glow = Stroke(steps + 1, .075f * fade, new Color(.08f, .71f, 1, .75f * fade));
+            var core = Stroke(steps + 1, .028f * fade, new Color(.94f, 1, 1, fade));
+            var fork = Stroke(4, .017f * fade, new Color(.55f, .91f, 1, fade));
+            Vector3 along = stacked ? _up : (end - start).normalized;
+            for (int i = 0; i <= steps; ++i)
+            {
+                float u = (float)i / steps;
+                Vector3 p = Vector3.Lerp(start, end, u);
+                if (i > 0 && i < steps)
+                {
+                    float seed = i * 2.37f + pulse.Hop * 5.1f + age * 8;
+                    p += side * (.115f * Mathf.Sin(seed) + .07f * Mathf.Cos(i * 5.2f + pulse.Hop))
+                        + along * (.067f * Mathf.Sin(i * 4.9f));
+                    // Fixed test targets can share the same tile. Draw a short return arc.
+                    if (stacked) p += (_up * (.48f + .08f * pulse.Hop) + _right * (.9f * u - .45f)) * Mathf.Sin(u * Mathf.PI);
+                }
+                if (i == steps / 2)
+                {
+                    Vector3 outward = side * ((pulse.Hop & 1) == 0 ? 1 : -1);
+                    fork.SetPosition(0, p);
+                    fork.SetPosition(1, p + outward * .18f + along * .18f);
+                    fork.SetPosition(2, p + outward * .24f + along * .12f);
+                    fork.SetPosition(3, p + outward * .4f + along * .44f);
+                }
+                halo.SetPosition(i, p);
+                glow.SetPosition(i, p);
+                core.SetPosition(i, p);
+            }
+        }
+
+        // Called only for live statuses in this frame. No second duration or target cache.
+        internal void Status(Vector3 position, bool poison, bool frozen)
+        {
+            if (_root == null || _ink == null || (!poison && !frozen)) return;
+            var center = Center(position);
+            if (frozen && ActiveLineCount + 2 <= MaxLines)
+            {
+                FrozenCount++;
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    var ice = Stroke(7, .031f, new Color(.54f, .95f, 1, .94f), true);
+                    var side = _right * sign;
+                    var foot = center - _up * .55f + side * .33f;
+                    ice.SetPosition(0, foot);
+                    ice.SetPosition(1, foot + side * .01f + _up * .16f);
+                    ice.SetPosition(2, foot + side * .14f + _up * .39f);
+                    ice.SetPosition(3, foot + side * .165f + _up * .18f);
+                    ice.SetPosition(4, foot + side * .29f + _up * .24f);
+                    ice.SetPosition(5, foot + side * .19f + _up * .045f);
+                    ice.SetPosition(6, foot + side * .14f + _up * .01f);
+                }
+            }
+            if (poison && ActiveLineCount + 3 <= MaxLines)
+            {
+                PoisonCount++;
+                Ring(center - _up * .5f, _right, _up * .26f, .44f, 24, .028f, new Color(.38f, 1, .18f, .75f));
+                for (int i = 0; i < 2; i++)
+                {
+                    float phase = Mathf.Repeat(_time * 1.3f + i * .5f + position.x * .17f, 1);
+                    var p = center + _right * ((i == 0 ? -1 : 1) * (.32f + phase * .1f)) + _up * (phase * .58f - .1f);
+                    Ring(p, _right, _up, .045f + .055f * phase, 9, .036f, new Color(.63f, 1, .23f, 1 - phase * phase));
+                }
+            }
+        }
+
+        private void Ring(Vector3 center, Vector3 x, Vector3 y, float radius, int count, float width, Color color)
+        {
+            var line = Stroke(count, width, color, true);
+            for (int i = 0; i < count; i++)
+            {
+                float a = i * Mathf.PI * 2 / count;
+                line.SetPosition(i, center + (x * Mathf.Cos(a) + y * Mathf.Sin(a)) * radius);
+            }
+        }
+
+        private LineRenderer Stroke(int count, float width, Color color, bool loop = false)
+        {
+            if (ActiveLineCount == _pool.Count)
+            {
+                var line = new GameObject("Skill stroke").AddComponent<LineRenderer>();
+                line.transform.SetParent(_root.transform, false);
+                line.sharedMaterial = _ink;
+                line.useWorldSpace = true;
+                line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                line.receiveShadows = false;
+                line.numCornerVertices = 1;
+                line.sortingOrder = 14;
+                _pool.Add(line);
+            }
+            var stroke = _pool[ActiveLineCount++];
+            stroke.enabled = true;
+            stroke.positionCount = count;
+            stroke.loop = loop;
+            stroke.widthMultiplier = width;
+            stroke.startColor = stroke.endColor = color;
+            return stroke;
+        }
+
+        internal void EndFrame()
+        {
+            for (int i = ActiveLineCount; i < _previous; i++)
+                if (_pool[i] != null) _pool[i].enabled = false;
+            _previous = ActiveLineCount;
+        }
+
+        internal void Clear()
+        {
+            _pending = ActiveLineCount = ImpactCount = ChainCount = PoisonCount = FrozenCount = 0;
+            foreach (var line in _pool) if (line != null) line.enabled = false;
+            _previous = 0;
+        }
+
+        public void Dispose()
+        {
+            Clear();
+            _pool.Clear();
+            BattleSpriteGeometry.Release(_root);
+        }
+    }
+#endif
 }
 #endif
