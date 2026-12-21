@@ -35,7 +35,11 @@ namespace MyDefenseGame.Editor.Tests
         }
         [Test] public void LabUiLongUnbrokenPathsWrapWithoutLosingCharacters()
         {
-            var style=new GUIStyle(EditorStyles.label){wordWrap=true};
+            // Batch EditMode can start before the first Inspector initializes EditorStyles.
+            var label = Application.isBatchMode
+                ? EditorGUIUtility.GetBuiltinSkin(EditorSkin.Inspector).label
+                : EditorStyles.label;
+            var style = new GUIStyle(label) { wordWrap = true };
             string token="C:/Users/Test/AppData/LocalLow/MyDefense/BalanceLab/"+new string('W',100)+".json";
             string wrapped=DevelopmentBalanceLab.WrapLongTokens(token,180,style);
             Assert.That(wrapped,Does.Contain("\n"));Assert.That(wrapped.Replace("\n",""),Is.EqualTo(token));

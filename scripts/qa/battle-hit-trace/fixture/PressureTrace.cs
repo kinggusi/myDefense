@@ -61,6 +61,7 @@ public static class PressureTrace
     public static void Log(string stage,NetworkRunner runner,ulong shot=0,long actor=0,uint net=0,ulong runtime=0,long species=0,string details="",Vector3 pos=default,string room=null)
     {
         if(writer==null && (memory==null || !memory.IsActive))return;
+        using var benchmarkScope = new FrameCosts.Scope(FrameCosts.Part.Trace);
         int tick=runner!=null&&runner.IsRunning?runner.Tick.Raw:-1;
         QueryPerformanceCounter(out long qpc);
         if(memory!=null && memory.IsActive){

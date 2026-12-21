@@ -10,6 +10,8 @@ namespace MyDefense.Battle.Presentation
         private BattleUnitArtCatalog _catalog;
         private BattleUnitVisual _kind;
         private UnitPresentationProfile _profile;
+        private BattleUnitPoseArt _front;
+        public bool IsFrontOnly => _front != null;
         private bool _darkBold;
         private Transform _stage;
         private Material _material;
@@ -75,8 +77,13 @@ namespace MyDefense.Battle.Presentation
                 }
                 // Spawned units and moved units both stand on the painted tile surface.
                 if (parent != null && _tileMesh != null)
+                {
                     foot.y = parent.TransformPoint(Vector3.up * _tileMesh.bounds.max.y).y + .010f
                         + (_profile != null ? _profile.footOffset.y + .735f : 0f);
+                    // The front sheets include a transparent margin below the feet.
+                    // Keep the contact shadow with the body, inside the painted tile.
+                    if (_front != null) foot.z -= .16f;
+                }
                 return foot;
             }
         }
@@ -89,13 +96,31 @@ namespace MyDefense.Battle.Presentation
             => profile != null && profile.IsValid(darkBold, out _)
                 && ConfigureInternal(profile.fallbackCatalog, profile.animationArchetype, darkBold, profile);
 
-        private bool ConfigureInternal(BattleUnitArtCatalog catalog, BattleUnitVisual kind, bool darkBold, UnitPresentationProfile profile)
+        public bool ConfigureFront(BattleUnitArtCatalog catalog, long species)
         {
-            if (catalog == null || (profile == null && !catalog.Available(kind, darkBold))) return false;
+            if (!BattleRosterArt.TryFront(species, out var front) || catalog == null || catalog.ReliefShader == null)
+                return false;
+            if (!ConfigureInternal(catalog, default, false, null, front)) return false;
+            BoundSpecId = species;
+            return true;
+        }
+
+        public void PlayFrontAttack(BattleProjectileNetworkState projectile)
+        {
+            if (IsFrontOnly)
+                AnimateShot(projectile.RuntimeProjectileId, projectile.ResolvePresentationTargetPosition(),
+                    false, 0, projectile.IsUnitSpecial);
+        }
+
+        private bool ConfigureInternal(BattleUnitArtCatalog catalog, BattleUnitVisual kind, bool darkBold,
+            UnitPresentationProfile profile, BattleUnitPoseArt front = null)
+        {
+            if (catalog == null || (front == null && profile == null && !catalog.Available(kind, darkBold))) return false;
             ReleaseArtwork();
             _released = false;
             _catalog = catalog; _kind = kind; _darkBold = darkBold;
             _profile = profile;
+            _front = front;
             long instanceKey = GetComponent<UnitData>()?.serverId ?? GetInstanceID();
             _idlePhase = (instanceKey % 97) * 2.39996f;
             BoundSpecId = GetComponent<UnitData>()?.specId ?? 0L;
@@ -227,6 +252,17 @@ namespace MyDefense.Battle.Presentation
             float release = age < windup ? 0 : Mathf.SmoothStep(0f, 1f, (age - windup) / .052f)
                 * (1f - Mathf.SmoothStep(0f, 1f, (age - windup - .052f) / Mathf.Max(.01f, recoverEnd - windup - .052f)));
             float breath = Mathf.Sin(Time.time * 2.7f + _idlePhase);
+            if (_front != null)
+            {
+                // Keep a single illustration grounded and fire the normal projectile. No synthetic rear view.
+                const float height = 1.075f;
+                float kick = wind * .026f - release * .045f;
+                Show(_body, _front, BattleArtPose.Idle, BattleArtFacing.Front, Foot, height,
+                    _facing == BattleArtFacing.Side && !_mirror,
+                    motion: new Vector4(kick, .008f * breath - .035f * wind + .025f * release, 0f, 0f));
+                ShowShadow();
+                return;
+            }
             Vector4 motion;
             float reach = _strongShot ? 1.35f : 1f;
             switch (_kind)
@@ -282,6 +318,11 @@ namespace MyDefense.Battle.Presentation
                     DrawRibbon(i, EmissionPoint, flying ? flyingPoint + ArtRotation * Vector3.up * .16f :
                         at + ArtRotation * Vector3.up * .23f, tether);
             }
+            ShowShadow();
+        }
+
+        private void ShowShadow()
+        {
             if (_shadow != null)
             {
                 _shadow.color=new Color(1,1,1,_previewDim);
@@ -392,7 +433,7 @@ namespace MyDefense.Battle.Presentation
             BattleSpriteGeometry.Release(_material); BattleSpriteGeometry.Release(_stringMaterial);
             BattleSpriteGeometry.Release(_shadowSprite); BattleSpriteGeometry.Release(_shadowTexture);
             BattleSpriteGeometry.Release(_handMagic); _handMagic = null; _handGlow = null;
-            _stage = null; _legacy = null;
+            _stage = null; _legacy = null; _front = null;
             for (int i = 0; i < 3; i++) { _dolls[i] = null; _ribbonPulses[i] = null; _ribbonEnds[i] = null; }
         }
         private void OnDestroy() => ReleaseArtwork();

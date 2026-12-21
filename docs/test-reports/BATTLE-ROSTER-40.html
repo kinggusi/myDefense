@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>왹져 디펜스 · 전투 외형 도감</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#edf5ff;background:radial-gradient(ellipse at 12% -10%,#1b3454,transparent 50%),#09111f;font:15px/1.5 "Malgun Gothic",sans-serif;min-height:100vh}
+main{max-width:1320px;margin:auto;padding:32px 4vw 60px}
+header,nav,.title,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,.line{justify-content:space-between}
+h1{font-size:clamp(25px,3.7vw,40px);letter-spacing:-.05em;margin:0}small,.key{font:700 12px monospace;letter-spacing:.12em;color:#7ae6f1}
+nav{margin:22px 0 14px}button{cursor:pointer;border:1px solid #34455e;border-radius:9px;color:inherit;background:#101f33;padding:9px 14px;font:inherit}
+nav button[aria-pressed=true]{background:#87ebf3;color:#102036;font-weight:bold}button:hover,button:focus-visible{border-color:#88e7ff;outline:none}
+section{margin-top:22px}.title{margin-bottom:10px;color:var(--color);font-weight:bold;font-size:14px}.title:after{content:"";height:1px;background:#293d56;flex:1}.title span,p{color:#9cb1ca}p{margin:5px 0;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.card{padding:8px 7px 10px;background:linear-gradient(160deg,#223652,#101a2d);display:flex;flex-direction:column;align-items:center;min-width:0}
+.card:hover,.card:focus-visible{box-shadow:inset 0 0 0 1px var(--color);border-color:var(--color)}
+.card .line{width:100%;color:var(--color);font:bold 12px monospace}.flag{font:11px "Malgun Gothic",sans-serif;color:#b5c9e0}
+.portrait{display:block;width:100%;aspect-ratio:1;background-repeat:no-repeat;filter:drop-shadow(0 5px 6px #01081b66)}
+.name{font-size:clamp(12px,1.15vw,15px);font-weight:bold;letter-spacing:-.04em}
+dialog{background:#101d32;color:inherit;border:1px solid #405777;padding:20px;border-radius:15px;width:min(90vw,430px)}dialog::backdrop{background:#010611dc}
+#hero{max-height:54vh;width:auto;max-width:100%;margin:0 auto}h2{margin:6px 0 0}#controls{margin-top:20px}footer{margin-top:32px;border-top:1px solid #33415b;padding-top:16px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:520px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.card{padding:6px 3px}nav button{font-size:13px;padding:7px 11px}.name{font-size:11px}.flag{font-size:10px}}
+a{color:#86eaf5;text-underline-offset:4px}
+#field{margin-top:35px;border-top:1px solid #34455e;padding-top:20px}
+.captures{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
+.captures a{flex:1 1 260px;max-width:390px;text-align:center}
+.captures img{display:block;width:100%;height:auto;border-radius:12px;margin-top:10px}
+</style>
+<main>
+<header><div><small>WAKJEO DEFENSE &nbsp; / &nbsp; BATTLE</small><h1>전투 외형 도감</h1></div><strong class="key" id="count"></strong></header>
+<p>카드를 눌러 확대하고 좌우 방향키로 비교하세요. 이름은 외형 시안 기준입니다. &nbsp; <a href="#field">실제 전투 화면 보기 ↓</a></p>
+<nav aria-label="등급 선택"></nav><div id="cards"></div>
+<section id="field"><small>NEPTUNE &nbsp; / &nbsp; WAVE 79</small><h2>실제 전투 화면</h2>
+<p>해왕성에서 40종을 한 번씩 배치했습니다. 아래쪽이 내 보드이고, 양쪽에 각각 4칸을 비웠습니다.</p>
+<div class="captures">
+<a href="battle-roster-40/host.png">Host<img src="battle-roster-40/host.png" width="390" height="844" loading="lazy" alt="Host 시점 전투 캡처"></a>
+<a href="battle-roster-40/client.png">Client<img src="battle-roster-40/client.png" width="390" height="844" loading="lazy" alt="Client 시점 전투 캡처"></a>
+</div></section>
+<footer><p>게임의 계정 및 해금 상태와 연결되지 않는 로컬 미리보기입니다. 31번과 32번은 본체를 공유합니다.</p>
+<p>Unity의 Feature Test Hub → Character → Single → Canonical에서 ID를 고르세요. 29~32번의 방향별 동작은 각 전용 프리뷰에서 재생할 수 있습니다.</p></footer>
+</main>
+<dialog aria-labelledby="name"><div class="line"><span class="key" id="id"></span><button id="close">닫기</button></div><div class="portrait" id="hero"></div>
+<h2 id="name"></h2><p id="note"></p><div class="line" id="controls"><button id="prev">← 이전</button><button id="next">다음 →</button></div></dialog>
+<script>
+const names=["플레임","트윈블레이드","골렘","캐논","사이오닉","크레센트","가디언","알케미","크리스탈","섀도우","피닉스","트리톤","오키드","솔라","마그몬","에코","크로니","유포","루나","젤리","허니","버블리","스파키","리프리","락키","플레리","실리","윈디","디아드","메카론","퍼펫티어 · 군단","퍼펫티어 · 귀환","네리온","볼타","베노크","브레인코어","타이탄골렘","봄리","프로스","아스트로노바"];
+const groups=[['노말',22,28,'#bfd1e4'],['에픽',15,21,'#c09aff'],['유니크',8,14,'#ffd16f'],['레전더리',1,7,'#76eabd'],['신화',29,40,'#ff87b1']];
+const actions=['교대 연격과 의식의 절단','집중 포격과 확산 미사일','1안 · 인형 셋이 공격하고 함께 폭발합니다.','2안 · 인형 하나를 던져 회수하고 주기적으로 폭발시킵니다.'];
+const silhouettes={
+  1:'용암 뿔을 앞세우는 붉은 코뿔소',2:'양팔이 금빛 낫으로 자란 난초 사마귀',3:'세 개의 석판이 떠 있는 고대 토템',
+  4:'등에 포신을 짊어진 푸른 소라게',5:'이마에 분홍 보석을 품은 초능력 오징어',6:'초승달 모양으로 날개를 편 가오리',7:'등껍질이 황금 방패인 수호 딱정벌레',
+  22:'동그란 물방울 속에 사는 아가미 요정',23:'귀가 플러그 모양인 전기 생명체',24:'견과 껍데기를 탄 새싹',
+  25:'보랏빛 돌등을 가진 작은 거북',26:'두 귀에 불씨가 피어나는 불꽃 정령',27:'소용돌이 껍데기를 멘 민트 달팽이',28:'날개 끝이 말려 있는 바람새'
+};
+const $=s=>document.querySelector(s);
+let visible=[],index=0;
+function paint(node,id){
+  let path,size='contain',pos='center';
+  if(id>=29 && id<=32){
+    path='Art/Battle/ShowroomConcepts/VisualVariants/DarkBold/'+['Diad','Mecharon','Puppeteer','Puppeteer'][id-29]+'BoardViews';
+    size='300% 100%';pos='left center';
+  }else{
+    const [sheet,first]=id<=7?['Legend',1]:id<=14?['Unique',8]:id<=21?['Epic',15]:id<=28?['Normal',22]:['Mythic',33];
+    const cell=id-first;
+    path='Resources/Battle/Roster/'+sheet;
+    size='300% 300%';pos=(cell%3*50)+'% '+(Math.floor(cell/3)*50)+'%';
+    if(id===40)pos='50% 99.76%';
+  }
+  node.style.backgroundImage='url("../../Client/Assets/'+path+'.png")';
+  node.style.backgroundSize=size;node.style.backgroundPosition=pos;
+}
+function view(at){
+  index=(at+visible.length)%visible.length;
+  const id=visible[index];
+  $('#id').textContent='ID '+String(id).padStart(2,'0')+' · '+groups.find(g=>id>=g[1]&&id<=g[2])[0];
+  paint($('#hero'),id);
+  $('#name').textContent=names[id-1];
+  $('#note').textContent=actions[id-29] || (id>32?'잠긴 신화 슬롯 · 개발용 전투에서 정면 외형 확인 가능':(silhouettes[id]?silhouettes[id]+' · ':'')+'정면 외형 · 기본 발사 반응');
+  if(!$('dialog').open)$('dialog').showModal();
+}
+function render(active){
+  $('#cards').replaceChildren();visible=[];
+  for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(b.textContent===active));
+  for(const [label,lo,hi,color] of groups){
+    if(active!=='전체'&&active!==label)continue;
+    const section=document.createElement('section');
+    section.style.setProperty('--color',color);
+    section.innerHTML='<div class="title">'+label+' <span>'+(hi-lo+1)+'종</span></div><div class="grid"></div>';
+    for(let id=lo;id<=hi;id++){
+      const button=document.createElement('button');
+      button.className='card';
+      button.innerHTML='<div class="line">#'+String(id).padStart(2,'0')+' <span class="flag">'+(id>32?'잠금':actions[id-29]?'방향별':'정면')+'</span></div><div class="portrait"></div><span class="name">'+names[id-1]+'</span>';
+      paint(button.children[1],id);
+      button.onclick=()=>view(visible.indexOf(id));visible.push(id);
+      section.lastChild.append(button);
+    }
+    $('#cards').append(section);
+  }
+  $('#count').textContent=visible.length+' / 40';
+}
+for(const label of ['전체',...groups.map(g=>g[0])]){
+  const button=document.createElement('button');
+  button.textContent=label;button.onclick=()=>render(label);$('nav').append(button);
+}
+$('#prev').onclick=()=>view(index-1);$('#next').onclick=()=>view(index+1);$('#close').onclick=()=>$('dialog').close();
+$('dialog').onkeydown=e=>{if(e.key==='ArrowLeft')view(index-1);if(e.key==='ArrowRight')view(index+1)};
+render('전체');
+</script>
+</html>

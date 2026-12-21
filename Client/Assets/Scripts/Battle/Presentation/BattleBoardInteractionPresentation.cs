@@ -241,7 +241,8 @@ namespace MyDefense.Battle.Presentation
                 Vector3 foot=root-Vector3.up*.735f;Vector3 screen=camera.WorldToScreenPoint(foot);
                 _root.gameObject.SetActive(screen.z>0&&camera.pixelRect.Contains(screen));
                 Rect tile=ScreenRect(camera,new Bounds(foot,new Vector3(1.02f,.01f,1.02f)));
-                float width=Mathf.Min(grade>4?34f:24f,tile.width*.56f);
+                float width = grade > 4 ? Mathf.Min(34f, tile.width * .56f)
+                    : Mathf.Clamp(tile.width * .34f, 13f, 19f);
                 float height=Mathf.Clamp(tile.height*.30f,12f,16f);
                 _label.fontSize=Mathf.Clamp(Mathf.FloorToInt(height)-1,10,12);
                 Place(_root,new Rect(tile.xMin+1,tile.yMin+1,width,height));_label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);

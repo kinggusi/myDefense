@@ -60,6 +60,7 @@ namespace MyDefense.Battle.Showroom
         private string _alienLoadError;
         private string _status;
         private Transform _preview;
+        private Sprite _frontSprite;
         private MutationAuraView _mutationAura;
 
         protected override string Title => "Battle Showroom | Character";
@@ -133,6 +134,10 @@ namespace MyDefense.Battle.Showroom
 
             GUILayout.Label("Canonical Alien ID");
             _settings.alienId = GUILayout.TextField(_settings.alienId ?? string.Empty, 10);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("< Prev")) StepRoster(-1);
+            if (GUILayout.Button("Next >")) StepRoster(1);
+            GUILayout.EndHorizontal();
             GUILayout.Label("Preview grade");
             _settings.grade = GUILayout.SelectionGrid(_settings.grade, Grades, 3);
             GUILayout.Label("Preview level");
@@ -167,7 +172,17 @@ namespace MyDefense.Battle.Showroom
 
             GUILayout.Space(12);
             GUILayout.Label(_status ?? string.Empty, GUI.skin.box);
-            GUILayout.Label("Missing assets: per-Alien Model/Sprite/Prefab and Idle/Move/Attack/Skill clips.");
+            GUILayout.Label("Roster stills show the front pose. Select a concept for its directional clips.");
+        }
+
+        private void StepRoster(int direction)
+        {
+            if (!int.TryParse(_settings.alienId, out int current) || current < 1 || current > BattleRosterArt.Count)
+                current = direction > 0 ? 0 : 1;
+            int id = (current - 1 + BattleRosterArt.Count + direction) % BattleRosterArt.Count + 1;
+            _settings.alienId = id.ToString(CultureInfo.InvariantCulture);
+            _settings.grade = id <= 7 ? 3 : id <= 14 ? 2 : id <= 21 ? 1 : id <= 28 ? 0 : 4;
+            ApplyPreview();
         }
 
         private void DrawConceptControls(float width)
@@ -438,6 +453,8 @@ namespace MyDefense.Battle.Showroom
 
         private void ClearCanonicalPreview()
         {
+            if (_frontSprite != null) Destroy(_frontSprite);
+            _frontSprite = null;
             if (_preview != null)
             {
                 _preview.gameObject.SetActive(false);
@@ -466,11 +483,11 @@ namespace MyDefense.Battle.Showroom
 
             string mutation = DevelopmentMythicFixtureRules.Mutations[_settings.mutation];
             bool active = _settings.mutationState == 1 && mutation != DevelopmentMythicFixtureRules.NoneMutation;
-            if (_commonBattleMesh == null || _commonBattleMesh.sharedMesh == null
-                || _commonBattleRenderer == null || _commonBattleRenderer.sharedMaterials.Length == 0)
-                return Fail("The common Battle prefab or its mesh/material is missing.");
             if (_previewCamera == null)
                 return Fail("The preview camera is missing.");
+            _frontSprite = BattleRosterArt.CreatePreview(id);
+            if (_frontSprite == null)
+                return Fail($"Alien {id} has no roster sprite.");
 
             _preview = new GameObject("Appearance Comparison").transform;
             _preview.SetParent(transform, false);
@@ -484,7 +501,7 @@ namespace MyDefense.Battle.Showroom
             }
             _status = $"Left: Original. Right: {MutationStates[_settings.mutationState]} {mutation}.\n"
                 + $"Alien {id} | {Grades[_settings.grade]} | Level {level}\n"
-                + "Rendering: common Battle prefab mesh and materials.";
+                + $"{BattleRosterArt.Label(id)} · Front sprite";
             UpdateCamera();
             return true;
         }
@@ -500,13 +517,11 @@ namespace MyDefense.Battle.Showroom
             var item = new GameObject(label, typeof(UnitData));
             item.transform.SetParent(_preview, false);
             item.transform.localPosition = new Vector3(x, 0f, 0f);
-            var model = new GameObject("Common Battle mesh", typeof(MeshFilter), typeof(MeshRenderer));
+            var model = new GameObject("Roster front", typeof(SpriteRenderer));
             model.transform.SetParent(item.transform, false);
-            model.transform.localScale = _commonBattleMesh.transform.localScale * 0.8f;
-            model.GetComponent<MeshFilter>().sharedMesh = _commonBattleMesh.sharedMesh;
-            model.GetComponent<MeshRenderer>().sharedMaterials = _commonBattleRenderer.sharedMaterials;
+            model.GetComponent<SpriteRenderer>().sprite = _frontSprite;
             item.GetComponent<UnitData>().grade = Grades[_settings.grade];
-            item.AddComponent<AlienGradeView>();
+            // Keep the authored colours. The controls report grade without tinting the sprite.
             return item;
         }
 
@@ -515,10 +530,13 @@ namespace MyDefense.Battle.Showroom
             if (_preview == null || _previewCamera == null)
                 return;
 
-            foreach (Transform item in _preview)
-                item.localRotation = Quaternion.Euler(0f, _settings.rotation, 0f);
-
             Quaternion rotation = _settings.battleAngle ? _battleCameraRotation : Quaternion.Euler(27f, 0f, 0f);
+            foreach (Transform item in _preview)
+            {
+                Transform model = item.Find("Roster front");
+                model.rotation = rotation * Quaternion.Euler(0f, 0f, _settings.rotation);
+                model.localPosition = model.localRotation * Vector3.down * .75f;
+            }
             _previewCamera.transform.SetPositionAndRotation(
                 _preview.position - rotation * Vector3.forward * 10f, rotation);
             _previewCamera.orthographic = true;
@@ -542,6 +560,11 @@ namespace MyDefense.Battle.Showroom
             }
             float aspect = area.width * Screen.width / Mathf.Max(1, Screen.height);
             _previewCamera.orthographicSize = Mathf.Max(1.8f, 1.7f / Mathf.Max(0.15f, aspect)) / _settings.zoom;
+        }
+
+        private void OnDestroy()
+        {
+            if (_frontSprite != null) Destroy(_frontSprite);
         }
 
         protected override void ReturnToHub()

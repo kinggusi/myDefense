@@ -93,8 +93,9 @@ namespace MyDefense.Battle.Editor.Tests
             {
                 unit.name = "FusionKidnapUnit";
                 var data = unit.AddComponent<UnitData>();
-                data.specId = 1;
-                data.grade = "NORMAL";
+                // The first forty IDs now have art. Exercise the existing unillustrated fallback.
+                data.specId = 41;
+                data.grade = "MYTHIC";
                 var controller = owner.AddComponent<BattleDevelopmentArtOverride>();
                 var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
                 Assert.That(catalog, Is.Not.Null);
@@ -111,8 +112,8 @@ namespace MyDefense.Battle.Editor.Tests
                 Assert.That(shell.ArtworkVisible, Is.True);
                 Assert.That(primitive.forceRenderingOff, Is.True);
                 Assert.That(primitive.enabled, Is.True);
-                Assert.That(data.grade, Is.EqualTo("NORMAL"));
-                Assert.That(data.specId, Is.EqualTo(1));
+                Assert.That(data.grade, Is.EqualTo("MYTHIC"));
+                Assert.That(data.specId, Is.EqualTo(41));
                 var image = unit.GetComponentInChildren<SpriteRenderer>();
                 Assert.That(image.sprite.texture, Is.SameAs(Resources.Load<Texture2D>(BattleMutationShellView.ResourcePath)));
                 Color toxic = image.color;
@@ -142,7 +143,7 @@ namespace MyDefense.Battle.Editor.Tests
                 Assert.That(shell.ArtworkVisible, Is.False);
                 Assert.That(primitive.forceRenderingOff, Is.False);
                 Assert.That(primitive.enabled, Is.False);
-                data.specId = 1;
+                data.specId = 41;
                 data.activeMutationType = null;
                 resolve.Invoke(controller, args);
                 Assert.That(primitive.enabled, Is.True);
