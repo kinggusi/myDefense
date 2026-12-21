@@ -17,13 +17,18 @@ namespace MyDefense.Battle.Presentation
         [SerializeField] private RectInt[] _frames;
         [SerializeField] private float[] _feet;
         public bool Available => _original != null && _frames != null && _frames.Length == 3;
+        internal bool HasFront => _original != null && _frames?.Length == 1;
+        internal static BattleDirectionArt FrontOnly(Texture2D texture, RectInt area) =>
+            new BattleDirectionArt { _original = texture, _frames = new[] { area } };
+        private BattleDirectionArt() { }
         public bool HasDarkBold => Available && _darkBold != null
             && _darkBold.width == _original.width && _darkBold.height == _original.height;
         public bool HasValidBounds => Available && BattleEffectArt.ValidFrames(_original, _frames);
 
         public Sprite Create(BattleArtFacing facing, float height, bool darkBold)
         {
-            if (!Available || darkBold && !HasDarkBold || height <= 0f) return null;
+            if ((!Available && !(HasFront && facing == BattleArtFacing.Front)) ||
+                darkBold && !HasDarkBold || height <= 0f) return null;
             int index = Mathf.Clamp((int)facing, 0, 2);
             RectInt r = _frames[index];
             if (r.width <= 0 || r.height <= 0) return null;
@@ -43,6 +48,9 @@ namespace MyDefense.Battle.Presentation
     public sealed class BattleUnitPoseArt
     {
         [SerializeField] private BattleDirectionArt[] _poses;
+        private BattleUnitPoseArt() { }
+        internal static BattleUnitPoseArt FrontOnly(Texture2D texture, RectInt area) =>
+            new BattleUnitPoseArt { _poses = new[] { BattleDirectionArt.FrontOnly(texture, area) } };
         public BattleDirectionArt Pose(BattleArtPose pose)
             => _poses != null && (int)pose < _poses.Length ? _poses[(int)pose] : null;
         public bool Available(bool darkBold)

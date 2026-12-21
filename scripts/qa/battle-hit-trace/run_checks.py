@@ -53,6 +53,10 @@ def main(args):
     unit = compile_test(compiler, folder, "BufferedTraceTests")
     run([unit, folder])
     run([sys.executable, "-B", TESTS / "TestReceipt.py", folder])
+    run([sys.executable, "-B", TESTS / "TestFrames.py"])
+    run([sys.executable, "-B", TESTS / "TestWindows.py"])
+    run([sys.executable, "-B", TESTS / "TestWindowTiming.py"])
+    run([sys.executable, "-B", TESTS / "TestFusionPlayer.py"])
     proof = {}
     if args.replay or args.rejoin_replay:
         exe = compile_test(compiler, folder, "ReplayR14", ["/reference:Microsoft.VisualBasic.dll"])

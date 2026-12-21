@@ -43,6 +43,8 @@ public sealed class PlanetPairObserver : MonoBehaviour
     }
 
     BattleWaveStateAuthority authority;
+    NetworkRunner clientRunner;
+    PlanetClientPhaseSampler clientSampler;
     BattleMonsterPresentationCoordinator presentation;
     PlanetContentApplicator profile;
     BattleP1ValidationSessionProfile request;
@@ -110,8 +112,25 @@ public sealed class PlanetPairObserver : MonoBehaviour
         BattleMonsterNetworkState.PresentationReady+=OnMonster;
         BattleMonsterNetworkState.PresentationRemoved+=OnRemove;
         BattleProjectileNetworkState.PresentationSpawned+=OnShot; BattleProjectileSpawner.PresentationPrimaryArtHit+=OnArtHit; BattleProjectileSpawner.PresentationCastAccepted+=OnCast;
-        var sampler=gameObject.AddComponent<PlanetAuthorityTickSampler>(); sampler.Observer=this;
-        if(authority.HasStateAuthority) authority.Runner.AddGlobal(sampler);
+        if (authority.HasStateAuthority)
+        {
+            var sampler = gameObject.AddComponent<PlanetAuthorityTickSampler>();
+            sampler.Observer = this;
+            authority.Runner.AddGlobal(sampler);
+        }
+        else
+        {
+            try
+            {
+                clientRunner = authority.Runner;
+                if (clientRunner.GameMode != GameMode.Client)
+                    throw new InvalidOperationException("Expected a Fusion Client for the phase sampler.");
+                clientSampler = gameObject.AddComponent<PlanetClientPhaseSampler>();
+                clientRunner.AddGlobal(clientSampler);
+            }
+            catch (Exception error) { Fail("Client phase setup failed: " + error.Message); }
+            if (finished) yield break;
+        }
         Debug.Log($"[PlanetSurvey] READY map={profile.ActiveMapId} wave={request.InitialWave} slot={local} host={authority.HasStateAuthority} environment={profile.ActiveEnvironment.name}");
         portalStart=presentation.SpawnEffectCount;
         if(authority.HasStateAuthority){authority.Runner.SessionInfo.IsOpen=false;authority.Runner.SessionInfo.IsVisible=false;}
@@ -173,6 +192,15 @@ public sealed class PlanetPairObserver : MonoBehaviour
                 var anchors=PathManager.Instance.GetPath(lane);int i=0;
                 foreach(var anchor in anchors)PressureTrace.Log("waypoint",authority.Runner,details:((int)lane+1)+"/"+(i++),pos:anchor.position);
             }
+            try
+            {
+                bool client = !authority.HasStateAuthority;
+                if (client && (clientSampler == null || clientRunner != authority.Runner))
+                    throw new InvalidOperationException("Client phase sampler lost before crowd gate.");
+                FrameCosts.Begin(client);
+            }
+            catch (Exception error) { Fail("Frame cost setup failed: " + error.Message); }
+            if (finished) yield break;
             WriteGate("crowdready");
             yield return Until(()=>Both("crowdready"),20,"both 198-monster pre-release observations");
             if(finished)yield break;
@@ -192,7 +220,15 @@ public sealed class PlanetPairObserver : MonoBehaviour
         TakePicture("drain"); WriteGate("drained");
         yield return Until(()=>Both("drained"),30,"paired post-input drain"); if(finished)yield break;
         PressureTrace.Flush();
-        recording=false; Save();
+        recording=false;
+        try
+        {
+            DetachClientSampler();
+            FrameCosts.Finish(stem);
+        }
+        catch (Exception error) { Fail("Frame cost export failed: " + error.Message); }
+        if (finished) yield break;
+        Save();
         if(Environment.GetCommandLineArgs().Contains("-qaPressureRejoin"))
             yield return new PressureRejoinProbe().Verify(stem,request.SessionName,authority);
         if(!PressureTrace.CompleteMemoryTrace()){
@@ -367,17 +403,62 @@ public sealed class PlanetPairObserver : MonoBehaviour
         while(Time.realtimeSinceStartupAsDouble<deadline){if(pred())yield break;yield return null;}
         Fail(requirement);
     }
+    // Detach from the original runner before the rejoin probe can install a new one.
+    void DetachClientSampler()
+    {
+        var runner = clientRunner;
+        var sampler = clientSampler;
+        clientRunner = null;
+        clientSampler = null;
+        if (sampler == null) return;
+        try
+        {
+            if (runner != null && runner.IsRunning) runner.RemoveGlobal(sampler);
+        }
+        finally
+        {
+            if (sampler != null) Destroy(sampler);
+        }
+    }
+
+    void CancelMeasurements()
+    {
+        try { DetachClientSampler(); }
+        catch (Exception error) { Debug.LogException(error); }
+        finally { FrameCosts.Cancel(); }
+    }
+
+    void OnApplicationQuit() => CancelMeasurements();
+
     void Fail(string reason)
     {
         if(finished)return; finished=true;
+        CancelMeasurements();
         Debug.LogError("[PlanetSurvey] FAILED "+reason); if(stem!=null)File.WriteAllText(stem+"-failure.txt",reason); Application.Quit(7);
     }
     void OnDestroy()
     {
+        CancelMeasurements();
         Application.logMessageReceived-=CheckAllocator;
         BattleMonsterNetworkState.PresentationReady-=OnMonster; BattleMonsterNetworkState.PresentationRemoved-=OnRemove;
         BattleProjectileNetworkState.PresentationSpawned-=OnShot; BattleProjectileSpawner.PresentationPrimaryArtHit-=OnArtHit; BattleProjectileSpawner.PresentationCastAccepted-=OnCast;
     }
+}
+
+[SimulationBehaviourAttribute(Stages = SimulationStages.Forward | SimulationStages.Resimulate, Modes = SimulationModes.Client)]
+public sealed class PlanetClientPhaseSampler : SimulationBehaviour, IBeforeAllTicks, IAfterAllTicks,
+    IBeforeClientPredictionReset, IAfterClientPredictionReset, IBeforeUpdateRemotePrefabs, IAfterUpdateRemotePrefabs
+{
+    public void BeforeAllTicks(bool resimulation, int tickCount) =>
+        FrameCosts.BeforePhase(resimulation ? FrameCosts.Phase.Resimulation : FrameCosts.Phase.Forward, tickCount);
+
+    public void AfterAllTicks(bool resimulation, int tickCount) =>
+        FrameCosts.AfterPhase(resimulation ? FrameCosts.Phase.Resimulation : FrameCosts.Phase.Forward, tickCount);
+
+    public void BeforeClientPredictionReset() => FrameCosts.BeforePhase(FrameCosts.Phase.PredictionReset);
+    public void AfterClientPredictionReset() => FrameCosts.AfterPhase(FrameCosts.Phase.PredictionReset);
+    public void BeforeUpdateRemotePrefabs() => FrameCosts.BeforePhase(FrameCosts.Phase.RemotePrefabs);
+    public void AfterUpdateRemotePrefabs() => FrameCosts.AfterPhase(FrameCosts.Phase.RemotePrefabs);
 }
 
 public sealed class PlanetAuthorityTickSampler : SimulationBehaviour, IAfterTick

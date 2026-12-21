@@ -11,14 +11,29 @@ param(
     [ValidateSet('Off','Stream','Memory')][string]$TraceMode = 'Off',
     [switch]$Rejoin,
     [switch]$Client15,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [ValidateRange(30,300)][int]$ServerReadySeconds = 90,
+    [switch]$WindowProbe,
+    [switch]$WindowRun,
+    [switch]$WindowCapture,
+    [switch]$WindowTiming
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'LocalServer.Runtime.ps1')
 
 function New-BattlePairPlan {
-    param($Map, $Wave, $TraceMode, [bool]$Rejoin, [bool]$Client15)
+    param($Map, $Wave, $TraceMode, [bool]$Rejoin, [bool]$Client15, [bool]$WindowProbe = $false,
+          [bool]$WindowRun = $false, [bool]$WindowCapture = $false, [bool]$WindowTiming = $false)
+    if ($WindowTiming -and (!$WindowRun -or $WindowCapture)) {
+        throw 'Timing needs an automatic window run without screenshots.'
+    }
+    if (($WindowCapture -and !$WindowRun) -or ($WindowRun -and (!$WindowProbe -or $Map -ne 'NEPTUNE' -or $Wave -ne 79))) {
+        throw 'The automatic window run requires -WindowProbe -WindowRun -Map NEPTUNE -Wave 79.'
+    }
+    if ($WindowProbe -and $TraceMode -ne 'Off') {
+        throw 'The window probe requires a graphical player, without the hit-trace fixture.'
+    }
     if ($TraceMode -ne 'Off' -and ($Map -ne 'NEPTUNE' -or $Wave -ne 79)) {
         throw 'The hit-trace fixture requires NEPTUNE W079.'
     }
@@ -28,6 +43,10 @@ function New-BattlePairPlan {
     [pscustomobject]@{
         Session = 'P1VAL-{0}-W{1:D3}-{2}' -f $Map.ToUpperInvariant(), [int]$Wave, [guid]::NewGuid().ToString('N').Substring(0,12)
         Trace = $TraceMode -ne 'Off'
+        WindowProbe = $WindowProbe
+        WindowRun = $WindowRun
+        WindowCapture = $WindowCapture
+        WindowTiming = $WindowTiming
         Map = $Map.ToUpperInvariant()
         Wave = $Wave
     }
@@ -37,6 +56,10 @@ function New-BattlePairPlayerArguments {
     param($Plan, $Role, $ApplicationId, $Api, $Width, $Height, $LogPath, $TraceMode, [bool]$Rejoin, [bool]$Client15)
     $arguments = @("-fusionSession=$($Plan.Session)","-fusionUserId=dev-$Role","-fusionRole=$Role","-battleArtPhotonAppId=$ApplicationId",
         '-env=local',"-apiBaseUrl=$Api",'-screen-fullscreen','0','-screen-width',$Width,'-screen-height',$Height,'-logFile',('"' + $LogPath + '"'))
+    if ($Plan.WindowProbe) { $arguments += '-qaBattleWindowProbe' }
+    if ($Plan.WindowRun) { $arguments += '-qaWindowRun' }
+    if ($Plan.WindowCapture) { $arguments += '-qaWindowCapture' }
+    if ($Plan.WindowTiming) { $arguments += '-qaWindowTiming' }
     if (!$Plan.Trace) { return $arguments + '-force-d3d11' }
     $arguments += @('-batchmode','-nographics','-planetPairSurvey','-planetSurvey198','-pressureTrace8')
     if ($TraceMode -eq 'Memory') { $arguments += '-qaPressureTraceMemory' }
@@ -45,8 +68,17 @@ function New-BattlePairPlayerArguments {
     return $arguments
 }
 
+function Get-BattleFusionHashes([string]$Managed) {
+    $hashes = [ordered]@{}
+    foreach ($part in 'Runtime','Realtime','Log','Common','Sockets') {
+        $dll = "Fusion.$part.dll"
+        $hashes[$dll] = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Managed $dll) -ErrorAction Stop).Hash
+    }
+    return $hashes
+}
+
 function Start-ValidationBattlePair {
-    $plan = New-BattlePairPlan $Map $Wave $TraceMode $Rejoin $Client15
+    $plan = New-BattlePairPlan $Map $Wave $TraceMode $Rejoin $Client15 $WindowProbe $WindowRun $WindowCapture $WindowTiming
     $root = Split-Path -Parent $PSScriptRoot
     $commonGitDir = git -C $root rev-parse --path-format=absolute --git-common-dir
     if ($LASTEXITCODE -ne 0) { throw 'This launcher must run from a project Git checkout.' }
@@ -64,6 +96,12 @@ function Start-ValidationBattlePair {
     if (!$metadata.Contains('DevelopmentMythicMutationFixturePanel')) { throw 'Select a Development Battle build.' }
     $observer = $metadata.Contains('PlanetPairObserver')
     $recorder = $metadata.Contains('BufferedPressureTrace')
+    if ($plan.WindowProbe -ne $metadata.Contains('BattleWindowProbe') -or
+        ($plan.WindowRun -and !$metadata.Contains('W079WindowScenario')) -or
+        ($plan.WindowTiming -and !$metadata.Contains('BattleWindowTiming')) -or
+        ($plan.WindowProbe -and !$metadata.Contains('QaStartupMute'))) {
+        throw 'Select the matching window probe build and -WindowProbe option.'
+    }
     if ($plan.Trace -ne $observer -or $plan.Trace -ne $recorder) { throw 'Select the matching regular or hit-trace Development build.' }
 
     if (!$ServerJar) {
@@ -113,16 +151,26 @@ function Start-ValidationBattlePair {
     $peers = @()
     $previousMute = [Environment]::GetEnvironmentVariable('MYDEFENSE_QA_MUTE','Process')
     try {
-        Wait-LocalServerReady $server $started $snapshot.Path $port $outLog $errLog $marker 90
+        Wait-LocalServerReady $server $started $snapshot.Path $port $outLog $errLog $marker $ServerReadySeconds
         $manifest = Get-Content -Raw -LiteralPath (Join-Path $preview.Source 'Client_Data/StreamingAssets/Balance/generated/balance-manifest.json') | ConvertFrom-Json
         foreach ($role in 'host','client') {
             $catalog = Invoke-RestMethod -Uri "$api/battle/entry/attack-snapshots?playerId=dev-$role" -Method Get -TimeoutSec 10 -MaximumRedirection 0
             if ($catalog.playerId -cne "dev-$role" -or !$manifest.contentHash -or $catalog.contentHash -ine $manifest.contentHash -or
                 $catalog.balanceVersion -cne $manifest.balanceVersion -or !@($catalog.aliens).Count) { throw "Incompatible $role attack snapshot." }
         }
-        [ordered]@{session=$plan.Session; map=$plan.Map; wave=$plan.Wave; trace=$TraceMode} |
-            ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $folder 'session.json')
-        if ($plan.Trace) { [Environment]::SetEnvironmentVariable('MYDEFENSE_QA_MUTE','1','Process') }
+        $sessionInfo = [ordered]@{session=$plan.Session; map=$plan.Map; wave=$plan.Wave; trace=$TraceMode}
+        if ($plan.WindowProbe) {
+            $sessionInfo['windowProbe'] = $true
+            $sessionInfo['windowRun'] = $plan.WindowRun
+            $sessionInfo['windowCapture'] = $plan.WindowCapture
+            $sessionInfo['windowTiming'] = $plan.WindowTiming
+        }
+        if ($plan.Trace -or $plan.WindowProbe) {
+            $installed = Join-Path (Split-Path -Parent $player) 'Client_Data/Managed'
+            $sessionInfo['fusionSha256'] = Get-BattleFusionHashes $installed
+        }
+        $sessionInfo | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $folder 'session.json')
+        if ($plan.Trace -or $plan.WindowProbe) { [Environment]::SetEnvironmentVariable('MYDEFENSE_QA_MUTE','1','Process') }
         foreach ($role in 'host','client') {
             $log = Join-Path $folder "$role.log"
             $gameArgs = New-BattlePairPlayerArguments $plan $role $applicationId $api $Width $Height $log $TraceMode $Rejoin $Client15
@@ -140,12 +188,31 @@ function Start-ValidationBattlePair {
             }
         }
         Write-Output ("Session {0} | logs {1}" -f $plan.Session, $folder)
-        if (!$plan.Trace) { Write-Output 'Use Start P1 Wave in the Host window. Close both windows to stop the local server.' }
+        if (!$plan.Trace -and !$plan.WindowRun) { Write-Output 'Use Start P1 Wave in the Host window. Close both windows to stop the local server.' }
         $deadline = [DateTime]::UtcNow.AddMinutes(10)
         while (@($peers | Where-Object { !$_.HasExited }).Count) {
+            if ($plan.WindowRun -and ([DateTime]::UtcNow -ge $deadline -or
+                @($peers | Where-Object { $_.HasExited -and $_.ExitCode -ne 0 }).Count)) {
+                throw "Graphical scenario failed or timed out. Inspect $folder"
+            }
             if ($server.HasExited) { throw 'The validation server exited during the run.' }
             if ($plan.Trace -and ([DateTime]::UtcNow -ge $deadline -or (Get-ChildItem -LiteralPath $folder -Filter '*-failure.txt'))) { throw "QA run failed or timed out. Inspect $folder" }
             Start-Sleep -Milliseconds 500
+        }
+        if ($plan.WindowProbe) {
+            if (@($peers | Where-Object ExitCode -NE 0).Count) { throw "Graphical player failed. Inspect $folder" }
+            foreach ($role in 'host','client') {
+                if ($plan.WindowTiming -and !(Test-Path -LiteralPath (Join-Path $folder "$role-window-timing.csv"))) {
+                    throw "Missing $role window timings. Inspect $folder"
+                }
+                if ($plan.WindowRun -and !(Test-Path -LiteralPath (Join-Path $folder "$role-window-cleared.txt"))) {
+                    throw "Missing $role wave completion. Inspect $folder"
+                }
+                if (!(Test-Path -LiteralPath (Join-Path $folder "$role-window-done.txt"))) {
+                    throw "Missing $role window receipt. Inspect $folder"
+                }
+            }
+            Write-Output "Check the graphical session with AnalyzeWindows.py: $folder"
         }
         if ($plan.Trace) {
             if (@($peers | Where-Object ExitCode -NE 0).Count -or (Get-ChildItem -LiteralPath $folder -Filter '*-failure.txt')) { throw "Failed QA run: $folder" }

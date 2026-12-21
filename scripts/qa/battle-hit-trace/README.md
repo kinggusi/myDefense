@@ -30,7 +30,7 @@ Copy-Item -LiteralPath $build -Destination $stage -Recurse -ErrorAction Stop
 
 ## 오프라인 검증
 
-Windows에서 Python 3.9 이상과 .NET Framework 4.x C# 컴파일러로 실행한다. 저장소 루트에서 다음 명령은 게임·서버를 시작하지 않고 17개 기록기 동작과 24개 CSV·완료 판정을 검사한다. 결과는 새 임시 폴더에 저장한다.
+Windows에서 Python 3.9 이상과 .NET Framework 4.x C# 컴파일러로 실행한다. 저장소 루트에서 다음 명령은 게임·서버를 시작하지 않고 기록기, CSV·완료 판정, 프레임별 경과 시간과 공격 ID 대조를 검사한다. 결과는 새 임시 폴더에 저장한다.
 
 ```powershell
 python -B scripts/qa/battle-hit-trace/run_checks.py
@@ -40,7 +40,7 @@ python -B scripts/qa/battle-hit-trace/run_checks.py
 
 ## 실제 계측용 Development 빌드
 
-1. 별도의 Unity 프로젝트 복사본과 **새 오버레이 출력 경로**를 준비한다. 아래 명령은 추적된 6개 전투 소스의 지문을 검사하고, 검사에 통과한 소스에만 계측을 더해 새 경로에 출력한다.
+1. 별도의 Unity 프로젝트 복사본과 **새 오버레이 출력 경로**를 준비한다. 아래 명령은 추적된 8개 전투 소스의 지문을 검사하고, 검사에 통과한 소스에만 계측을 더해 새 경로에 출력한다.
 
    ```powershell
    python -B scripts/qa/battle-hit-trace/prepare_fixture.py Client "$env:TEMP/BattleTraceOverlay"
@@ -61,3 +61,115 @@ python -B scripts/qa/battle-hit-trace/run_checks.py
 ```
 
 복귀 비교에는 `-Rejoin`을 추가한다. 일반 두 창으로 돌아갈 때는 일반 개발 빌드를 다시 `-Build`로 지정한다.
+
+## W079 프레임별 비용
+
+두 피어는 각자 198개체의 준비를 확인한 뒤 `gate_crowdready`를 쓰기 직전에 측정을 시작한다. 양쪽 `gate_drained`를 확인하면 프레임 계측을 중단하고 `host-costs.csv`와 `client-costs.csv`를 각자의 완료 장부보다 먼저 닫는다. 재접속, 결과 파일 출력, 보드 준비 시간은 측정에 포함되지 않는다. 두 모드에서 같은 구간을 비교할 때는 각 피어의 이벤트 파일에서 `gate_crowdready`와 `gate_drained`가 기록된 프레임을 찾고, 그 사이에서 전투와 입력 중지 후 대기를 구분한다.
+
+| 열 | 해석 |
+|---|---|
+| `frame` | 해당 프로세스의 Unity `Time.frameCount`. 같은 피어의 이벤트와 연결한다. |
+| `startMs` | 프레임에서 처음 관측한 계측 지점의 `Stopwatch.GetTimestamp()`를 밀리초로 변환한 값. 벽시계나 방 입장 이후 시간은 아니다. |
+| `gc` | 첫 관측 시점의 `GC.CollectionCount(0)` 누계. 구간별 횟수는 차분으로 계산한다. |
+| `warnings`, `shortProjectiles` | 메인 스레드 경고 수와 그중 동일 틱 스폰·소멸 문구가 포함된 경고 수. 고유 투사체 수와 다를 수 있다. |
+| `Simulation`, `Render` | Fusion의 NetworkRunnerUpdate 및 NetworkRunnerRender 실행 시간. 전체 Unity 프레임이나 GPU 렌더 시간을 뜻하지 않는다. |
+| `Despawn`, `Artwork` | 몬스터의 네트워크 소멸 처리와 해당 시각 요소 해제 처리 |
+| `Release`, `Acquire` | Fusion 기본 오브젝트 제공자의 반환 및 프리팹 획득 처리 |
+| `Trace` | 이벤트 기록기의 Log 호출 시간. 메모리 모드의 최종 CSV 저장은 측정 종료 후 실행한다. |
+
+마지막 네 줄의 각 이름에는 `Ms`와 `Calls`가 순서대로 붙는다. 한 프레임 안에서 같은 구간의 총 밀리초와 호출 횟수를 저장한다. **중첩된 구간의 시간을 더하지 않는다.** 예를 들어 Simulation 안에서 Despawn이 일어나고 그 안에서 Artwork가 실행되면 바깥쪽 시간에 안쪽 시간이 포함된다. 측정값은 실제 경과 시간이므로 스레드 대기도 포함할 수 있다.
+
+프레임 간격은 같은 파일에서 연속한 프레임 번호의 `startMs` 차이로 근사한다. 첫 프레임과 마지막 프레임은 일부만 측정될 수 있다. 서로 다른 피어의 프레임 번호나 Stopwatch 원점을 직접 비교하지 않는다. 피어 간 이벤트 정렬에는 기존 `*-events.csv`의 QPC와 `*-projection.txt`의 주파수를 사용한다.
+
+피어당 최대 65,536프레임의 값 타입 버퍼를 한 번 할당한다. 기록 누락이나 용량 초과, 저장 실패가 발생하면 해당 방을 제외한다. 종료할 때는 현재 PlayerLoop에서 계측용 래퍼와 로그 이벤트만 해제한다. 이 절차는 격리된 Development 오버레이용이며 Unity Profiler 캡처를 켜지 않는다.
+
+### 명중과 제거 프레임 대조
+
+두 프로세스가 모두 끝난 뒤 아래 명령에 실행기가 출력한 방 폴더를 지정한다. 한 PC에서 실행한 기본 W079 시험에 사용한다.
+
+```powershell
+python -B scripts/qa/battle-hit-trace/AnalyzeFrames.py $runFolder
+```
+
+분석기는 Host가 승인한 공격과 실제 피해 장부의 공격 ID·대상을 먼저 대조한다. 이후 각 피어에서 수신, 표시, 명중 연출 호출까지 확인한다. 마지막 단계는 일반 명중과 명중만 재생한 경로를 합쳐 한 번으로 센다. 화면에 실제로 그려진 픽셀은 검사하지 않는다.
+
+출력 JSON의 `missingShots`는 단계별로 누락된 공격 ID다. 누락, 중복, 대상 바뀜, 잘린 결과는 종료 코드가 0이 아니다. `removals`는 198마리가 제거된 프레임만 모은 값이다. `elapsedMs`는 해당 프레임의 간격 합계이며, `inclusiveMs`는 각 처리 구간의 누적 시간이다. `peak.elapsed`는 제거가 발생한 최장 프레임의 밀리초다.
+
+### Fusion 단계별 측정과 두 창용 플레이어 빌드
+
+평소 쓰는 Unity 프로젝트를 닫거나 SDK 파일을 교체할 필요가 없다. 다음 명령은 이 체크아웃의 현재 Client와 contracts를 새 경로에 복사한다. 복사본에서만 Fusion의 공식 모드 전환 명령을 실행하고 Battle.unity 단독 Windows Development 빌드를 만든다. 여기서 Release는 Fusion 라이브러리의 종류를 가리킨다. Unity의 Development 옵션은 계속 켜져 있다.
+
+```powershell
+$unity = 'C:/Program Files/Unity/Hub/Editor/6000.3.4f1/Editor/Unity.exe'
+$common = (Get-Item -Force -LiteralPath (git rev-parse --path-format=absolute --git-common-dir)).Parent.FullName
+$qa = Join-Path $common '_localbuild/P2Validation'
+$out = Join-Path $qa ('W079-' + [guid]::NewGuid().ToString('N'))
+python -B scripts/qa/battle-hit-trace/build_fusion_player.py --unity $unity --output $out --mode Release --trace
+if ($LASTEXITCODE -ne 0) { throw '빌드 로그를 확인하세요.' }
+$traceBuild = Join-Path $out 'player'
+.\scripts\Start-BattlePair.ps1 -Build $traceBuild -TraceMode Memory -Client15
+```
+
+- 새 폴더를 지정한다. Unity 첫 임포트와 패키지 해석에 시간이 걸릴 수 있다. 전환 로그는 `switch.log`, 빌드 로그는 `build.log`다. 복사본이 이미 해당 모드이면 전환은 생략한다.
+- 비교할 때는 새 출력 경로에서 `--mode Debug`로 반복한다. 각 모드의 Runtime, Realtime, Log, Common, Sockets 파일 5개가 SDK 원본과 일치해야 한다. 설치·실행 전에 검증할 때는 실행기에 `-CheckOnly`를 추가한다.
+- 로컬 Spring 초기화가 평소보다 오래 걸리면 실행기에 `-ServerReadySeconds 240`을 추가할 수 있다. 기본값은 90초, 허용 범위는 30~300초다. 이 옵션은 서버 시작 대기에만 적용된다. 준비 신호와 프로세스 및 포트 검증, 전투 시간은 유지한다.
+- 일반 두 창으로 직접 플레이하려면 **새 출력 경로에서 --trace를 생략**해 다시 빌드하고 `.\scripts\Start-BattlePair.ps1 -Build (Join-Path $out 'player') -Wave 79`를 사용한다. 계측 빌드와 일반 빌드는 실행기에서 서로 바꿔 쓸 수 없다.
+- 검증용 빌드 폴더에는 로컬 프로젝트의 복사본이 있다. 전체 폴더를 배포하거나 Git에 올리지 않는다.
+
+새 실행기로 계측한 방은 실행 직전 고정 플레이어에 설치된 Fusion DLL 5개의 SHA-256을 `session.json`의 `fusionSha256`에 기록한다. 아래 명령은 해당 방의 영수증을 현재 SDK와 대조한다. 영수증이 없는 예전 방에는 `--expect-fusion`을 사용할 수 없다. 저장된 해시는 로컬 재현을 위한 정보다.
+
+```powershell
+python -B scripts/qa/battle-hit-trace/AnalyzeFrames.py $runFolder --require-phases --expect-fusion Release
+```
+
+`client-phases.csv`의 `frame`을 같은 Client의 `client-costs.csv`와 일대일로 연결한다. 틱 묶음별로 재시뮬레이션과 일반 진행의 시간·호출 수·틱 수를 기록한다. 예측 상태 복원과 원격 프리팹 갱신에는 시간과 호출 수를 기록한다. 원격 프리팹 갱신은 앞의 틱 묶음에 포함될 수 있어 합산하지 않는다. 재시뮬레이션이 없는 프레임은 유효하다. 제거가 발생한 프레임에서 일반 진행 또는 원격 프리팹 콜백이 누락되거나 시작·종료가 짝을 이루지 않으면 분석에 실패한다.
+
+`client.phases.peakFrame`은 가장 긴 제거 프레임, `largestRemovalBatch`는 가장 많은 몬스터가 제거된 첫 프레임이다. `removalFrames`는 제거 프레임에서만 누적하며, `unobservedInCapture`에는 전체 구간에 호출이 없던 단계를 표시한다. `removalDelayMs`는 양쪽의 동일한 runtime ID와 NetworkId에 대해 Host 제거 기록부터 Client 제거 기록까지의 QPC 차이다. 한 Windows PC에서만 사용한다. p50과 p95는 오름차순에서 각각 50%, 95%에 도달하는 첫 표본이다. 네트워크 전송과 Client 처리·대기가 모두 들어가며 통신 지연만을 뜻하지 않는다.
+
+## 그래픽 창에서 W079 측정하기
+
+Windows의 고정 플레이어와 로컬 서버를 먼저 준비한다. 위에서 사용한 `$qa`와 `$unity`가 필요하다. 이 모드는 별도 폴더에 복제한 Development 플레이어에서만 사용할 수 있다. 두 창의 게임 오디오 출력만 0으로 설정한다. 다른 앱과 Windows 음량, 실제 소스의 효과음과 배경음은 유지한다.
+
+```powershell
+$window = Join-Path $qa ('window-' + [guid]::NewGuid().ToString('N'))
+python -B scripts/qa/battle-hit-trace/build_fusion_player.py --unity $unity --output $window --mode Release --window-probe
+if ($LASTEXITCODE -ne 0) { throw '윈도우 계측 빌드 실패' }
+$player = Join-Path $window 'player'
+.\scripts\Start-BattlePair.ps1 -Build $player -WindowProbe -WindowRun -WindowCapture -ServerReadySeconds 240
+```
+
+**실행 방법**
+
+- 위 명령은 두 창이 각각 자신의 보드에 개발용 신화 유닛 ID 29~32를 순서대로 6세트씩 요청한다. 두 창 모두 48칸 배치를 확인해야 Host가 W079를 시작한다. 양쪽에서 79웨이브 클리어, 웨이브 종료, 남은 몬스터 0을 확인하면 자동 종료한다. 그래픽 검증을 위해 테스트 DB와 P1VAL을 사용한다. 정산은 비활성이다.
+- 캡처 사용 시 각 창에서 첫 몬스터 관측 후 약 7초 및 21초에 Unity 게임 화면만 저장한다. 프레임 비교용으로 같은 명령에서 `-WindowCapture`를 빼고 별도 방에서 재실행한다. 캡처와 인코딩 비용이 성능에 영향을 줄 수 있다.
+- 직접 검증하려면 `-WindowRun`과 `-WindowCapture`를 모두 뺀다. 각 창에서 **Show P1 Fixture**로 유닛을 배치하고 Host의 **Start P1 Wave 079**로 시작한다. 완료 후 두 창을 정상 종료한다. 수동 모드는 스스로 유닛이나 웨이브를 준비하지 않는다.
+- 일반 전투 빌드, `--trace`로 만든 화면 없는 스트레스 빌드, `--window-probe` 빌드는 각각 별도다. 창 측정에서는 `-TraceMode Memory`, `-TraceMode Stream`, `-Client15`, `-Rejoin`을 사용하지 않는다. 실행기가 기본 JAR을 찾지 못하면 검증한 로컬 서버 JAR을 `-ServerJar`로 지정한다.
+
+실행기가 출력한 방 폴더를 `$runFolder`로 지정한다. 두 플레이어가 종료된 후 아래 명령을 실행한다.
+
+```powershell
+python -B scripts/qa/battle-hit-trace/AnalyzeWindows.py $runFolder --expect-fusion Release
+```
+
+분석기는 양쪽 CSV와 종료 기록을 대조한다. 자동 모드에서는 준비·클리어 기록과 24칸씩의 유닛 수를 확인하고, 캡처 요청 시 파일 형식과 해상도도 확인한다. 실제 외형과 UI 겹침은 PNG를 열어서 확인한다.
+
+- `observedWave`는 첫 몬스터 관측부터 마지막 생존 프레임 직후까지이며 스폰 사이 공백을 포함한다. `combat`은 연속한 두 LateUpdate에서 모두 해당 웨이브가 RUNNING이고 한 마리 이상 살아 있던 간격이다. p95는 오름차순에서 95%에 도달하는 첫 표본이다. `exitFrames`는 이 조건에서 벗어난 직후의 프레임 간격이며 일시적으로 양쪽 모두 몬스터가 없는 경우도 포함한다. 사망체의 Fade 이후 네트워크 객체 반환 시점은 별도 계측을 참고한다.
+- `fps`는 관측한 Unity 프레임 간격 수, `renderedFps`는 Unity 렌더 프레임 수 증가량을 관측 초로 나눈 값이다. 모니터 표시, GPU 단독 소요 시간 및 실제 체감과는 구분한다. `focused`와 `background`는 Unity의 Application.isFocused가 해당 간격 양끝에서 같은 경우만 집계한다. 관찰하지 못한 구간은 null이다.
+- 보드 유닛 수는 250ms 간격으로 읽는다. CSV는 약 1초마다 또는 버퍼가 찼을 때 기록한다. 분석에 실패한 방, 캡처 부하가 있는 방, 수동으로 중단한 방은 완주한 비교 표본과 구별한다.
+
+### W079 긴 프레임의 구간별 시간
+
+위 `--window-probe` 빌드로 대조 방과 계측 방을 순서대로 실행한다. 창을 닫거나 최소화하지 않는다. 각 방이 끝나면 실행기가 출력한 경로에 동일한 `AnalyzeWindows.py` 명령을 적용한다.
+
+```powershell
+.\scripts\Start-BattlePair.ps1 -Build $player -WindowProbe -WindowRun -Map NEPTUNE -Wave 79 -ServerReadySeconds 240
+.\scripts\Start-BattlePair.ps1 -Build $player -WindowProbe -WindowRun -WindowTiming -Map NEPTUNE -Wave 79 -ServerReadySeconds 240
+```
+
+`-WindowTiming`은 자동 실행에서만 켤 수 있고 `-WindowCapture`와 함께 사용할 수 없다. Windows 플레이어가 방과 권한을 확인한 뒤 PlayerLoop의 일곱 구간 앞뒤에 측정용 콜백을 삽입한다. 전투 중에는 최대 65,536개 프레임을 메모리에 보관하고 종료할 때 각 창의 `*-window-timing.csv`를 쓴다. 분석기는 일반 프레임 CSV와 행을 하나씩 맞춘다. 전투 구간에 빠진 콜백이 있거나 시간 합이 프레임 간격을 초과하면 실패한다.
+
+- 한 행은 이전 LateUpdate부터 그 행의 LateUpdate까지다. 앞 프레임의 PostLateUpdate와 다음 프레임의 TimeUpdate가 함께 들어갈 수 있다. `timing`은 `observedWave`와 같은 범위다. `slow`는 250ms 이상 간격의 합계, `longest`는 최장 5건이다. 각 간격 전후의 Fusion 틱, 두 필드의 생존 수, 포커스는 `before`와 `after`에서 확인한다. 두 표본 사이의 개별 사망이나 네트워크 객체 반환은 이 값으로 판별할 수 없다.
+- `stageMs`의 순서대로 `wait`는 화면 전환 대기와 엔진 시간 갱신, `finish`와 `present`는 렌더 마감과 화면 제출, `fusionUpdate`와 `fusionRender`는 Fusion 시뮬레이션과 표시 동기화, `scripts`는 ScriptRunBehaviourUpdate, `renderers`는 UpdateAllRenderers다. 소요 시간에는 스레드 대기도 포함된다. `other`에는 그 밖의 처리와 계측 비용이 남는다. GC 횟수는 수집 시간이나 지연의 원인을 뜻하지 않는다.
+- `cpuPercent`는 Windows 누적 시간의 차이로 구한다. `systemBusy`는 시스템 전체 시간 중 유휴 시간을 뺀 비율, `playerOfSystem`은 해당 창의 프로세스가 전체 CPU 용량에서 차지한 비율, `mainOfElapsed`는 해당 창의 메인 스레드 CPU 시간과 경과 시간의 비율이다. 같은 PC에서 두 번 관측한 시스템 부하는 더하지 않는다. `windows`는 프레임을 나누지 않고 1초 이상 모은 구간이다. 1초 미만 꼬리는 직전 구간에 합친다. 부하와 지연이 함께 나타나는지 살펴보는 보조 자료로 쓴다.
+- 새 창 빌드는 QA 복사본의 `BattleRunnerLifecycle.cs`에서 `-WindowTiming`일 때만 `WindowMonsterProvider`를 사용한다. 기존 Fusion 제공자의 몬스터 `ReleaseInstance` 호출 시작·종료 시각을 `monsterReturns` 열에 `시작/종료|시작/종료` 형식으로 저장한다. 기준은 창 CSV의 `startMs`와 같은 Stopwatch 밀리초다. Unity의 실제 메모리 해제 완료 시각이나 HP 0 도달 시각과는 다르다. 반환 시간은 기존 프레임 시간에 포함된다.
+- `timing.monsterReturns`는 웨이브 관측 구간, 250ms 이상 구간, 관측 종료 뒤의 반환 건수·프레임 수·소요 시간을 구분한다. `timing.longest`의 `returnStartOffsetsMs`는 각 간격 시작부터 반환 호출까지의 시간이다. `mainCpuMs`와 `waitMainCpuMs`는 각각 해당 간격 전체와 `wait` 내부에서 메인 스레드가 사용한 CPU 시간이다. Windows 스레드 시간은 일정 단위로 갱신되므로 단일 간격의 경과 시간에서 CPU 시간을 빼서 정확한 대기 시간으로 해석하지 않는다. 이전 CSV에는 새 수치가 표시되지 않는다.
