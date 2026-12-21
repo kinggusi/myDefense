@@ -57,6 +57,8 @@ namespace MyDefense.Battle.Showroom
 
         private Settings _settings;
         private CanonicalBattleAlienIdProvider _alienIds;
+        private UnitPresentationRegistry _profiles;
+        private BattleUnitArtCatalog _artCatalog;
         private string _alienLoadError;
         private string _status;
         private Transform _preview;
@@ -68,6 +70,8 @@ namespace MyDefense.Battle.Showroom
         private void Start()
         {
             CanonicalBattleAlienIdProvider.TryCreate(out _alienIds, out _alienLoadError);
+            _profiles = UnitPresentationRegistry.Load();
+            _artCatalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
             _settings = BattleShowroomPreferences.Load<Settings>(PreferenceId);
             _settings.concept = (BattleShowroomConcept)Mathf.Clamp((int)_settings.concept, 0, PreviewChoices.Length - 1);
             if (_settings.conceptElevation < 50f)
@@ -132,7 +136,14 @@ namespace MyDefense.Battle.Showroom
             }
 
             GUILayout.Label("Canonical Alien ID");
-            _settings.alienId = GUILayout.TextField(_settings.alienId ?? string.Empty, 10);
+            string input = GUILayout.TextField(_settings.alienId ?? string.Empty, 10);
+            if (input != _settings.alienId && long.TryParse(input, out long chosen)
+                && _alienIds != null && _alienIds.TryGetGrade(chosen, out var grade))
+            {
+                int index = Array.IndexOf(Grades, grade);
+                if (index >= 0) _settings.grade = index;
+            }
+            _settings.alienId = input;
             GUILayout.Label("Preview grade");
             _settings.grade = GUILayout.SelectionGrid(_settings.grade, Grades, 3);
             GUILayout.Label("Preview level");
@@ -150,7 +161,7 @@ namespace MyDefense.Battle.Showroom
             GUILayout.Space(12);
             GUILayout.Label("View");
             float zoom = GUILayout.HorizontalSlider(_settings.zoom, 0.6f, 2f);
-            GUILayout.Label("Rotation");
+            GUILayout.Label("Rotation · artwork: front / side / rear");
             float rotation = GUILayout.HorizontalSlider(_settings.rotation, -180f, 180f);
             bool battleAngle = GUILayout.Toggle(_settings.battleAngle, "Use Battle camera angle");
             if (zoom != _settings.zoom || rotation != _settings.rotation || battleAngle != _settings.battleAngle)
@@ -167,7 +178,7 @@ namespace MyDefense.Battle.Showroom
 
             GUILayout.Space(12);
             GUILayout.Label(_status ?? string.Empty, GUI.skin.box);
-            GUILayout.Label("Missing assets: per-Alien Model/Sprite/Prefab and Idle/Move/Attack/Skill clips.");
+            GUILayout.Label("ID selects the official grade. A different preview grade uses the common mesh.");
         }
 
         private void DrawConceptControls(float width)
@@ -459,7 +470,7 @@ namespace MyDefense.Battle.Showroom
             if (_alienIds == null)
                 return Fail(_alienLoadError);
             if (!long.TryParse(_settings.alienId, NumberStyles.None, CultureInfo.InvariantCulture, out long id)
-                || !_alienIds.Contains(id))
+                || !_alienIds.TryGetGrade(id, out string officialGrade))
                 return Fail("Alien ID is missing from canonical Alien data.");
             if (!int.TryParse(_settings.level, NumberStyles.None, CultureInfo.InvariantCulture, out int level) || level < 1)
                 return Fail("Enter a positive preview level.");
@@ -475,16 +486,20 @@ namespace MyDefense.Battle.Showroom
             _preview = new GameObject("Appearance Comparison").transform;
             _preview.SetParent(transform, false);
             _preview.localPosition = new Vector3(3f, 0f, 0f);
-            CreateView("Original", -1.15f);
-            GameObject altered = CreateView("Mutation", 1.15f);
+            var original = CreateView("Original", -1.15f, id, officialGrade);
+            GameObject altered = CreateView("Mutation", 1.15f, id, officialGrade);
             if (active)
             {
                 _mutationAura = altered.AddComponent<MutationAuraView>();
                 _mutationAura.Apply(mutation);
             }
+            var art = original.GetComponent<BattleUnitArtView>();
+            string source = art == null ? "Common Battle mesh" : art.Profile != null
+                ? $"Profile: {art.Profile.presentationKey} ({(art.Profile.useInBattle ? "Battle" : "Preview only")})"
+                : $"Built-in: {art.Visual}";
             _status = $"Left: Original. Right: {MutationStates[_settings.mutationState]} {mutation}.\n"
                 + $"Alien {id} | {Grades[_settings.grade]} | Level {level}\n"
-                + "Rendering: common Battle prefab mesh and materials.";
+                + source;
             UpdateCamera();
             return true;
         }
@@ -495,19 +510,34 @@ namespace MyDefense.Battle.Showroom
             return false;
         }
 
-        private GameObject CreateView(string label, float x)
+        private GameObject CreateView(string label, float x, long id, string officialGrade)
         {
             var item = new GameObject(label, typeof(UnitData));
             item.transform.SetParent(_preview, false);
             item.transform.localPosition = new Vector3(x, 0f, 0f);
+            var data = item.GetComponent<UnitData>();
+            data.specId = id;
+            data.grade = Grades[_settings.grade];
+            if (TryPreviewArt(data, officialGrade, _profiles, _artCatalog)) return item;
             var model = new GameObject("Common Battle mesh", typeof(MeshFilter), typeof(MeshRenderer));
             model.transform.SetParent(item.transform, false);
             model.transform.localScale = _commonBattleMesh.transform.localScale * 0.8f;
             model.GetComponent<MeshFilter>().sharedMesh = _commonBattleMesh.sharedMesh;
             model.GetComponent<MeshRenderer>().sharedMaterials = _commonBattleRenderer.sharedMaterials;
-            item.GetComponent<UnitData>().grade = Grades[_settings.grade];
             item.AddComponent<AlienGradeView>();
             return item;
+        }
+
+        // Preview never enables a profile in live combat. A registered profile takes precedence.
+        public static bool TryPreviewArt(UnitData data, string officialGrade, UnitPresentationRegistry profiles,
+            BattleUnitArtCatalog catalog)
+        {
+            if (data == null || string.IsNullOrEmpty(officialGrade) || data.grade != officialGrade) return false;
+            if (profiles.TryGet(data.specId, officialGrade, out var profile))
+                return data.gameObject.AddComponent<BattleUnitArtView>().Configure(profile, false);
+            if (catalog == null || !BattleUnitArtCatalog.TryGetCanonicalVisual(data.specId, out var visual)
+                || !catalog.Available(visual, false)) return false;
+            return data.gameObject.AddComponent<BattleUnitArtView>().Configure(catalog, visual, false);
         }
 
         private void UpdateCamera()
@@ -516,7 +546,11 @@ namespace MyDefense.Battle.Showroom
                 return;
 
             foreach (Transform item in _preview)
+            {
                 item.localRotation = Quaternion.Euler(0f, _settings.rotation, 0f);
+                if (item.TryGetComponent<BattleUnitArtView>(out var art))
+                    art.SetShowroomFacing(_settings.rotation);
+            }
 
             Quaternion rotation = _settings.battleAngle ? _battleCameraRotation : Quaternion.Euler(27f, 0f, 0f);
             _previewCamera.transform.SetPositionAndRotation(

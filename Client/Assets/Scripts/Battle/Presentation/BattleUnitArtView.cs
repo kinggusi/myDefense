@@ -132,6 +132,15 @@ namespace MyDefense.Battle.Presentation
             return true;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal void SetShowroomFacing(float degrees)
+        {
+            float angle = Mathf.Abs(degrees);
+            _facing = angle < 45f ? BattleArtFacing.Front : angle < 135f ? BattleArtFacing.Side : BattleArtFacing.Rear;
+            _mirror = _facing == BattleArtFacing.Side && degrees < 0;
+        }
+#endif
+
         internal void AnimateShot(ulong projectileId, Vector3 target, bool showDollFlight, int pattern, bool special)
         {
             _shotTime = Time.time; _aim = target;
