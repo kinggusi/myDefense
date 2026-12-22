@@ -308,6 +308,104 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(a.GetBoardAlienId(1, 1), Is.EqualTo(initial[0]));
         }
 
+        [UnityTest] public IEnumerator MythicChoiceKeepsInjectedDnaInReconnectAndFirstBasicHit()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            var a = v.Authority;
+            Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
+            Assert.True(a.SetPlayerConnectionState(2, "balance-lab-p2", default, false));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 0, 1, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 1, 1, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 2, 0, "TOXIC", injector: true));
+            yield return null;
+            int gold = a.GetInGameGoldForPlayerSlot(1);
+            a.RequestUseInjector(2, 0);
+            Assert.False(a.IsBoardOccupied(1, 2));
+            Assert.AreEqual("TOXIC", Snapshot(v.Board.UnitAt(1, 0).GetComponent<UnitAttack>()).ActiveMutationType);
+            Assert.AreEqual(gold, a.GetInGameGoldForPlayerSlot(1));
+
+            // Only the consumed source carries DNA. Both snapshots must preserve it on the target.
+            BattleSessionSnapshot Capture(long species, string grade)
+            {
+                var state = BattleReconnectSnapshotBuilder.Capture(a.Executor.RuntimeSession, a, a.Executor);
+                Assert.AreEqual(gold, state.players.Single(p => p.playerSlot == 1).inGameGold);
+                var unit = state.boardObjects.Single();
+                Assert.AreEqual(1, unit.ownerPlayerSlot);
+                Assert.AreEqual(1, unit.gridX * 6 + unit.gridY);
+                Assert.AreEqual(species, unit.alienSpecId);
+                Assert.AreEqual(grade, unit.grade);
+                Assert.AreEqual(BattleMutationState.ACTIVE, unit.mutationState);
+                Assert.AreEqual("TOXIC", unit.activeMutationType);
+                Assert.IsNull(unit.pendingMutationType);
+                Assert.Zero(unit.mutationRerollCount);
+                return state;
+            }
+
+            a.RequestMergeOrSwap(0, 1);
+            var choice = Capture(1, "LEGEND").mythicChoices.Single();
+            Assert.AreEqual(1, choice.playerSlot);
+            Assert.AreEqual(1, choice.targetBoardSlot);
+            CollectionAssert.AreEqual(Enumerable.Range(0, 3).Select(i => a.GetMythicChoiceCandidate(1, i)), choice.candidateAlienIds);
+            yield return null;
+            long selected = choice.candidateAlienIds[1];
+            a.RequestMythicChoice(1);
+            var result = Capture(selected, "MYTHIC");
+            Assert.IsEmpty(result.mythicChoices);
+            var attack = v.Board.UnitAt(1, 1).GetComponent<UnitAttack>();
+            var stats = Snapshot(attack);
+            Assert.AreEqual("TOXIC", stats.ActiveMutationType);
+            Assert.True(a.Executor.TryGetCanonicalMutationSpec("TOXIC", out var toxic));
+            Assert.That(stats.Damage, Is.EqualTo(v.ExportSnapshot().board.Single().baseDamage * toxic.AttackMultiplier).Within(.001f));
+
+            // Do not reapply stats. Observe just the first basic shot and isolate its poison from refreshes.
+            var spawner = a.GetComponent<BattleProjectileSpawner>();
+            ulong firstId = 0;
+            long firstSpecies = 0;
+            string firstDna = null;
+            float firstPoison = 0;
+            HitEvent? firstHit = null;
+            void OnSpawn(BattleProjectileNetworkState shot)
+            {
+                if (shot.IsUnitSpecial || firstId != 0) return;
+                firstId = shot.RuntimeProjectileId;
+                firstSpecies = shot.AttackerAlienSpecId;
+                firstDna = shot.ActiveMutationType.ToString();
+                firstPoison = shot.DotDamagePerTick;
+                shot.AuthoritativeHit += hit => firstHit ??= hit;
+                attack.enabled = false;
+            }
+
+            spawner.DevelopmentProjectileSpawned += OnSpawn;
+            try
+            {
+                v.Select(1, 1);
+                v.Settings.stationary = true;
+                v.Settings.monsterCount = 1;
+                v.Settings.monsterHp = 100000;
+                v.SpawnEnemies();
+                end = Time.realtimeSinceStartupAsDouble + 10;
+                while ((!firstHit.HasValue || v.Metrics.DotDamage <= 0) && Time.realtimeSinceStartupAsDouble < end)
+                    yield return null;
+                Assert.AreEqual(selected, firstSpecies, "첫 기본탄은 합성된 신화의 공격이어야 한다.");
+                Assert.AreEqual("TOXIC", firstDna);
+                Assert.That(firstPoison, Is.EqualTo(stats.Damage * toxic.DotDamageMultiplier).Within(.001f));
+                Assert.True(firstHit.HasValue, "첫 기본탄의 권위 명중 누락");
+                Assert.AreEqual(firstId, firstHit.Value.RuntimeProjectileId);
+                Assert.AreEqual(result.boardObjects.Single().objectId, firstHit.Value.AttackerId);
+                Assert.AreEqual("TOXIC", firstHit.Value.Payload.ActiveMutationType);
+                Assert.That(v.Metrics.DotDamage, Is.GreaterThanOrEqualTo(firstPoison - .01f));
+            }
+            finally
+            {
+                spawner.DevelopmentProjectileSpawned -= OnSpawn;
+                if (attack != null) attack.enabled = true;
+            }
+        }
+
         [UnityTest] public IEnumerator BoardPresetRequiresConfirmationAndRestoresBothBoardsInANewFreeSession()
         {
             var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();

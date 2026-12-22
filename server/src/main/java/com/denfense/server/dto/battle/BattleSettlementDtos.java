@@ -104,6 +104,6 @@ public final class BattleSettlementDtos {
     }
 
     public record Receipt(String battleSessionId, long userId, String status, String mapId,
-                          String result, int finalWave, List<Reward> rewards) {
+                          String result, int finalWave, List<Reward> rewards, String unlockedMapId) {
     }
 }

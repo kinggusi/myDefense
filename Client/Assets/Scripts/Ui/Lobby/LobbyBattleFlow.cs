@@ -26,7 +26,7 @@ namespace MyDefense.Lobby
         [Serializable] public sealed class Receipt
         {
             public long userId;
-            public string battleSessionId, status, mapId, result;
+            public string battleSessionId, status, mapId, result, unlockedMapId;
             public int finalWave;
             public BattleSettlementReward[] rewards;
         }
@@ -96,6 +96,18 @@ namespace MyDefense.Lobby
                 && keys.Add(item.rewardKey) && !string.IsNullOrWhiteSpace(item.rewardType)
                 && item.gold >= 0 && item.diamond >= 0 && item.universalPiece >= 0);
         }
+
+        // Only the receipt ties an unlock to this battle. An already open next planet is not proof.
+        public static string NewPlanet(Receipt receipt, Progress progress, long user, string session, string map)
+        {
+            if (!Approved(receipt, user, session, map) || receipt.result != "VICTORY"
+                || string.IsNullOrEmpty(receipt.unlockedMapId) || !Valid(progress, user)
+                || receipt.finalWave != progress.maxWave) return null;
+            int current = Array.FindIndex(progress.planets, p => p.mapId == map);
+            if (current < 0 || current + 1 >= progress.planets.Length || !progress.planets[current].unlocked) return null;
+            var next = progress.planets[current + 1];
+            return next.unlocked && next.mapId == receipt.unlockedMapId ? next.mapId : null;
+        }
     }
 
     // One instance per SampleScene. The account survives scene changes; these controls and requests do not.
@@ -108,6 +120,7 @@ namespace MyDefense.Lobby
         Text planet, progress, notice;
         Button previous, next, play, friend;
         LobbyBattleView view;
+        LobbyPlanetArt art;
         Progress data;
         int index;
         bool busy, cancel;
@@ -123,6 +136,7 @@ namespace MyDefense.Lobby
             lobby = manager;
             view = new LobbyBattleView(canvas);
             planet = nameLabel; progress = record; notice = hint;
+            art = nameLabel.transform.parent.Find("MidnightPlanet")?.GetComponent<LobbyPlanetArt>();
             previous = back; next = forward; play = start; friend = invite;
             previous.onClick.AddListener(() => Change(-1));
             next.onClick.AddListener(() => Change(1));
@@ -192,6 +206,7 @@ namespace MyDefense.Lobby
             if (recheck) { friend.interactable = false; play.interactable = Current && !busy; }
             if (data == null) return;
             var selected = data.planets[index];
+            if (art != null) art.Select(selected.mapId, selected.unlocked, selected.bestWave, data.maxWave);
             planet.text = Name(selected.mapId);
             progress.text = selected.unlocked ? $"최고 기록   {selected.bestWave} / {data.maxWave}" : "미해금";
             notice.text = selected.unlocked ? "자동 매칭  ·  두 명이 준비되면 하트 1 소모" : "이전 행성을 클리어하면 열립니다.";
@@ -424,7 +439,19 @@ namespace MyDefense.Lobby
                     if (!Current) yield break;
                     yield return Refresh();
                     if (!Current) yield break;
-                    if (approved) view.Result(receipt, updated);
+                    if (approved)
+                    {
+                        string unlocked = NewPlanet(receipt, data, auth.User.userId, session, map);
+                        view.Result(receipt, updated, unlocked, () =>
+                        {
+                            if (!Current || busy || unlocked == null
+                                || NewPlanet(receipt, data, auth.User.userId, session, map) != unlocked) return;
+                            preferred = unlocked;
+                            index = Array.FindIndex(data.planets, p => p.mapId == unlocked);
+                            Render();
+                            if (art != null) art.Reveal();
+                        });
+                    }
                     else view.Message("입장 취소", "전투 입장에 사용한 하트가 반환되었습니다.");
                     yield break;
                 }

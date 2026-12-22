@@ -10,6 +10,7 @@ namespace MyDefense.Lobby
     {
         readonly Canvas canvas;
         RectTransform overlay, safe, panel;
+        bool resultPanel;
         public LobbyBattleView(Canvas canvas) { this.canvas = canvas; }
 
         public void Close()
@@ -26,12 +27,14 @@ namespace MyDefense.Lobby
             if (safe == null) return;
             MidnightSafeInsets.Read(canvas).Fit(safe, Vector2.zero, Vector2.zero);
             var size = safe.rect.size;
-            panel.sizeDelta = new Vector2(Mathf.Min(960, size.x * .91f), Mathf.Min(750, size.y * .82f));
+            panel.sizeDelta = new Vector2(Mathf.Min(960, size.x * .91f),
+                resultPanel ? Mathf.Min(1010, size.y * .86f) : Mathf.Min(750, size.y * .82f));
         }
 
         Text Open(string title, string message, bool accepted = false)
         {
             Close();
+            resultPanel = accepted;
             overlay = ShopCatalogView.Rect(accepted ? "AlphaBattleResultAccepted" : "AlphaBattleModal", canvas.transform);
             ShopCatalogView.Stretch(overlay, 0, 0, 1, 1);
             overlay.gameObject.AddComponent<Image>().color = new Color(.01f, .025f, .065f, .84f);
@@ -41,8 +44,15 @@ namespace MyDefense.Lobby
             panel.anchorMin = panel.anchorMax = new Vector2(.5f, .5f);
             ShopCatalogView.Frame(panel, LobbyNeonGraphic.FrameStyle.Panel);
             Fit();
-            var heading = ShopCatalogView.Label(panel, "Title", title, 58, .05f, .74f, .95f, .93f);
-            MidnightLobbyTheme.DisplayTypography(heading, 58);
+            if (accepted)
+            {
+                var sky = MidnightLobbyTheme.Art(panel, "Observatory", MidnightLobbyTheme.BackgroundResource,
+                    .015f, .718f, .985f, .984f);
+                sky.color = new Color(.76f, .86f, 1f, .70f);
+            }
+            int size = accepted ? 78 : 58;
+            var heading = ShopCatalogView.Label(panel, "Title", title, size, .05f, accepted ? .82f : .74f, .95f, accepted ? .95f : .93f);
+            MidnightLobbyTheme.DisplayTypography(heading, size);
             var line = ShopCatalogView.Rect("Divider", panel);
             ShopCatalogView.Stretch(line, .08f, .715f, .92f, .718f);
             line.gameObject.AddComponent<Image>().color = new Color(.39f, .73f, .9f, .5f);
@@ -131,27 +141,87 @@ namespace MyDefense.Lobby
             ActionButton("AlphaCreate", "초대 코드 만들기", .48f, .93f, () => queue("CREATE", ""), true);
         }
 
-        public void Result(Receipt receipt, bool updated)
+        public void Result(Receipt receipt, bool updated, string unlockedMapId = null, Action showUnlocked = null)
         {
             string title = receipt.result == "VICTORY" ? "행성 방어 성공"
                 : receipt.result == "DEFEAT" ? "방어 실패" : "전투 종료";
-            var rewards = receipt.rewards;
+            var rewards = receipt.rewards.Where(r => r.gold > 0 || r.universalPiece > 0 || r.diamond > 0).ToArray();
             var record = Open(title, $"{Name(receipt.mapId)}   ·   {receipt.finalWave} 웨이브", true);
             record.color = MidnightLobbyTheme.Accent;
-            ShopCatalogView.Stretch(record.rectTransform, .055f, .55f, .945f, .69f);
+            ShopCatalogView.Stretch(record.rectTransform, .055f, .736f, .945f, .812f);
+            bool first = rewards.Any(r => r.rewardType == "MAP_FIRST_CLEAR");
+            int checkpoints = rewards.Count(r => r.rewardType == "CHECKPOINT");
+            string sources = string.Join("    ·    ", new[] {
+                rewards.Any(r => r.rewardType == "SETTLEMENT") ? "전투 보상" : null,
+                checkpoints > 0 ? $"구간 돌파 {checkpoints}회" : null,
+                first ? "최초 클리어" : null
+            }.Where(s => s != null));
+            if (rewards.Length > 0)
+            {
+                var summary = ShopCatalogView.Label(panel, "RewardSources", sources.Length > 0 ? sources : "획득 보상",
+                    31, .04f, .639f, .96f, .71f);
+                summary.color = first ? new Color(1f, .84f, .49f) : MidnightLobbyTheme.Ink;
+                summary.fontStyle = FontStyle.Bold;
+            }
             var totals = new[] { rewards.Sum(r => (long)r.gold), rewards.Sum(r => (long)r.universalPiece),
                 rewards.Sum(r => (long)r.diamond) };
-            string[] names = { "골드", "왹져 DNA", "다이아" };
-            for (int i = 0; i < 3; i++)
+            int count = totals.Count(n => n > 0);
+            if (count == 0)
+                ShopCatalogView.Label(panel, "NoRewards", "이번 전투에서 획득한 보상이 없습니다.", 34,
+                    .05f, .38f, .95f, .63f).color = MidnightLobbyTheme.Muted;
+            float x = .5f - count * .15f;
+            for (int i = 0; i < totals.Length; i++)
             {
-                float x = .055f + i * .3f;
-                ShopCatalogView.Label(panel, "Currency" + i, names[i], 30, x, .45f, x + .29f, .54f).color = MidnightLobbyTheme.Muted;
-                var amount = ShopCatalogView.Label(panel, "Amount" + i, $"+{totals[i]:N0}", 40, x, .33f, x + .29f, .45f);
-                amount.fontStyle = FontStyle.Bold;
+                if (totals[i] == 0) continue;
+                RewardCard(i, totals[i], x);
+                x += .3f;
+            }
+            bool reveal = showUnlocked != null && unlockedMapId != null && receipt.unlockedMapId == unlockedMapId
+                && receipt.status == "ACCEPTED" && receipt.result == "VICTORY";
+            if (reveal)
+            {
+                var banner = ShopCatalogView.Rect("UnlockBanner", panel);
+                ShopCatalogView.Stretch(banner, .06f, .243f, .94f, .331f);
+                ShopCatalogView.Frame(banner, LobbyNeonGraphic.FrameStyle.Panel);
+                banner.GetComponent<LobbyNeonGraphic>().UseMidnightAccent(new Color(.07f, .22f, .29f));
+                var text = ShopCatalogView.Label(banner, "UnlockName", $"새 행성 개방   ·   {Name(unlockedMapId)}",
+                    38, .03f, .02f, .97f, .98f);
+                text.color = MidnightLobbyTheme.Accent;
+                text.fontStyle = FontStyle.Bold;
             }
             if (!updated)
-                ShopCatalogView.Label(panel, "RefreshWarning", "지급 완료 · 보유 재화 새로고침 실패", 25, .04f, .24f, .96f, .32f);
-            ActionButton("AlphaResultClose", "확인", .2f, .8f, Close, true);
+                ShopCatalogView.Label(panel, "RefreshWarning", "보유 재화를 새로고침하지 못했습니다.", 25,
+                    .04f, .177f, .96f, .24f).color = new Color(1f,.8f,.46f);
+            ResultButton("AlphaResultClose", "확인", reveal ? .06f : .2f, reveal ? .39f : .8f, Close, !reveal);
+            if (reveal)
+                ResultButton("AlphaShowUnlocked", Name(unlockedMapId) + " 보기", .41f, .94f,
+                    () => { Close(); showUnlocked(); }, true);
+        }
+
+        void RewardCard(int i, long total, float x)
+        {
+            var card = ShopCatalogView.Rect("RewardCard" + i, panel);
+            ShopCatalogView.Stretch(card, x + .01f, .355f, x + .29f, .635f);
+            ShopCatalogView.Frame(card, LobbyNeonGraphic.FrameStyle.Panel);
+            var accent = i == 0 ? new Color(1f,.84f,.47f) : i == 1 ? new Color(.84f,.69f,1f) : MidnightLobbyTheme.Accent;
+            card.GetComponent<LobbyNeonGraphic>().UseMidnightAccent(Color.Lerp(MidnightLobbyTheme.Surface, accent, .09f));
+            var icon = ShopCatalogView.Rect("Icon", card);
+            ShopCatalogView.Stretch(icon, .10f, .44f, .90f, .96f);
+            if (i == 2) MidnightIconAtlas.Place(icon, MidnightIconAtlas.Icon.Diamond);
+            else MidnightShopIconAtlas.Place(icon, i == 0 ? MidnightShopIconAtlas.Icon.Coin : MidnightShopIconAtlas.Icon.Dna);
+            string currency = i == 0 ? "골드" : i == 1 ? "왹져DNA" : "다이아";
+            ShopCatalogView.Label(panel, "Currency" + i, currency, 29, x + .02f, .430f, x + .28f, .478f).color = accent;
+            var amount = ShopCatalogView.Label(panel, "Amount" + i, $"+{total:N0}", 44, x + .02f, .362f, x + .28f, .430f);
+            amount.resizeTextMinSize = 18;
+            amount.fontStyle = FontStyle.Bold;
+        }
+
+        void ResultButton(string id, string text, float left, float right, Action action, bool primary)
+        {
+            var button = ActionButton(id, text, left, right, action, primary);
+            ShopCatalogView.Stretch((RectTransform)button.transform, left, .052f, right, .173f);
+            if (primary) button.GetComponent<LobbyNeonGraphic>().UseMidnightMainCta();
+            MidnightLobbyTheme.DisplayTypography(button.GetComponentInChildren<Text>(true), 42);
         }
     }
 }
