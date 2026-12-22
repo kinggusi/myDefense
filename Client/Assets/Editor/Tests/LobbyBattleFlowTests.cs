@@ -108,6 +108,72 @@ public sealed class LobbyBattleFlowTests
         result = "VICTORY", finalWave = 80, rewards = new[] { new BattleSettlementReward {
             userId = 41, rewardType = "CHECKPOINT", rewardKey = "MAP:NEPTUNE:CHECKPOINT:10", gold = 100 } } };
 
+    [Test] public void NewPlanetRequiresThisAccountsFinalVictoryAndFreshAdjacentUnlock()
+    {
+        var r = Accepted();
+        var p = new Progress { userId = 41, maxWave = 80, planets = PlanetContentCatalog.CanonicalMapIds
+            .Select((map, i) => new Planet { mapId = map, order = i + 1, unlocked = i < 2 }).ToArray() };
+        string Unlock() => NewPlanet(r, p, 41, Session, r.mapId);
+        Assert.IsNull(Unlock(), "Clearing an already open route must not replay the unlock.");
+        r.unlockedMapId = "URANUS";
+        Assert.AreEqual("URANUS", Unlock());
+        Assert.IsNull(NewPlanet(r, null, 41, Session, Map));
+        Assert.IsNull(NewPlanet(r, p, 42, Session, Map));
+        Assert.IsNull(NewPlanet(r, p, 41, Session + "x", Map));
+        p.userId = 42;
+        Assert.IsNull(Unlock());
+        p.userId = 41; p.planets[1].unlocked = false;
+        Assert.IsNull(Unlock());
+        p.planets[1].unlocked = true; r.status = "PENDING";
+        Assert.IsNull(Unlock());
+        r.status = "ACCEPTED"; r.result = "DEFEAT";
+        Assert.IsNull(Unlock());
+        r.result = "VICTORY"; r.finalWave = 79;
+        Assert.IsNull(Unlock());
+        r.finalWave = 80; r.unlockedMapId = "SATURN"; p.planets[2].unlocked = true;
+        Assert.IsNull(Unlock());
+        r.mapId = "SUN"; r.unlockedMapId = Map; p.planets.Last().unlocked = true;
+        Assert.IsNull(Unlock());
+    }
+
+    [Test] public void ResultGroupsRealGrantsHidesZeroAmountsAndOnlyRevealsOnExplicitTap()
+    {
+        var root = new GameObject("LobbyTest", typeof(RectTransform), typeof(Canvas));
+        try
+        {
+            var view = new LobbyBattleView(root.GetComponent<Canvas>());
+            var r = Accepted();
+            r.unlockedMapId = "URANUS";
+            r.rewards[0].universalPiece = 3;
+            r.rewards = new[] { r.rewards[0],
+                new BattleSettlementReward { userId = 41, rewardKey = "SETTLEMENT:" + Session, rewardType = "SETTLEMENT", gold = 25 },
+                new BattleSettlementReward { userId = 41, rewardKey = "MAP:NEPTUNE:FIRST_CLEAR", rewardType = "MAP_FIRST_CLEAR", diamond = 50 } };
+            int shown = 0;
+            Transform Item(string id) => root.transform.Find("AlphaBattleResultAccepted/SafeArea/Panel/" + id);
+            view.Result(r, false, r.unlockedMapId, () => shown++);
+            Assert.AreEqual("+125", Item("Amount0").GetComponent<Text>().text);
+            Assert.AreEqual("+3", Item("Amount1").GetComponent<Text>().text);
+            Assert.AreEqual("+50", Item("Amount2").GetComponent<Text>().text);
+            Assert.AreEqual("왹져DNA", Item("Currency1").GetComponent<Text>().text);
+            StringAssert.Contains("최초 클리어", Item("RewardSources").GetComponent<Text>().text);
+            Assert.IsNotNull(Item("RefreshWarning"));
+            Assert.Zero(shown);
+            Item("AlphaShowUnlocked").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(1, shown);
+            Assert.Zero(root.transform.childCount);
+            view.Result(Accepted(), true);
+            Assert.IsNull(Item("Amount1"));
+            Assert.IsNull(Item("Amount2"));
+            Assert.IsNull(Item("AlphaShowUnlocked"));
+            Assert.IsNull(Item("RefreshWarning"));
+            r.rewards = System.Array.Empty<BattleSettlementReward>();
+            view.Result(r, true);
+            Assert.IsNotNull(Item("NoRewards"));
+            Assert.IsNull(Item("Amount0"));
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     [Test] public void ReceiptNeverDisplaysUnapprovedForeignNegativeOrDuplicateRewards()
     {
         var r = Accepted();
