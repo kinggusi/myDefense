@@ -74,6 +74,10 @@ namespace MyDefense.Battle
             catch (Exception) { return false; }
             if (choice?.excludedAlienIds == null || choice.mythicChoices?.FirstOrDefault()?.enabled != true) return false;
             var excluded = new HashSet<long>(choice.excludedAlienIds);
+            // Roster 07 has two unassigned Mythic records. Unlike account locks, these
+            // are unreleased slots. Keep the separate canonical exclusions (breeding) intact.
+            excluded.Add(45);
+            excluded.Add(46);
             pool = (document?.items ?? Array.Empty<AlienSpec>())
                 .Where(item => item != null && item.alienId > 0 && string.Equals(item.grade, "MYTHIC", StringComparison.Ordinal) && !excluded.Contains(item.alienId))
                 .Select(item => item.alienId)

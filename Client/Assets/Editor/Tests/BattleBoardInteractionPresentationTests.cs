@@ -111,9 +111,9 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(unit.transform.position, Is.EqualTo(origin));
         }
 
-        [TestCase(3, 2, -1, "신화 해금 정보 미수신")]
-        [TestCase(3, 1, 0, "신화 해금 필요  0/3")]
-        [TestCase(3, 1, 2, "신화 해금 필요  2/3")]
+        [TestCase(3, 2, -1, "신화 후보 정보 미수신")]
+        [TestCase(3, 1, 0, "신화 후보 부족  0/3")]
+        [TestCase(3, 1, 2, "신화 후보 부족  2/3")]
         [TestCase(3, 2, 3, "합성 가능  2")]
         [TestCase(0, 2, -1, "합성 가능  2")]
         [TestCase(4, 0, 3, "최고 등급")]
@@ -188,6 +188,121 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
+        public void OverhangingWingCannotClaimTheNextEmptyTileOnArtFallback()
+        {
+            var unit = Unit(8);
+            var art = unit.AddComponent<BattleUnitArtView>();
+            Assert.That(art.ConfigureRoster(Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath), 41), Is.True);
+            unit.GetComponent<Collider>().enabled = false;
+            ((System.Collections.Generic.List<GameObject>)_board.VisibleUnits).Add(unit);
+            var tile = _board.TileAt(1, 8).position;
+            _camera.transform.SetPositionAndRotation(tile + Vector3.up * 10f, Quaternion.Euler(90f, 0f, 0f));
+            _camera.orthographicSize = 2f;
+            _camera.pixelRect = new Rect(0, 0, 400, 400);
+            Assert.That(art.TryGetBodyBounds(out Bounds body), Is.True);
+            var point = new Vector3(tile.x + .6f, body.center.y, Mathf.Clamp(body.center.z, tile.z - .3f, tile.z + .3f));
+            Assert.That(body.Contains(point), Is.True, "The test must hit the overhanging artwork.");
+            Assert.That(Invoke(_interaction, "ResolvePick", _camera, (Vector2)_camera.WorldToScreenPoint(point), 1), Is.Null);
+            point.x = tile.x;
+            Assert.That(Invoke(_interaction, "ResolvePick", _camera, (Vector2)_camera.WorldToScreenPoint(point), 1),
+                Is.SameAs(unit.GetComponent<FusionKidnapUnitDrag>()));
+        }
+
+        [Test]
+        public void EvolutionSizesStayOrderedAndPuppeteersKeepTheirAdvantage()
+        {
+            var unit = Unit(8);
+            var art = unit.AddComponent<BattleUnitArtView>();
+            var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+            float Height(int id)
+            {
+                var data = unit.GetComponent<UnitData>();
+                data.specId = id;
+                bool loaded = BattleRosterArt.UsesRoster(id) ? art.ConfigureRoster(catalog, id)
+                    : art.Configure(catalog, (BattleUnitVisual)(id - 29), false);
+                Assert.IsTrue(loaded);
+                float size = (float)typeof(BattleUnitArtView).GetProperty("BodyHeight", Hidden).GetValue(art);
+                return size;
+            }
+            float largestLegend = 0;
+            for (int family = 1; family <= 7; family++)
+            {
+                float previous = 0;
+                for (int id = family + 21; id >= family; id -= 7)
+                {
+                    float size = Height(id);
+                    Assert.Greater(size, previous, "Visual slot " + id);
+                    previous = size;
+                }
+                largestLegend = Mathf.Max(largestLegend, previous);
+            }
+            foreach (int id in new[] {31,32})
+                Assert.Greater(Height(id), largestLegend * 1.15f, "Puppeteer " + id);
+        }
+
+        [TestCase(31)]
+        [TestCase(32)]
+        [TestCase(37)]
+        [TestCase(28)]
+        public void OppositeBoardKeepsTheSameRenderedSizeAndHitbox(int id)
+        {
+            var unit = Unit(8);
+            unit.GetComponent<UnitData>().specId = id;
+            var art = unit.AddComponent<BattleUnitArtView>();
+            var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+            Assert.True(BattleRosterArt.UsesRoster(id) ? art.ConfigureRoster(catalog, id)
+                : art.Configure(catalog, (BattleUnitVisual)(id - 29), false));
+            var collider = unit.GetComponent<CapsuleCollider>();
+            float radius = collider.radius;
+            Assert.True(art.TryGetBodyBounds(out Bounds local));
+            unit.transform.parent.Rotate(Vector3.up, 180f);
+            Invoke(art, "LateUpdate");
+            Assert.True(art.TryGetBodyBounds(out Bounds remote));
+            Assert.That(Vector3.Distance(local.size, remote.size), Is.LessThan(.0001f));
+            var body = unit.transform.Find("Battle unit artwork/Unit").GetComponent<MeshRenderer>();
+            foreach (var mutation in new[] { "GIANT", "OBESE" })
+            {
+                Invoke(art, "ApplyMutationAppearance", mutation);
+                Invoke(art, "LateUpdate");
+                Assert.AreEqual(Vector3.one, body.transform.localScale, "DNA changes the mesh in the shader only.");
+            }
+            Assert.That(collider.radius, Is.EqualTo(radius));
+        }
+
+        [TestCase(22)]
+        [TestCase(1)]
+        [TestCase(29)]
+        [TestCase(30)]
+        [TestCase(31)]
+        [TestCase(32)]
+        [TestCase(41)]
+        public void RestingUnitsAnimateAtTheSameFootWithoutFakingAnAttack(int id)
+        {
+            var unit = Unit(8);
+            unit.GetComponent<UnitData>().specId = id;
+            var art = unit.AddComponent<BattleUnitArtView>();
+            var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+            Assert.True(BattleRosterArt.UsesRoster(id) ? art.ConfigureRoster(catalog, id)
+                : art.Configure(catalog, (BattleUnitVisual)(id - 29), false));
+            var body = unit.transform.Find("Battle unit artwork/Unit").GetComponent<MeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            Vector3 foot = art.Foot;
+            float Sample(float phase)
+            {
+                Set(art, "_idlePhase", phase - Time.unscaledTime * (2.5f + .17f * (id % 5)));
+                Invoke(art, "LateUpdate");
+                body.GetPropertyBlock(block);
+                var motion = block.GetVector("_PoseMotion");
+                Assert.AreEqual(0f, motion.x);
+                Assert.AreEqual(0f, motion.w);
+                Assert.AreEqual(0f, block.GetFloat("_PreviousWeight"));
+                Assert.AreEqual(foot, body.transform.position);
+                return motion.y;
+            }
+            Assert.Greater(Sample(Mathf.PI * .5f) - Sample(-Mathf.PI * .5f), .03f);
+        }
+
+        [Test]
         public void SamePointerFrameAcrossManyUnitsUsesOnlyOnePhysicalPick()
         {
             Vector2 point=_camera.pixelRect.center;int before=_interaction.PhysicsPickCount;
@@ -236,64 +351,194 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
-        public void RealMergePartnerBadgeRendersDirectBrightDoubleEdgeAndSeparateDarkLabelWithoutChangingTheUnit()
+        public void SelectedAndMergeBadgesReuseOneNonInteractiveMarkerWithinTheTile()
         {
             Canvas canvas=_host.GetComponentInChildren<Canvas>(true);canvas.gameObject.SetActive(true);
-            var style=Resources.Load<BattleHudStyleCatalog>(BattleHudStyleCatalog.ResourcePath);Assert.That(style,Is.Not.Null);
             Type type=typeof(BattleBoardInteractionPresentation).GetNestedType("Badge",BindingFlags.NonPublic);
-            object badge=Activator.CreateInstance(type,new object[]{canvas.transform,style.Numbers,style.Korean});
             GameObject unit=Unit(0);Vector3 original=unit.transform.position;
-            RectTransform Field(string name)=>(RectTransform)type.GetField(name,Hidden).GetValue(badge);
-            Color32 MeshColor(BattleHudGraphic graphic)
-            {
-                using var mesh=new VertexHelper();typeof(BattleHudGraphic).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null).Invoke(graphic,new object[]{mesh});Assert.That(mesh.currentVertCount,Is.GreaterThan(0));
-                var vertex=UIVertex.simpleVert;mesh.PopulateUIVertex(ref vertex,0);return vertex.color;
-            }
-            RectTransform outline=Field("_outline"),inner=Field("_inner"),under=Field("_underlay"),pill=Field("_pill"),grade=Field("_root");
+            var data = unit.GetComponent<UnitData>();
+            object badge=Activator.CreateInstance(type,new object[]{canvas.transform,data});
+            Vector3 position=_camera.ViewportToWorldPoint(new Vector3(.5f,.5f,12))+Vector3.up*.735f;
+            bool Draw(byte g, bool selected, bool partner, bool activeDna=false) =>
+                (bool)type.GetMethod("Draw").Invoke(badge,new object[]{_camera,position,g,selected,partner,activeDna});
+            var grade=(RectTransform)type.GetField("_root",Hidden).GetValue(badge);
+            BattleHudGraphic Focus() => (BattleHudGraphic)type.GetField("_focus",Hidden).GetValue(badge);
+            BattleHudGraphic marker = null;
             try
             {
-                Vector3 visibleRoot=_camera.ViewportToWorldPoint(new Vector3(.5f,.5f,12))+Vector3.up*.735f;
-                type.GetMethod("Draw").Invoke(badge,new object[]{_camera,visibleRoot,(byte)0,false,true});
-                BattleHudGraphic edge=outline.GetComponent<BattleHudGraphic>(),second=inner.GetComponent<BattleHudGraphic>(),contrast=under.GetComponent<BattleHudGraphic>();
-                Assert.That(edge.UseDirectOutlineColor&&second.UseDirectOutlineColor&&contrast.UseDirectOutlineColor,Is.True);
-                Assert.That(MeshColor(edge),Is.EqualTo((Color32)edge.color),"The designated bright green must reach the mesh without multiplication by the dark HUD rim.");
-                Assert.That(MeshColor(second),Is.EqualTo((Color32)second.color));Assert.That(second.color.g,Is.EqualTo(1));
-                Assert.That(contrast.OutlineWidth,Is.GreaterThan(4+second.OutlineWidth));Assert.That(contrast.color.maxColorComponent,Is.LessThan(.03f));
-                Assert.That(inner.gameObject.activeSelf&&pill.gameObject.activeSelf,Is.True);
-                Text hint=pill.GetComponentInChildren<Text>();Assert.That(hint.text,Is.EqualTo("합성"));Assert.That(hint.font,Is.SameAs(style.Korean));Assert.That(hint.raycastTarget,Is.False);
-                hint.font.RequestCharactersInTexture(hint.text,hint.fontSize,hint.fontStyle);
-                using(var textMesh=new VertexHelper())
-                {
-                    typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null).Invoke(hint,new object[]{textMesh});
-                    Assert.That(hint.cachedTextGenerator.verts.Count,Is.GreaterThanOrEqualTo(8),"The Korean label must actually generate glyph vertices at its real allocated size.");
-                    Assert.That(textMesh.currentVertCount,Is.GreaterThanOrEqualTo(8),"Text overflow settings alone do not prove a visible label mesh.");
-                }
-                Assert.That(hint.color.g,Is.EqualTo(1));Assert.That(pill.GetComponent<BattleHudGraphic>().Flat,Is.True);
-                Text gradeText=grade.GetComponentInChildren<Text>();
-                Assert.Greater(grade.anchoredPosition.y, outline.anchoredPosition.y + outline.sizeDelta.y * .5f,
-                    "The upper corner leaves room for resting puppets and active DNA.");
-                Vector2 originalSize=grade.sizeDelta;
-                grade.sizeDelta=new Vector2(22,12);
-                foreach(string value in new[]{"N","M","DNA"})
-                {
-                    gradeText.text=value;
-                    gradeText.font.RequestCharactersInTexture(value,gradeText.fontSize,gradeText.fontStyle);
-                    using var glyphs=new VertexHelper();
-                    typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null)
-                        .Invoke(gradeText,new object[]{glyphs});
-                    Assert.That(glyphs.currentVertCount,Is.GreaterThanOrEqualTo(4*value.Length),value+" at the compact tile size");
-                }
-                grade.sizeDelta=originalSize;
-                var pillCorners=new Vector3[4];var gradeCorners=new Vector3[4];pill.GetWorldCorners(pillCorners);grade.GetWorldCorners(gradeCorners);
-                Assert.That(pillCorners[1].y,Is.LessThan(gradeCorners[0].y),"The partner label belongs below the tile, separate from the grade badge and unit footprint.");
-                type.GetMethod("Draw").Invoke(badge,new object[]{_camera,visibleRoot,(byte)0,true,false});
-                Assert.That(inner.gameObject.activeSelf||pill.gameObject.activeSelf,Is.False,"Only valid partners receive the double edge and Merge pill.");
-                Assert.That(MeshColor(edge),Is.EqualTo((Color32)new Color(.38f,.94f,1f)));
-                type.GetMethod("Draw").Invoke(badge,new object[]{_camera,visibleRoot,(byte)0,false,false});
-                Assert.That(outline.gameObject.activeSelf||under.gameObject.activeSelf,Is.False);Assert.That(unit.transform.position,Is.EqualTo(original));
+                Assert.False(Draw(0,false,false));
+                Assert.IsNull(Focus(),"Unselected units do not need a marker.");
+                Assert.False(Draw(0,false,true),"A merge target must not acquire the selected floor light.");
+                marker=Focus();
+                Assert.True(marker.isActiveAndEnabled);
+                Assert.False(marker.raycastTarget);
+                Assert.IsEmpty(canvas.GetComponentsInChildren<Text>(true));
+                var aura = grade.GetComponent<BattleHudGraphic>();
+                var icon = (BattleHudGraphic)type.GetField("_icon", Hidden).GetValue(badge);
+                Assert.False(aura.raycastTarget || icon.raycastTarget);
+                Assert.False(icon.enabled);
+                Assert.True(aura.isActiveAndEnabled);
+                Assert.AreEqual(marker.rectTransform.sizeDelta,grade.sizeDelta);
+                Assert.AreEqual(new Color32(220,229,232,255),(Color32)aura.color);
+                data.activeMutationType = "GIANT";
+                Assert.True(Draw(3,true,false,true));
+                Assert.AreSame(marker,Focus());
+                Assert.True(icon.isActiveAndEnabled);
+                Assert.AreEqual(new Color32(66,232,135,255),(Color32)aura.color);
+                Assert.Greater(icon.rectTransform.anchoredPosition.y,grade.anchoredPosition.y+grade.sizeDelta.y*.5f);
+                Assert.AreEqual(grade.anchoredPosition.x,icon.rectTransform.anchoredPosition.x);
+                var before = grade.anchoredPosition;
+                position += Vector3.right;
+                Draw(3,true,false,true);
+                Assert.AreNotEqual(before,grade.anchoredPosition);
+                Assert.AreEqual(grade.anchoredPosition.x,icon.rectTransform.anchoredPosition.x);
+                Assert.False(Draw(3,false,false));
+                Assert.False(icon.enabled,"Inactive DNA clears the icon even before the local body refreshes.");
+                Assert.AreEqual(new Color32(66,232,135,255),(Color32)aura.color);
+                Assert.False(Draw(byte.MaxValue,true,false,true),"Injector selection keeps its own DNA artwork.");
+                Assert.False(icon.enabled || aura.isActiveAndEnabled);
+                Assert.False(Draw(0,false,false));
+                Assert.False(marker.gameObject.activeSelf);
+                Assert.True(Draw(0,true,false));
+                position=_camera.ViewportToWorldPoint(new Vector3(1.5f,.5f,12))+Vector3.up*.735f;
+                Assert.False(Draw(0,true,false));
+                Assert.False(marker.gameObject.activeSelf || grade.gameObject.activeSelf);
+                Assert.That(unit.transform.position,Is.EqualTo(original));
             }
             finally{type.GetMethod("Dispose").Invoke(badge,null);}
-            Assert.That(outline==null&&inner==null&&under==null&&pill==null&&grade==null,Is.True);
+            Assert.True(marker==null&&grade==null);
+        }
+
+        [Test]
+        public void MutationGlyphsDifferAndDoNotPaintOverTheGradeRim()
+        {
+            var graphic = Create("Board indicator",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic))
+                .GetComponent<BattleHudGraphic>();
+            graphic.rectTransform.sizeDelta = new Vector2(12,12);
+            var populate = typeof(BattleHudGraphic).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null);
+            var silhouettes = new System.Collections.Generic.HashSet<int>();
+            foreach (string type in new[]{"GIANT","BERSERK","SWIFT","TOXIC","GREEDY","OBESE","FROZEN","BLANK"})
+            {
+                Assert.True((bool)Invoke(graphic,"SetMutationIcon",type));
+                Assert.False(graphic.raycastTarget);
+                using var mesh = new VertexHelper();
+                populate.Invoke(graphic,new object[]{mesh});
+                Assert.Greater(mesh.currentVertCount,44);
+                var v=UIVertex.simpleVert;
+                int hash = 17;
+                for (int i=0; i<mesh.currentVertCount; ++i)
+                {
+                    mesh.PopulateUIVertex(ref v,i);
+                    Assert.That(v.position.x,Is.InRange(-6.01f,6.01f));
+                    Assert.That(v.position.y,Is.InRange(-6.01f,6.01f));
+                    hash = unchecked(hash*31+v.position.GetHashCode());
+                }
+                Assert.True(silhouettes.Add(hash),type);
+            }
+            foreach (string type in new[]{null,"NONE","OTHER"})
+                Assert.False((bool)Invoke(graphic,"SetMutationIcon",type));
+        }
+
+        [Test]
+        public void AllFiveGradeGlowsAreTranslucentAndFitTheBottomOfSmallTiles()
+        {
+            var graphic = Create("Grade light",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic))
+                .GetComponent<BattleHudGraphic>();
+            graphic.rectTransform.sizeDelta = new Vector2(32,29);
+            var populate = typeof(BattleHudGraphic).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null);
+            string[] inks = { "DCE5E8", "BD65F2", "F5C451", "42E887", "FF4F83" };
+            for (byte grade=0; grade<inks.Length; grade++)
+            {
+                var tint = BattleBoardInteractionPresentation.GradeColor(grade);
+                Assert.AreEqual(inks[grade],ColorUtility.ToHtmlStringRGB(tint));
+                Invoke(graphic,"SetGradeAura",tint);
+                Assert.False(graphic.raycastTarget);
+                using var mesh = new VertexHelper();
+                populate.Invoke(graphic,new object[]{mesh});
+                var rect = graphic.GetPixelAdjustedRect();
+                var v = UIVertex.simpleVert;
+                int maxAlpha = 0;
+                for (int i=0; i<mesh.currentVertCount; ++i)
+                {
+                    mesh.PopulateUIVertex(ref v,i);
+                    Assert.That(v.position.x,Is.InRange(rect.xMin,rect.xMax));
+                    Assert.That(v.position.y,Is.InRange(rect.yMin,rect.yMin+rect.height*.27f));
+                    Assert.AreEqual(tint.r, v.color.r);
+                    Assert.AreEqual(tint.g, v.color.g);
+                    Assert.AreEqual(tint.b, v.color.b);
+                    maxAlpha = Mathf.Max(maxAlpha, v.color.a);
+                }
+                Assert.That(maxAlpha, Is.InRange(135,190));
+            }
+        }
+
+        [TestCase(32, 29)]
+        [TestCase(39, 38)]
+        [TestCase(78, 76)]
+        public void FocusMeshKeepsTheMutationCornerClearAndShowsDistinctActionColors(int width, int height)
+        {
+            var graphic = Create("Focus graphic", typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic))
+                .GetComponent<BattleHudGraphic>();
+            graphic.rectTransform.sizeDelta = new Vector2(width,height);
+            var populate = typeof(BattleHudGraphic).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null);
+            foreach (bool partner in new[]{false,true,false})
+            {
+                Invoke(graphic,"SetTileFocus",partner,1.1f);
+                using var vh = new VertexHelper();
+                populate.Invoke(graphic,new object[]{vh});
+                Rect rect=graphic.GetPixelAdjustedRect();
+                var v=UIVertex.simpleVert;
+                bool top=false, left=false, right=false;
+                for(int i=0;i<vh.currentVertCount;i++)
+                {
+                    vh.PopulateUIVertex(ref v,i);
+                    float x=(v.position.x-rect.xMin)/rect.width, y=(v.position.y-rect.yMin)/rect.height;
+                    Assert.That(x,Is.InRange(0f,1f));
+                    Assert.That(y,Is.InRange(0f,1f));
+                    Assert.False(x<.32f && y>.68f,"Reserved for the mutation icon");
+                    if(!v.color.Equals(partner?new Color32(128,255,156,255):new Color32(80,244,255,255))) continue;
+                    top |= y>.72f && (partner ? x>.60f : x>.33f && x<.67f);
+                    left |= x<.2f && y<.25f;
+                    right |= x>.8f && y<.25f;
+                }
+                Assert.True(top && left && right);
+                Assert.False(graphic.raycastTarget);
+            }
+        }
+
+        [Test]
+        public void OneFloorLightTracksThePreviewDimsForDnaAndReleasesItsResources()
+        {
+            Type type=typeof(BattleBoardInteractionPresentation).GetNestedType("SelectionLight",BindingFlags.NonPublic);
+            var light=Activator.CreateInstance(type,new object[]{_host.transform});
+            Set(_interaction,"_light",light);
+            var renderer=_host.GetComponentInChildren<MeshRenderer>();
+            Assert.NotNull(renderer);
+            var material=renderer.sharedMaterial;
+            var mesh=renderer.GetComponent<MeshFilter>().sharedMesh;
+            Assert.False(renderer.enabled);
+            Assert.True(material.shader.isSupported);
+            Assert.False(UnityEditor.ShaderUtil.ShaderHasError(material.shader));
+            Assert.IsNull(renderer.GetComponent<Collider>());
+            Vector3 center=new(2,.065f,3);
+            type.GetMethod("Show").Invoke(light,new object[]{center,false});
+            Assert.True(renderer.enabled);
+            Assert.That(renderer.transform.position.x,Is.EqualTo(center.x));
+            Assert.That(renderer.transform.position.y,Is.GreaterThan(.06f));
+            float intensity=material.GetFloat("_AuraStrength");
+            Assert.Greater(intensity,0);
+            type.GetMethod("Show").Invoke(light,new object[]{center+Vector3.forward,true});
+            Assert.AreSame(material,renderer.sharedMaterial);
+            Assert.That(renderer.transform.position.z,Is.EqualTo(center.z+1));
+            Assert.That(material.GetFloat("_AuraStrength"),Is.InRange(.01f,intensity-.01f));
+            _interaction.CancelAll();
+            Assert.False(renderer.enabled);
+            type.GetMethod("Show").Invoke(light,new object[]{center,false});
+            Assert.AreEqual(intensity,material.GetFloat("_AuraStrength"));
+            Invoke(_interaction,"LateUpdate");
+            Assert.False(renderer.enabled,"No active session");
+            Invoke(_interaction,"OnDestroy");
+            Assert.True(mesh==null && renderer==null && material==null);
         }
     }
 }

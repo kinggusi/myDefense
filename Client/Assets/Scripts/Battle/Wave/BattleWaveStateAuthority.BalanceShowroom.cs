@@ -37,6 +37,7 @@ namespace MyDefense.Battle
             (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot,
                 injector ? MutationStateInjector : hasDna ? MutationStateActive : MutationStateNone);
             (player == 1 ? Player1BoardMutationRerollCounts : Player2BoardMutationRerollCounts).Set(slot, 0);
+            if (grade == 4) RefreshInjectorPermissions(player);
             if (injector) RPC_InjectorApplied(player, slot, mutation); else RPC_KidnapApplied(player, slot, alienId);
             return true;
         }
@@ -49,6 +50,7 @@ namespace MyDefense.Battle
             (player == 1 ? Player1BoardGrades : Player2BoardGrades).Set(slot, 0);
             (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, default);
             (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot, MutationStateNone);
+            RefreshInjectorPermissions(player);
             return true;
         }
         public bool TryBalanceShowroomDna(int player, int slot, string mutation)

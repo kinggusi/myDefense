@@ -79,6 +79,7 @@ namespace MyDefense.Battle
             mutationStates.Set(slotIndex, pureMythic ? MutationStateNone : MutationStateActive);
             mutationRerolls.Set(slotIndex, 0);
 
+            RefreshInjectorPermissions(playerSlot);
             RPC_KidnapApplied(playerSlot, slotIndex, alienId);
             Debug.Log($"[P1 Fixture] Spawned Mythic: player={playerSlot}, slot={slotIndex}, alienId={alienId}, mutation={normalizedMutation}.");
         }

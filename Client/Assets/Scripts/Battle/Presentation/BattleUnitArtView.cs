@@ -10,12 +10,14 @@ namespace MyDefense.Battle.Presentation
         private BattleUnitArtCatalog _catalog;
         private BattleUnitVisual _kind;
         private UnitPresentationProfile _profile;
-        // The B sheets reserve ~6% on each side. Fit the painted silhouette to the
-        // 1.10 tile pitch, allowing a little extra height for the narrow characters.
-        private float RosterHeight => BoundSpecId is 17 or 22 or 23 or 24 or 39 ? 1.235f : 1.175f;
+        // The atlas has a 6% transparent gutter above and below each registered silhouette.
+        private const float CellHeight = 1.10f / .88f;
         private BattleUnitPoseArt _roster;
-        private BattleUnitPoseArt _mutationBody;
         private string _activeMutation;
+        private long BoardArtId => IsRoster ? BoundSpecId : 29 + (long)_kind;
+        private float BoardHeight => CellHeight * BattleRosterArt.TileRatio(BoardArtId);
+
+        // BattleUnitRelief already limits GIANT and OBESE locally. Never shrink the whole unit again.
         private BattleRosterMotion _rosterMotion;
         public bool IsRoster => _roster != null;
         internal bool UsesBoardSheet => IsRoster || _featuredBody != null;
@@ -74,8 +76,7 @@ namespace MyDefense.Battle.Presentation
         public bool IsArtworkActive => !_released && _stage != null;
         public int ObservedShotOrdinal { get; private set; }
         public uint ShotGeneration { get; private set; }
-        private float BodyHeight => IsRoster ? RosterHeight : _profile != null ? _profile.worldHeight :
-            _featuredBody != null ? (_featuredDoll != null ? 1.11f : 1.20f) :
+        private float BodyHeight => UsesBoardSheet ? BoardHeight : _profile != null ? _profile.worldHeight :
             _kind == BattleUnitVisual.Mecharon ? 1.24f : 1.32f;
         public Vector3 Foot
         {
@@ -101,7 +102,7 @@ namespace MyDefense.Battle.Presentation
                     // Project the painted centre onto the tile, keeping the foot socket
                     // (including DNA, shadows and muzzle origins) in the same local frame.
                     if (UsesBoardSheet)
-                        foot.z -= BodyHeight * (_featuredDoll != null ? .366f : .428f);
+                        foot.z -= _featuredDoll != null ? .391f : .446f;
                 }
                 return foot;
             }
@@ -126,7 +127,6 @@ namespace MyDefense.Battle.Presentation
         internal void ApplyMutationAppearance(string type)
         {
             _activeMutation = type;
-            _mutationBody = IsRoster ? BattleRosterArt.Mutation(BoundSpecId, type) : null;
         }
 
         public void PlayRosterAttack(BattleProjectileNetworkState projectile)
@@ -170,6 +170,7 @@ namespace MyDefense.Battle.Presentation
                 ? BattleRosterArt.FeaturedDoll : null;
             var unit = GetComponent<UnitData>();
             long instanceKey = unit?.serverId ?? GetInstanceID();
+            if (instanceKey == 0) instanceKey = GetInstanceID();
             _idlePhase = (instanceKey % 97) * 2.39996f;
             BoundSpecId = roster != null ? rosterId : unit?.specId ?? 0L;
             ApplyMutationAppearance(GetComponent<MutationAuraView>()?.ActiveMutationType ?? unit?.activeMutationType);
@@ -292,11 +293,13 @@ namespace MyDefense.Battle.Presentation
             Vector3 s = transform.lossyScale;
             _stage.localScale = new Vector3(Inverse(s.x), Inverse(s.y), Inverse(s.z));
             float age = Time.time - _shotTime;
-            float breath = Mathf.Sin(Time.time * 2.7f + _idlePhase);
+            // Local idle animation also runs during pre-wave waits. The tile, shadow and shot sockets stay fixed.
+            float phase = Time.unscaledTime * (2.5f + .17f * (BoundSpecId % 5)) + _idlePhase;
+            float breath = Mathf.Sin(phase);
             if (IsRoster)
             {
                 _rosterMotion.Sample(age, breath, _facing, out var body, out var parts, out float strike);
-                var art = _mutationBody ?? _roster;
+                var art = _roster;
                 Show(_body, art, BattleArtPose.Idle, _facing, Foot, BodyHeight, _mirror,
                     BattleArtPose.Attack, art.Pose(BattleArtPose.Attack) != null ? strike : 0f, body, parts);
                 ShowShadow();
@@ -321,20 +324,20 @@ namespace MyDefense.Battle.Presentation
             {
                 case BattleUnitVisual.Diad:
                     float swing = ((_shotPattern & 1) == 0 ? 1f : -1f) * reach;
-                    motion = new Vector4((release * .082f - wind * .034f) * swing, .016f * breath,
+                    motion = new Vector4((release * .082f - wind * .034f) * swing, .033f * breath,
                         swing * (release * .10f - wind * .048f), 0f);
                     break;
                 case BattleUnitVisual.Mecharon:
-                    motion = new Vector4((wind * .016f - release * .080f) * reach, -release * .072f,
+                    motion = new Vector4((wind * .016f - release * .080f) * reach, .018f * breath - release * .072f,
                         release * .032f, 0f);
                     break;
                 case BattleUnitVisual.Puppeteer1:
                     float hand = ((_shotPattern & 1) == 0 ? 1f : -1f);
-                    motion = new Vector4(hand * (release * .040f - wind * .018f), .009f * breath + wind * .022f,
+                    motion = new Vector4(hand * (release * .040f - wind * .018f), .029f * breath + wind * .022f,
                         hand * (release * .095f - wind * .060f), 0f);
                     break;
                 default: // The returning doll pulls the controller into a single longer cast.
-                    motion = new Vector4(reach * (release * .064f - wind * .028f), .009f * breath + wind * .032f,
+                    motion = new Vector4(reach * (release * .064f - wind * .028f), .029f * breath + wind * .032f,
                         release * .074f - wind * .056f, 0f);
                     break;
             }
@@ -362,7 +365,8 @@ namespace MyDefense.Battle.Presentation
                 }
                 if (flying) _dolls[i].Hide();
                 else Show(_dolls[i], _featuredDoll ?? _catalog.Doll, returning ? BattleArtPose.Recover : BattleArtPose.Idle,
-                    _facing, at, _featuredDoll != null ? BoardDollHeight : .455f, _mirror);
+                    _facing, at, _featuredDoll != null ? BoardDollHeight : .455f, _mirror,
+                    motion: new Vector4(0f, returning ? 0f : .035f * Mathf.Sin(phase + 2.1f * i + 1f), 0f, 0f));
                 float tether = flying ? 1f : returning ? 1f - Mathf.SmoothStep(0f, 1f, returnPhase) : 0f;
                 for (int layer = 0; layer < 3; layer++) _strings[i, layer].enabled = tether > .01f;
                 _ribbonPulses[i].enabled = _ribbonEnds[i].enabled = tether > .01f;
@@ -378,10 +382,11 @@ namespace MyDefense.Battle.Presentation
             if (_shadow != null)
             {
                 _shadow.color=new Color(1,1,1,_previewDim);
-                float inset = IsRoster || _featuredBody != null ? .129f : 0f;
+                float inset = UsesBoardSheet ? .078f : 0f;
                 _shadow.transform.SetPositionAndRotation(Foot + new Vector3(.026f, .003f, inset), Quaternion.Euler(90f, 0f, 0f));
                 _shadow.transform.localScale = _kind == BattleUnitVisual.Mecharon ? new Vector3(1.14f, .61f, 1f)
                     : new Vector3(.985f, .53f, 1f);
+                if (UsesBoardSheet) _shadow.transform.localScale *= Mathf.Clamp(BodyHeight / CellHeight, .65f, 1.12f);
             }
         }
 
@@ -411,7 +416,7 @@ namespace MyDefense.Battle.Presentation
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (_inspectionRotation.HasValue) rotation = _inspectionRotation.Value;
 #endif
-            var dna = node == _body ? BattleMutationAppearance.Resolve(_activeMutation, _mutationBody != null,
+            var dna = node == _body ? BattleMutationAppearance.Resolve(_activeMutation,
                 facing == BattleArtFacing.Side) : default;
             node.Show(_meshes[sprite], sprite.texture, position, rotation, mirror, _previewDim, motion, parts, old,
                 old != null ? _meshes[old] : null, blend, dna);
@@ -501,7 +506,7 @@ namespace MyDefense.Battle.Presentation
             BattleSpriteGeometry.Release(_handMagic); _handMagic = null; _handGlow = null;
             _stage = null; _legacy = null; _roster = null;
             _featuredBody = _featuredDoll = null;
-            _mutationBody = null; _activeMutation = null;
+            _activeMutation = null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _inspectionRotation = null;
 #endif

@@ -117,7 +117,11 @@ namespace MyDefense.Battle.Presentation
             foreach (ulong id in _expiredShots) _shots.Remove(id);
             if(_board!=null)foreach(GameObject unit in _board.VisibleUnits)UnitChanged(unit);
         }
-        private void UnitChanged(GameObject unit){if(unit!=null)EnsureView(unit.GetComponent<UnitData>());}
+        private void UnitChanged(GameObject unit)
+        {
+            if (unit == null) return;
+            EnsureView(unit.GetComponent<UnitData>());
+        }
 
         private void LateUpdate()
         {

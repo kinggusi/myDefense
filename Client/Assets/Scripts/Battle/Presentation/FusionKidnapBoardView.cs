@@ -979,6 +979,7 @@ namespace MyDefense.Battle.Presentation
 
             _attackCatalogs[playerSlot] = catalog;
             if (response.unlockedMythicIds == null || !Array.TrueForAll(response.unlockedMythicIds, catalog.ContainsKey)
+                || !BattleMergeResultResolver.TryReadMythicPool(out long[] choices) || !Array.TrueForAll(choices, catalog.ContainsKey)
                 || !_authority.BindMythicUnlocks(pending.Session, playerSlot, playerId, response.unlockedMythicIds))
             {
                 pending.ScheduleRetry(0);

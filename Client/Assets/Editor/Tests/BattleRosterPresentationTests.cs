@@ -35,7 +35,7 @@ public sealed class BattleRosterPresentationTests
     }
 
     [Test]
-    public void AllFortySlotsResolveToDistinctFramesExceptTheTwoPuppetKits()
+    public void AllFortyFourSlotsResolveToDistinctFramesExceptTheTwoPuppetKits()
     {
         var frames = new HashSet<(Texture2D, Rect)>();
         var labels = new HashSet<string>();
@@ -43,7 +43,9 @@ public sealed class BattleRosterPresentationTests
         {
             string label = BattleRosterArt.Label(id);
             Assert.That(label, Is.Not.Null.And.Not.Empty);
-            Assert.That(labels.Add(label), Is.True, label);
+            if (id is >= 8 and <= 28)
+                Assert.That(label, Is.EqualTo(BattleRosterArt.Label(id - 7)));
+            else Assert.That(labels.Add(label), Is.True, label);
             var sprite = BattleRosterArt.CreatePreview(id);
             Assert.That(sprite, Is.Not.Null, label);
             try
@@ -56,22 +58,24 @@ public sealed class BattleRosterPresentationTests
                 Assert.That(frames.Add((sprite.texture, r)), Is.EqualTo(id != 32), label);
                 if (BattleRosterArt.UsesRoster(id))
                 {
-                    Assert.That(sprite.texture.width, Is.EqualTo(1254), label);
+                    int cols = id >= 33 ? 4 : 3;
+                    Assert.That(sprite.texture.width, Is.EqualTo(418 * cols), label);
                     Assert.That(sprite.texture.mipmapCount, Is.GreaterThan(1), label);
                     var sheet = id <= 7 ? "Legend" : id <= 14 ? "Unique" : id <= 21 ? "Epic" : id <= 28 ? "Normal" : "Mythic";
                     Assert.That(sprite.texture.name, Is.EqualTo(sheet), label);
                     int cell = id >= 33 ? id - 33 : (id - 1) % 7;
-                    Assert.That(r.x, Is.EqualTo(418 * (cell % 3)), label);
-                    Assert.That(r.y, Is.EqualTo(418 * (2 - cell / 3)), label);
+                    Assert.That(r.x, Is.EqualTo(418 * (cell % cols)), label);
+                    Assert.That(r.y, Is.EqualTo(418 * (2 - cell / cols)), label);
                     Assert.That(r.size, Is.EqualTo(Vector2.one * 418f), label);
                 }
             }
             finally { Object.DestroyImmediate(sprite); }
         }
-        Assert.That(frames.Count, Is.EqualTo(39));
+        Assert.That(frames.Count, Is.EqualTo(43));
+        Assert.That(labels.Count, Is.EqualTo(23));
     }
 
-    [TestCase(-1)] [TestCase(0)] [TestCase(41)] [TestCase(48)] [TestCase(500)]
+    [TestCase(-1)] [TestCase(0)] [TestCase(45)] [TestCase(48)] [TestCase(500)]
     public void NoArbitraryMappingForOtherIds(int id)
     {
         Assert.That(BattleRosterArt.CreatePreview(id), Is.Null);
@@ -79,10 +83,10 @@ public sealed class BattleRosterPresentationTests
     }
 
     [Test]
-    public void ThirtySixTurnaroundsUseTheMatchingSheetsAndOnlyFourteenHavePaintedAttacks()
+    public void FortyTurnaroundsUseTheMatchingSheetsAndSixteenHavePaintedAttacks()
     {
         var frames = new HashSet<(Texture2D, Rect)>();
-        for (int id = 1; id <= 40; id++)
+        for (int id = 1; id <= 44; id++)
         {
             if (id is >= 29 and <= 32)
             {
@@ -91,13 +95,14 @@ public sealed class BattleRosterPresentationTests
             }
             Assert.That(BattleRosterArt.TryGet(id, out var art), Is.True, $"Alien {id}");
             Assert.That(art.Available(false), Is.False);
-            if (id is <= 7 or >= 22 and <= 28)
+            if (id is <= 7 or >= 22 and <= 28 or 41 or 44)
                 Assert.That(art.Pose(BattleArtPose.Attack).HasValidBounds, Is.True);
             else Assert.That(art.Pose(BattleArtPose.Attack), Is.Null);
             Assert.That(art.Pose(BattleArtPose.Idle).HasValidBounds, Is.True);
             Assert.That(BattleRosterArt.CreatePreview(id, (BattleArtFacing)99), Is.Null);
             string sheet = id <= 7 ? "Legend" : id <= 14 ? "Unique" : id <= 21 ? "Epic" : id <= 28 ? "Normal" : "Mythic";
             int cell = id >= 33 ? id - 33 : (id - 1) % 7;
+            int cols = id >= 33 ? 4 : 3;
             foreach (var facing in new[] { BattleArtFacing.Front, BattleArtFacing.Side, BattleArtFacing.Rear })
             {
                 var sprite = BattleRosterArt.CreatePreview(id, facing);
@@ -107,24 +112,24 @@ public sealed class BattleRosterPresentationTests
                     Assert.That(sprite.texture.name, Is.EqualTo(facing == BattleArtFacing.Front ? sheet : sheet + facing));
                     Assert.That(sprite.texture.mipmapCount, Is.GreaterThan(1));
                     Assert.That(frames.Add((sprite.texture, sprite.rect)), Is.True);
-                    Assert.That(sprite.rect.center.x / sprite.texture.width, Is.EqualTo((cell % 3 + .5f) / 3f).Within(.02f));
-                    Assert.That(sprite.rect.center.y / sprite.texture.height, Is.EqualTo((2 - cell / 3 + .5f) / 3f).Within(.02f));
+                    Assert.That(sprite.rect.center.x / sprite.texture.width, Is.EqualTo((cell % cols + .5f) / cols).Within(.02f));
+                    Assert.That(sprite.rect.center.y / sprite.texture.height, Is.EqualTo((2 - cell / cols + .5f) / 3f).Within(.02f));
                 }
                 finally { Object.DestroyImmediate(sprite); }
             }
         }
-        Assert.That(frames.Count, Is.EqualTo(108));
+        Assert.That(frames.Count, Is.EqualTo(120));
     }
 
     [TestCase(5, 6, BattleArtFacing.Rear, 836)]
     [TestCase(14, 11, BattleArtFacing.Rear, 418)]
-    [TestCase(38, 35, BattleArtFacing.Rear, 836)]
-    [TestCase(39, 36, BattleArtFacing.Rear, 418)]
-    [TestCase(40, 37, BattleArtFacing.Rear, 418)]
+    [TestCase(38, 34, BattleArtFacing.Rear, 836)]
+    [TestCase(43, 39, BattleArtFacing.Rear, 418)]
+    [TestCase(44, 40, BattleArtFacing.Rear, 418)]
     [TestCase(14, 11, BattleArtFacing.Side, 418)]
-    [TestCase(39, 36, BattleArtFacing.Side, 418)]
-    [TestCase(40, 37, BattleArtFacing.Side, 418)]
-    [TestCase(40, 37, BattleArtFacing.Front, 418)]
+    [TestCase(43, 39, BattleArtFacing.Side, 418)]
+    [TestCase(44, 40, BattleArtFacing.Side, 418)]
+    [TestCase(44, 40, BattleArtFacing.Front, 418)]
     public void RepackedArtworkKeepsProtectionInsideItsOwnCell(int first, int second, BattleArtFacing facing, int divider)
     {
         var a = BattleRosterArt.CreatePreview(first, facing);
@@ -139,13 +144,13 @@ public sealed class BattleRosterPresentationTests
     }
 
     [Test]
-    public void AugmentPortraitsCoverAllTwelveIdsIncludingDistinctPuppetFormations()
+    public void AugmentPortraitsCoverAllSixteenIdsIncludingDistinctPuppetFormations()
     {
-        Assert.That(BattleRosterArt.Label(38), Is.EqualTo("봄비"));
+        Assert.That(BattleRosterArt.Label(26), Is.EqualTo("봄비"));
         Assert.That(BattleRosterArt.CreateAugmentPortrait(28), Is.Null);
-        Assert.That(BattleRosterArt.CreateAugmentPortrait(41), Is.Null);
+        Assert.That(BattleRosterArt.CreateAugmentPortrait(45), Is.Null);
         var frames = new HashSet<Rect>();
-        for (int id = 29; id <= 40; ++id)
+        for (int id = 29; id <= 44; ++id)
         {
             var card = BattleRosterArt.CreateAugmentPortrait(id);
             try
@@ -153,7 +158,7 @@ public sealed class BattleRosterPresentationTests
                 Assert.That(card.texture.name, Is.EqualTo("AugmentPortraits"));
                 Assert.That(frames.Add(card.rect), Is.True);
                 int cell = id - 29;
-                Assert.That(card.rect, Is.EqualTo(new Rect(cell % 4 * 320, (2 - cell / 4) * 320, 320, 320)));
+                Assert.That(card.rect, Is.EqualTo(new Rect(cell % 4 * 320, (3 - cell / 4) * 320, 320, 320)));
             }
             finally { Object.DestroyImmediate(card); }
         }
@@ -187,6 +192,40 @@ public sealed class BattleRosterPresentationTests
         }
     }
 
+    [Test]
+    public void EachFamilyGrowsAtTheSameFootWithoutMovingTheSlot()
+    {
+        var root = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        root.name = "Tile_3_2";
+        var unit = new GameObject("FusionKidnapUnit", typeof(UnitData), typeof(BoxCollider));
+        unit.transform.SetParent(root.transform, false);
+        var view = unit.AddComponent<BattleUnitArtView>();
+        var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+        string[] families = { "버블리", "트윈블레이드", "섀도우", "볼타", "봄비", "프로스", "윈디" };
+        try
+        {
+            for (int i = 0; i < families.Length; i++)
+            {
+                float previous = 0;
+                Vector3 foot = default;
+                for (int id = 22 + i; id >= 1; id -= 7)
+                {
+                    unit.GetComponent<UnitData>().specId = id;
+                    Assert.That(BattleRosterArt.Label(id), Is.EqualTo(families[i]));
+                    Assert.True(view.ConfigureRoster(catalog, id));
+                    if (previous > 0) Assert.That(view.Foot, Is.EqualTo(foot));
+                    foot = view.Foot;
+                    var mesh = unit.transform.Find("Battle unit artwork/Unit").GetComponent<MeshFilter>().sharedMesh;
+                    Assert.That(mesh.bounds.size.x, Is.GreaterThan(previous));
+                    previous = mesh.bounds.size.x;
+                    Assert.That(unit.transform.localPosition, Is.EqualTo(Vector3.zero));
+                    Assert.That(unit.GetComponent<BoxCollider>().size, Is.EqualTo(Vector3.one));
+                }
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
     [Test]
@@ -202,7 +241,7 @@ public sealed class BattleRosterPresentationTests
         var properties = new MaterialPropertyBlock();
         try
         {
-            for (int id = 1; id <= 40; ++id)
+            for (int id = 1; id <= 44; ++id)
             {
                 if (!BattleRosterArt.UsesRoster(id)) continue;
                 unit.GetComponent<UnitData>().specId = id;
@@ -217,11 +256,11 @@ public sealed class BattleRosterPresentationTests
                     render.Invoke(view, null);
                     body.GetPropertyBlock(properties);
                     string sheet = properties.GetTexture("_MainTex").name;
-                    if (id is <= 7 or >= 22 and <= 28)
+                    if (id is <= 7 or >= 22 and <= 28 or 41 or 44)
                     {
                         Assert.That(properties.GetFloat("_PreviousWeight"), Is.GreaterThan(.9f));
                         Assert.That(properties.GetTexture("_PreviousTex").name,
-                            Is.EqualTo(sheet.Replace("Normal", "NormalStrike").Replace("Legend", "LegendStrike")));
+                            Is.EqualTo(sheet.Replace("Normal", "NormalStrike").Replace("Legend", "LegendStrike").Replace("Mythic", "LegendStrike")));
                     }
                     if (delta.z > 0) Assert.That(sheet, Does.EndWith("Rear"));
                     else if (delta.z < 0) Assert.That(sheet, Does.Not.EndWith("Side").And.Not.EndWith("Rear"));
@@ -288,21 +327,8 @@ public sealed class BattleRosterPresentationTests
                         if (dna != "OBESE") Assert.That(props.GetFloat("_DnaBelly"), Is.Zero, dna);
                         if (dna == "GIANT")
                             Assert.That(props.GetVector("_DnaForm").y, Is.GreaterThan(.10f), "Giant grows taller");
-                        bool special = (id == 4 || id == 24) && (dna is "GIANT" or "TOXIC" or "FROZEN")
-                            || (id is 2 or 4 or 24) && dna == "OBESE";
-                        if (special)
-                        {
-                            Assert.That(mesh.sharedMesh, Is.Not.SameAs(original));
-                            Assert.That(props.GetVector("_GraftLeft"), Is.EqualTo(Vector4.zero));
-                            if (dna == "FROZEN")
-                                Assert.That(props.GetTexture("_PreviousTex").name, Is.EqualTo("FrostStrike"));
-                            if (dna == "OBESE")
-                            {
-                                Assert.That(props.GetTexture("_PreviousTex").name, Is.EqualTo("PlumpStrike"));
-                                Assert.That(props.GetFloat("_DnaBelly"), Is.Zero, "Painted bellies must not be stretched twice");
-                            }
-                        }
-                        else if (dna == "GIANT") Assert.That(props.GetVector("_DnaForm").x, Is.GreaterThan(.25f));
+                        Assert.That(mesh.sharedMesh, Is.SameAs(original), "Do not replace a revised unit with a retired skin");
+                        if (dna == "GIANT") Assert.That(props.GetVector("_DnaForm").x, Is.GreaterThan(.25f));
                         else if (dna == "OBESE")
                         {
                             Assert.That(props.GetFloat("_DnaBelly"), Is.GreaterThan(.35f));
@@ -500,8 +526,8 @@ public sealed class BattleRosterPresentationTests
                 var mesh = stage.Find("Unit").GetComponent<MeshFilter>().sharedMesh;
                 Assert.That(unit.transform.localPosition, Is.EqualTo(origin));
                 Assert.That(view.Foot.z, Is.InRange(-.535f, -.39f));
-                Assert.That(mesh.bounds.size.x * .89f, Is.InRange(.98f, 1.10f));
-                Assert.That(mesh.bounds.size.z, Is.GreaterThan(.11f));
+                Assert.That(mesh.bounds.size.x * .88f, Is.InRange(.67f, 1.65f));
+                Assert.That(mesh.bounds.size.z, Is.GreaterThan(.085f));
                 Assert.That(stage.Find("Contact shadow").position.z, Is.GreaterThan(view.Foot.z));
                 if (id == 31)
                 {
@@ -541,7 +567,7 @@ public sealed class BattleRosterPresentationTests
                 .SetValue(presenter, Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath));
             var bind = typeof(BattleDevelopmentArtOverride).GetMethod("EnsureView", BindingFlags.Instance | BindingFlags.NonPublic);
             var data = unit.GetComponent<UnitData>();
-            foreach (int id in new[] {22, 22, 16, 8, 1, 33, 31, 32, 29, 30, 40})
+            foreach (int id in new[] {22, 22, 16, 8, 1, 33, 31, 32, 29, 30, 40, 41, 42, 43, 44})
             {
                 data.specId = id;
                 var view = bind.Invoke(presenter, new object[] {data}) as BattleUnitArtView;
@@ -569,7 +595,7 @@ public sealed class BattleRosterPresentationTests
                     data.activeMutationType = null;
                 }
             }
-            data.specId = 41;
+            data.specId = 45;
             Assert.That(bind.Invoke(presenter, new object[] {data}), Is.Null);
             Assert.That(unit.GetComponent<MeshRenderer>().enabled, Is.True);
         }

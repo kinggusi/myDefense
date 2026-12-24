@@ -89,7 +89,7 @@ Mythic 1·2는 향후 튜토리얼 완료 보상으로 제공한다. 현재는 l
 - 다른 종 Merge 불가
 - 결과는 다음 등급 전체 풀에서 랜덤
 - 고정 진화 계보 없음
-- Legendary + Legendary Merge 시 현재 플레이어가 해금한 Mythic 풀에서 서로 다른 후보 3종을 제시
+- Legendary + Legendary Merge 시 전투에 출시된 Mythic 전체에서 해금 여부와 관계없이 서로 다른 후보 3종을 제시한다. 선택한 Mythic은 이번 전투에서만 사용하며 계정 보유 목록은 바뀌지 않는다.
 - 플레이어가 후보 3종 중 하나를 선택하면 해당 Mythic이 Merge 결과로 생성
 - Legendary Merge 후보는 최대 3회 리롤 가능
 - 리롤 시 후보 3종 전체를 교체하며 동일 리롤 화면 안에서 같은 Mythic을 중복 제시하지 않음
@@ -116,7 +116,7 @@ Mythic 1·2는 향후 튜토리얼 완료 보상으로 제공한다. 현재는 l
 - 원하는 Mutation을 확정하는 매개체
 - 별도 최종 형태가 아님
 - 랜덤으로 같은 Mutation을 얻은 경우와 최종 결과 동일
-- Normal부터 Mythic까지 보드에 배치된 모든 등급의 Alien에 사용 가능
+- Normal부터 Legendary까지 모든 Alien과 플레이어가 해금한 Mythic에 사용 가능
 - 사용 즉시 해당 DNA의 능력치와 전투 효과를 적용
 - Kidnap 시 낮은 확률로 등장하며 Alien과 동일하게 필드 슬롯 1칸을 차지
 
@@ -136,7 +136,7 @@ Mythic 1·2는 향후 튜토리얼 완료 보상으로 제공한다. 현재는 l
 ## 12. Mythic Mutation
 ### DNA가 있는 Mythic
 - Legendary Merge로 Mythic을 만들면 이전 등급에서 계승된 변이가 추가 비용이나 버튼 조작 없이 즉시 이어진다.
-- 보드에 배치된 Mythic의 변이 효과와 Injector 사용에는 계정 해금 여부를 조건으로 두지 않는다.
+- 미해금 Mythic도 DNA 계승과 골드 변이 효과를 받는다. 직접 Injector를 사용하려 하면 거부하고 아이템과 기존 DNA를 보존한다.
 
 ### DNA가 없는 Mythic
 - 순수 Mythic이 생성되면 Mutation 버튼 활성화
@@ -148,7 +148,7 @@ Mythic 1·2는 향후 튜토리얼 완료 보상으로 제공한다. 현재는 l
 - 재변이 비용은 `600 → 1,200 → 2,400 → 4,800` 인게임 골드 순서로 증가하고 이후 4,800으로 고정
 - 현재 적용 중인 Mutation은 재변이 후보에서 제외하여 반드시 다른 Mutation 획득
 - Injector로 확정한 Mutation도 재변이 가능
-- Mythic에 Injector를 사용하면 지정 Mutation을 즉시 무료로 적용한다. 기존 변이가 있으면 교체한다.
+- 해금한 Mythic에 Injector를 사용하면 지정 Mutation을 즉시 무료로 적용한다. 기존 변이가 있으면 교체한다.
 
 ## 13. Mutation 8종
 1. 광역형

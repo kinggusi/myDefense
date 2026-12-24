@@ -7,9 +7,8 @@ namespace MyDefense.Battle.Presentation
     {
         private enum Gesture
         {
-            Cut, Cannon, Tendril, Flap, Cast, Crystal, Flame, Orbit, Spark, Bounce,
-            Horn, TwinBlades, Slabs, Artillery, Lash, Crescent, Shield,
-            Fins, Dagger, Sprout, Shell, Punch, Feelers, Saber
+            Tendril, Flap, Cast, Crystal, Orbit, Spark, Bounce, TwinBlades, Slabs,
+            Artillery, Lash, Crescent, Fins, Punch, Saber
         }
         private readonly Gesture _gesture;
         private readonly float _duration;
@@ -23,46 +22,39 @@ namespace MyDefense.Battle.Presentation
         }
 
         // Match the painted anatomy, independently of the balance or skill definitions.
-        internal static BattleRosterMotion For(long species) => species switch
+        internal static BattleRosterMotion For(long species)
         {
-            1 => new(Gesture.Horn, .40f, 1.1f),
-            2 => new(Gesture.TwinBlades, .29f, 1f),
-            3 => new(Gesture.Slabs, .43f, .90f),
-            4 => new(Gesture.Artillery, .38f, 1.15f),
-            5 => new(Gesture.Lash, .36f, .92f),
-            6 => new(Gesture.Crescent, .41f, .87f),
-            7 => new(Gesture.Shield, .38f, 1.1f),
-            8 => new(Gesture.Cast, .37f, .87f),
-            9 => new(Gesture.Crystal, .32f, 1f),
-            10 => new(Gesture.Flame, .39f, .95f),
-            11 => new(Gesture.Flap, .35f, 1f),
-            12 => new(Gesture.Cast, .39f, 1.1f),
-            13 => new(Gesture.Cut, .34f, .9f),
-            14 => new(Gesture.Crystal, .38f, .93f),
-            15 => new(Gesture.Flame, .35f, .84f),
-            16 => new(Gesture.Spark, .30f, .82f),
-            17 => new(Gesture.Orbit, .41f, .90f),
-            18 => new(Gesture.Cannon, .31f, .72f),
-            19 => new(Gesture.Orbit, .37f, .95f),
-            20 => new(Gesture.Tendril, .43f, 1f),
-            21 => new(Gesture.Flap, .28f, .75f),
-            22 => new(Gesture.Fins, .35f, 1f),
-            23 => new(Gesture.Dagger, .28f, 1f),
-            24 => new(Gesture.Sprout, .41f, .96f),
-            25 => new(Gesture.Shell, .36f, .72f),
-            26 => new(Gesture.Punch, .31f, 1.1f),
-            27 => new(Gesture.Feelers, .40f, .74f),
-            28 => new(Gesture.Saber, .30f, .93f),
-            33 => new(Gesture.Cast, .34f, .98f),
-            34 => new(Gesture.Spark, .26f, 1.1f),
-            35 => new(Gesture.Cast, .42f, 1.03f),
-            36 => new(Gesture.Orbit, .32f, 1.1f),
-            37 => new(Gesture.Cannon, .45f, 1.03f),
-            38 => new(Gesture.Bounce, .32f, .82f),
-            39 => new(Gesture.Crystal, .40f, 1.06f),
-            40 => new(Gesture.Flap, .46f, 1.05f),
-            _ => throw new System.ArgumentOutOfRangeException(nameof(species))
-        };
+            if (species is >= 1 and <= 28)
+            {
+                float reach = 1.10f - (int)((species - 1) / 7) * .07f;
+                return ((species - 1) % 7) switch
+                {
+                    0 => new(Gesture.Fins, .35f, reach),
+                    1 => new(Gesture.TwinBlades, .29f, reach),
+                    2 => new(Gesture.Lash, .39f, reach),
+                    3 => new(Gesture.Spark, .28f, reach),
+                    4 => new(Gesture.Bounce, .34f, reach),
+                    5 => new(Gesture.Crystal, .40f, reach),
+                    _ => new(Gesture.Saber, .32f, reach)
+                };
+            }
+            return species switch
+            {
+                33 => new(Gesture.Cast, .34f, .98f),
+                34 => new(Gesture.Orbit, .37f, .95f),
+                35 => new(Gesture.Cast, .42f, 1.03f),
+                36 => new(Gesture.Orbit, .32f, 1.1f),
+                37 => new(Gesture.Punch, .45f, 1.03f),
+                38 => new(Gesture.Slabs, .35f, .95f),
+                39 => new(Gesture.Tendril, .42f, .97f),
+                40 => new(Gesture.Flap, .46f, 1.05f),
+                41 => new(Gesture.Flap, .35f, 1.1f),
+                42 => new(Gesture.Crystal, .38f, .93f),
+                43 => new(Gesture.Crescent, .36f, .92f),
+                44 => new(Gesture.Artillery, .38f, 1.15f),
+                _ => throw new System.ArgumentOutOfRangeException(nameof(species))
+            };
+        }
 
         internal void Sample(float age, float phase, BattleArtFacing facing, out Vector4 body, out Vector4 parts,
             out float strike)
@@ -89,11 +81,6 @@ namespace MyDefense.Battle.Presentation
             float spread = 0f, sweep = 0f, crown = 0f, roll = 0f;
             switch (_gesture)
             {
-                case Gesture.Horn:
-                    lean = .108f; lift = -.035f; pitch = -.082f;
-                    crown = .004f * phase + .042f * follow;
-                    spread = .024f * ready;
-                    break;
                 case Gesture.TwinBlades:
                     // Close both arms, with one blade leading the other through the cut.
                     lean = .078f; lift = .014f; pitch = -.075f;
@@ -107,7 +94,7 @@ namespace MyDefense.Battle.Presentation
                     spread = .055f * stroke; sweep = -.045f * follow;
                     break;
                 case Gesture.Artillery:
-                    // The barrel kicks back before the crab braces on its claws.
+                    // The barrel recoils before the hull settles.
                     lean = -.102f; lift = -.018f; pitch = .086f;
                     crown = .004f * phase + .032f * stroke - .048f * follow;
                     spread = .028f * follow;
@@ -122,42 +109,15 @@ namespace MyDefense.Battle.Presentation
                     sweep = .016f * phase - .091f * follow;
                     spread = .036f * stroke; roll = .118f * stroke;
                     break;
-                case Gesture.Shield:
-                    lean = .059f; lift = -.037f; pitch = -.022f;
-                    spread = .049f * stroke;
-                    crown = .005f * phase - .027f * follow;
-                    break;
                 case Gesture.Fins:
                     lean = .058f; lift = .046f; pitch = .042f;
                     sweep = .011f * phase - .071f * follow;
                     spread = .052f * stroke;
                     break;
-                case Gesture.Dagger:
-                    lean = .104f; lift = -.013f; pitch = -.046f;
-                    spread = .060f * stroke;
-                    crown = .007f * phase - .034f * follow;
-                    roll = -.098f * stroke;
-                    break;
-                case Gesture.Sprout:
-                    // The seed pops up inside the shell, the leaves flick on the return.
-                    lean = .032f; lift = .062f;
-                    crown = .013f * phase - .064f * stroke + .052f * follow;
-                    spread = -.035f * stroke;
-                    break;
-                case Gesture.Shell:
-                    lean = .087f; lift = -.059f; pitch = -.056f;
-                    spread = .045f * follow;
-                    crown = .003f * phase + .038f * follow;
-                    break;
                 case Gesture.Punch:
                     lean = .094f; lift = .012f; pitch = -.032f;
                     spread = .048f * stroke; roll = -.072f * stroke;
                     crown = .012f * phase + .042f * follow;
-                    break;
-                case Gesture.Feelers:
-                    lean = .060f; lift = .023f; pitch = .036f;
-                    crown = .009f * phase + .069f * stroke - .052f * follow;
-                    sweep = .045f * follow;
                     break;
                 case Gesture.Saber:
                     lean = .076f; lift = .047f; pitch = -.090f;
@@ -165,19 +125,24 @@ namespace MyDefense.Battle.Presentation
                     sweep = .012f * phase - .073f * stroke + .042f * follow;
                     roll = .113f * stroke - .063f * follow;
                     break;
-                case Gesture.Cut: lean = .083f; sweep = -.098f * stroke; spread = -.052f * stroke; break;
-                case Gesture.Cannon: lean = -.091f; lift = -.024f; pitch = .064f; crown = -.026f * stroke; break;
                 case Gesture.Tendril: lift = .049f; spread = .038f * stroke; sweep = -.056f * stroke; break;
                 case Gesture.Flap: sweep = -.084f * stroke + phase * .012f; spread = .033f * stroke; break;
                 case Gesture.Cast: sweep = .068f * stroke; pitch = .04f; crown = .031f * stroke; break;
                 case Gesture.Crystal: lean = .028f; spread = .044f * stroke; crown = .034f * stroke; break;
-                case Gesture.Flame: lift = .040f; crown = .052f * stroke + phase * .009f; break;
                 case Gesture.Orbit: pitch = -.074f; crown = .048f * stroke; sweep = .032f * stroke; break;
                 case Gesture.Spark: crown = .076f * stroke; spread = -.029f * stroke; break;
                 case Gesture.Bounce: lift = .073f; spread = -.047f * stroke; break;
             }
+            // The outer fins and crests unfold against the breathing torso, without lateral drift.
+            float idle = phase * Mathf.Clamp01(1f - Mathf.Abs(stroke) - follow);
+            if (_gesture is Gesture.Flap or Gesture.Fins or Gesture.Tendril)
+                sweep += idle * .029f;
+            else if (_gesture is Gesture.Spark or Gesture.Crystal or Gesture.Lash)
+                crown += idle * .019f;
+            else
+                spread += idle * .016f;
             body = new Vector4(side ? lean * stroke : 0f,
-                phase * .006f + lift * stroke + (side ? 0f : .030f * direction * stroke),
+                idle * (_gesture is Gesture.Artillery or Gesture.Punch ? .019f : .031f) + lift * stroke + (side ? 0f : .030f * direction * stroke),
                 side ? pitch * stroke : direction * roll, fire * .16f);
             parts = new Vector4(spread, sweep, crown, side ? 0f : direction * lean * stroke);
         }

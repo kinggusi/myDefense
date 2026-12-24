@@ -6,6 +6,12 @@
 
 ## 0. 사용 방법
 
+> 2026-12-25 Battle · [B27 전투 크기·선택 초상·증강](test-reports/BATTLE-B27-BOARD-AUGMENT.md) · 두 시점의 외형 크기 통일과 대기 모션, 07 도감 미스틱 16종 증강, 개인별 인젝터 권한을 반영했다. 미해금 유닛도 선택 가능하며 직접 주입만 제한한다. **담당자 검증 대기**.
+
+> 2026-12-25 Battle · [07 도감 전투 외형](test-reports/BATTLE-B23-ROSTER-07.md) · 7계열 4등급과 미스틱 16종, 종별 크기, 등급 오라, 변이 아이콘, 증강 초상화를 적용했다. Unity 선별 256건과 Windows 개발 빌드, 독립 재검토 통과. 공용 실행 파일 복구 및 양 담당자 직접 확인 전까지 **검증 대기**다.
+
+> 2026-12-24 Battle · [유닛 선택 표시](test-reports/BATTLE-B22-TILE-FOCUS.md) · 선택한 유닛에 청록색 조준선과 은은한 바닥광을, 합성 가능한 짝에 초록색 이중 화살표를 적용했다. Unity 선별 검사 232건, Windows 개발 빌드, 독립 검토 통과. 양 담당자 직접 확인 전까지 **검증 대기**다.
+
 > 2026-12-24 Battle · [미스틱 증강 버튼](test-reports/BATTLE-B21-AUGMENT-BUTTONS.md) · 후보 선택 버튼과 리롤의 형태를 구분하고 리롤 비용·남은 횟수·잠금 사유를 분리해 표시했다. Unity 선별 검사 93건, Windows 개발 빌드, 독립 검토 통과. 양 담당자 직접 확인 전까지 **검증 대기**다.
 
 > 2026-12-24 Battle · [미스틱 증강 선택창](test-reports/BATTLE-B20-AUGMENT-HUD.md) · 상단 전투 HUD와 프레임을 맞추고 선택·리롤에 왹져 납치 버튼 원본을 재사용했다. Unity 229건 통과, 입력 검사 보강 후 HUD 58건 재통과. Windows 개발 빌드와 독립 검토 통과. 두 담당자의 직접 확인 전까지 **검증 대기**다.
@@ -975,7 +981,7 @@ Task 상태만 바꾸는 커밋은 구현 커밋에 함께 포함할 수 있다.
 
 ### P0-7 Mythic 후보와 봉인 DNA 정책 (2026-07-27 당시 기록)
 
-아래는 당시 구현 기록이다. 보드 위 유닛의 변이에는 2026-11-25에 확정한 마스터 정책 6~7절을 적용한다. 아래의 `PENDING`·`SEALED` 분기와 잠금 Mythic의 Injector 거부는 교체 대상이다.
+아래는 당시 구현 기록이다. 현재 기준은 마스터 정책 6~7절과 B27이다. `PENDING`·`SEALED` 처리와 전역 `isLocked` 판정은 사용하지 않는다. 미해금 Mythic에 대한 직접 주입은 입장 시 개인별 해금 목록을 기준으로 거부한다.
 
 - Legendary Merge의 Mythic 후보 풀은 현재 해금 여부와 무관하게 canonical Mythic 후보를 사용한다. 후보 확률의 공정성을 위해 미해금 Mythic도 후보로 제시할 수 있다.
 - Mutation Injector는 미해금/잠금 Mythic에 직접 사용할 수 없다. State Authority가 canonical `AlienSpec.isLocked`를 현재 해금 프록시로 확인하고 요청을 거부한다.

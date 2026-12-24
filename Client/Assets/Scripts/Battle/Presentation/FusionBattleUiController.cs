@@ -377,6 +377,7 @@ namespace MyDefense.Battle.Presentation
             display.Wave = _stateAuthority.CurrentWave;
             display.Gold = _stateAuthority.GetInGameGoldForPlayerSlot(local);
             var interaction = _boardView?.Interaction;
+            display.SelectionAlienId = interaction?.SelectionAlienId ?? 0;
             display.SelectionDetail = interaction?.SelectionDetail ?? string.Empty;
             display.SelectionDna = interaction?.SelectionDna ?? string.Empty;
             if (executor != null && !string.IsNullOrEmpty(interaction?.ActiveDnaType)
@@ -402,14 +403,17 @@ namespace MyDefense.Battle.Presentation
             bool canAct = TryGetActivePlayer(out _);
             display.ChoiceActive = canAct && _stateAuthority.IsMythicChoiceActive(local);
             if (canAct && !display.ChoiceActive && !string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice)
-                && string.IsNullOrEmpty(display.SelectionDetail))
+                && (string.IsNullOrEmpty(display.SelectionDetail) || display.SelectionAlienId == 0))
                 display.SelectionAction = _stateAuthority.LocalMythicNotice;
             if (display.ChoiceActive)
             {
                 display.ChoiceSlot = _stateAuthority.GetMythicChoiceSlot(local);
                 display.ChoiceSeconds = _stateAuthority.GetMythicChoiceRemainingSeconds(local);
                 for (int i = 0; i < 3; i++)
+                {
                     display.ChoiceIds[i] = _stateAuthority.GetMythicChoiceCandidate(local, i);
+                    display.ChoiceInjectorLocked[i] = _stateAuthority.IsChoiceInjectorLocked(local, i);
+                }
                 if (!display.AwaitingChoice(_pendingAugment, _pendingReroll)) _pendingAugment = null;
                 display.CanChoose = display.ChoiceSeconds > 0 && display.HasThreeChoices && _pendingAugment == null;
                 if (_pendingAugment != null) display.ChoiceHint = "선택 요청을 처리하고 있어요";
