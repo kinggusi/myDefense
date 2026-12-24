@@ -3,6 +3,7 @@ using System.Linq;
 using MyDefense.Battle.Balance.Canonical;
 using MyDefense.Battle.Showroom;
 using NUnit.Framework;
+using Control = MyDefenseGame.Editor.ShowroomGrowthTrial.W60Control;
 
 namespace MyDefenseGame.Editor.Tests
 {
@@ -85,6 +86,39 @@ namespace MyDefenseGame.Editor.Tests
             Assert.AreEqual((map, level, cap), row);
             Assert.AreEqual(2, ShowroomGrowthTrial.ResonanceGoal(1, row.Resonance, true));
             Assert.AreEqual(cap, ShowroomGrowthTrial.ResonanceGoal(2, row.Resonance, true));
+        }
+
+        [Test] public void SunInvestmentComparesOnlyTheLastMythicStep()
+        {
+            CollectionAssert.AreEqual(new[] { 5, 4 }, ShowroomGrowthTrial.InvestmentCaps);
+            foreach (int cap in ShowroomGrowthTrial.InvestmentCaps)
+            {
+                Assert.Zero(ShowroomGrowthTrial.ResonanceGoal(0, cap, true));
+                Assert.AreEqual(2, ShowroomGrowthTrial.ResonanceGoal(1, cap, true));
+                Assert.AreEqual(cap, ShowroomGrowthTrial.ResonanceGoal(2, cap, true));
+                Assert.AreEqual(cap, ShowroomGrowthTrial.ResonanceGoal(5, cap, true));
+            }
+            Assert.True(_bundle.Resonance.TryGet(CanonicalResonanceTrack.MYTHIC, 5, out var step));
+            Assert.AreEqual(6500, step.RequiredGold);
+        }
+
+        [Test] public void InvestmentBoardPreservesPlayerSlotDnaAndUnusedInjectors()
+        {
+            var board = new[]
+            {
+                new ShowroomBoardExport { player = 2, slot = 23, alienId = 29, dna = "GIANT" },
+                new ShowroomBoardExport { player = 1, slot = 23, injector = true, dna = "SWIFT" },
+                new ShowroomBoardExport { player = 1, slot = 0, alienId = 3 }
+            };
+            string empty = string.Join(",", Enumerable.Repeat("0", 22));
+            Assert.AreEqual($"P1=3,{empty},I:SWIFT P2=0,{empty},29:GIANT", ShowroomGrowthTrial.InvestmentBoard(board));
+            board[2].slot = 23;
+            Assert.Throws<System.InvalidOperationException>(() => ShowroomGrowthTrial.InvestmentBoard(board));
+            board[2].slot = 24;
+            Assert.Throws<System.InvalidOperationException>(() => ShowroomGrowthTrial.InvestmentBoard(board));
+            board[2].slot = 0;
+            board[1].dna = "";
+            Assert.Throws<System.InvalidOperationException>(() => ShowroomGrowthTrial.InvestmentBoard(board));
         }
 
         [TestCase("EARTH")]
@@ -313,6 +347,79 @@ namespace MyDefenseGame.Editor.Tests
             CollectionAssert.AreEquivalent(wave == 10
                 ? new[] { (2, 7, 7L, "GIANT") }
                 : new[] { (2, 12, 6L, "SWIFT"), (2, 15, 29L, "GIANT") }, mutations);
+        }
+
+        [Test] public void W60PairsCompareBothPlansOnEveryPlanetAndAddOnlySunControls()
+        {
+            var rows = ShowroomGrowthTrial.W60Cases().ToArray();
+            Assert.AreEqual(22, rows.Length);
+            CollectionAssert.AreEqual(ShowroomGrowthTrial.MixedRouteCases, rows
+                .Where(r => !r.compact && r.control == Control.Baseline)
+                .Select(r => (r.map, r.level, r.resonance)));
+            for (int i = 0; i < rows.Length; i += 2)
+            {
+                var row = rows[i];
+                Assert.AreEqual(60, row.wave);
+                Assert.False(row.compact);
+                Assert.AreEqual((row.map, 60, row.level, row.resonance, true, row.control), rows[i + 1]);
+                Assert.True(ShowroomWavePlan.TryPreview(_bundle, row.map, 60, false, out var original));
+                Assert.True(ShowroomWavePlan.TryPreview(_bundle, row.map, 60, true, out var compact));
+                Assert.AreEqual(1, original.Count);
+                Assert.AreEqual(1, compact.Count);
+                Assert.AreEqual(original.BossSeconds, compact.BossSeconds);
+                Assert.Greater(compact.TeamHp, original.TeamHp);
+            }
+            Assert.AreEqual(("SUN", 60, 40, 5, false, Control.TwoMythicsEach), rows[18]);
+            Assert.AreEqual(("SUN", 60, 40, 4, false, Control.LowerResonance), rows[20]);
+        }
+
+        [Test] public void W60CompositionChangesOnlyTwoUnmutatedMythicsToLegends()
+        {
+            var baseline = ShowroomGrowthTrial.FixedSunBoard(60);
+            var fewer = ShowroomGrowthTrial.TrialBoard(60, Control.TwoMythicsEach);
+            var lower = ShowroomGrowthTrial.TrialBoard(60, Control.LowerResonance);
+            var fresh = ShowroomGrowthTrial.TrialBoard(60, Control.Baseline);
+            foreach (var board in new[] { fresh, lower, fewer })
+                CollectionAssert.AreEqual(baseline.Select(b => (b.player, b.slot, b.dna)),
+                    board.Select(b => (b.player, b.slot, b.dna)));
+            CollectionAssert.AreEqual(baseline.Select(b => b.alienId), fresh.Select(b => b.alienId));
+            CollectionAssert.AreEqual(baseline.Select(b => b.alienId), lower.Select(b => b.alienId));
+            var edits = baseline.Zip(fewer, (a, b) => (a, b)).Where(pair => pair.a.alienId != pair.b.alienId).ToArray();
+            CollectionAssert.AreEqual(new[] { (1, 2, 36L, 1L), (1, 8, 37L, 2L) },
+                edits.Select(e => (e.a.player, e.a.slot, e.a.alienId, e.b.alienId)));
+            foreach (var (a, b) in edits)
+            {
+                Assert.IsEmpty(a.dna);
+                Assert.True(MyDefense.Battle.BattleWaveStateAuthority.TryBalanceShowroomGrade(a.alienId, out byte oldGrade));
+                Assert.True(MyDefense.Battle.BattleWaveStateAuthority.TryBalanceShowroomGrade(b.alienId, out byte newGrade));
+                Assert.AreEqual(4, oldGrade);
+                Assert.AreEqual(3, newGrade);
+            }
+        }
+
+        [Test] public void W60ActualDamageUsesGenerationAndSeparatesUnattributedHits()
+        {
+            var snapshot = new ShowroomMetricsExport
+            {
+                damage = 80,
+                board = new[]
+                {
+                    new ShowroomBoardExport { player = 1, generation = 7, alienId = 2, grade = 3 },
+                    new ShowroomBoardExport { player = 2, generation = 8, alienId = 29, grade = 4 }
+                },
+                units = new[]
+                {
+                    new ShowroomDamageRow { player = 2, generation = 8, alienId = 29, damage = 50, overkill = 4, dotDamage = 3 },
+                    new ShowroomDamageRow { generation = 0, damage = 5 },
+                    new ShowroomDamageRow { player = 1, generation = 7, alienId = 2, damage = 25 }
+                }
+            };
+            Assert.AreEqual((50d, 25d, 5d), ShowroomGrowthTrial.SplitBossDamage(snapshot));
+            snapshot.damage++;
+            Assert.Throws<System.InvalidOperationException>(() => ShowroomGrowthTrial.SplitBossDamage(snapshot));
+            snapshot.damage--;
+            snapshot.units[0].generation = 7;
+            Assert.Throws<System.InvalidOperationException>(() => ShowroomGrowthTrial.SplitBossDamage(snapshot));
         }
 
         [Test] public void TwoLaneTeamTotalsIncludeBossMultiplierExactlyOnce()
