@@ -83,6 +83,40 @@ class TestFusionPlayer(unittest.TestCase):
         for token in ("-qaWindowTiming", "WindowMonsterProvider", "NetworkObjectProviderDefault"):
             self.assertIn(token, patched)
 
+    def test_opening_build_keeps_original_source_and_skips_w079_driver(self):
+        path = Path("Client/Assets/Scripts/Battle/Wave/BattleWaveExecutor.cs")
+        executor = self.checkout / path
+        executor.parent.mkdir(parents=True)
+        original = ("void Arm() { _p1ValidationLookupCursor = previousEnabledRound; }\n"
+                    "private void StartConfiguredWaves() { StartLoop(); }")
+        executor.write_text(original)
+        with patch.object(player, "execute", side_effect=self.fake_unity):
+            player.build(self.unity, self.out, "Release", opening=True)
+        patched = self.out / "project" / path
+        folder = patched.parent.parent
+        self.assertEqual(executor.read_text(), original)
+        self.assertTrue((folder / "OpeningWaveScenario.cs").is_file())
+        self.assertTrue((folder / "QaStartupMute.cs").is_file())
+        self.assertFalse((folder / "W079WindowScenario.cs").exists())
+        self.assertTrue((folder / "BattleWindowProbe.cs").read_bytes().startswith(b"#define QA_OPENING_RUN"))
+        for token in ("OpeningWaveScenario.HoldStart", "OpeningWaveScenario.WaitingForPair", "StartLoop();"):
+            self.assertEqual(patched.read_text().count(token), 1)
+        self.assertFalse((executor.parent.parent / "OpeningWaveScenario.cs").exists())
+
+    def test_opening_rejects_unknown_executor_before_unity(self):
+        executor = self.checkout / "Client/Assets/Scripts/Battle/Wave/BattleWaveExecutor.cs"
+        executor.parent.mkdir(parents=True)
+        executor.write_text("changed")
+        with patch.object(player, "execute") as run, self.assertRaisesRegex(ValueError, "BattleWaveExecutor"):
+            player.build(self.unity, self.out, "Release", opening=True)
+        run.assert_not_called()
+
+    def test_opening_cannot_mix_with_existing_overlays(self):
+        for other in ("trace", "window_probe"):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                player.build(self.unity, self.out, "Debug", opening=True, **{other: True})
+            self.assertFalse(self.out.exists())
+
     def test_changed_window_provider_site_is_rejected(self):
         runner = self.checkout / "Client/Assets/Scripts/Battle/Runtime/BattleRunnerLifecycle.cs"
         runner.parent.mkdir(parents=True)

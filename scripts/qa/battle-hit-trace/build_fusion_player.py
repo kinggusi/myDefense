@@ -82,7 +82,28 @@ def ignore_cache(folder, names):
     return skipped
 
 
-def copy_project(output, trace, window_probe=False):
+def prepare_opening(folder):
+    # The probe and its two entry gates exist only in the disposable Development copy.
+    # Keep profile validation, roster, Settlement suppression and the canonical wave loop intact.
+    executor = folder / "Wave/BattleWaveExecutor.cs"
+    source = executor.read_bytes()
+    for site, gate in (
+        (b"_p1ValidationLookupCursor = previousEnabledRound;",
+         b"if (global::OpeningWaveScenario.HoldStart(profile.SessionName)) { reason = string.Empty; return true; }"),
+        (b"private void StartConfiguredWaves()",
+         b"if (global::OpeningWaveScenario.WaitingForPair) return;"),
+    ):
+        if source.count(site) != 1:
+            raise ValueError("Review opening entry against BattleWaveExecutor")
+        start = source.index(site)
+        if site.startswith(b"private"):
+            start = source.index(b"{", start) + 1
+        source = (source[:start] + b"\n#if DEVELOPMENT_BUILD && !UNITY_EDITOR\n            " + gate
+                  + b"\n#endif\n            " + source[start:])
+    executor.write_bytes(source)
+
+
+def copy_project(output, trace, window_probe=False, opening=False):
     client = output / "project/Client"
     for subtree in ("Client/Assets", "Client/Packages", "Client/ProjectSettings", "contracts"):
         source = ROOT / subtree
@@ -93,6 +114,17 @@ def copy_project(output, trace, window_probe=False):
         overlay = output / "overlay"
         prepare_fixture.prepare(client, overlay)
         shutil.copytree(overlay, client, dirs_exist_ok=True, ignore=ignore_cache, copy_function=shutil.copyfile)
+    if opening:
+        tools = Path(__file__).resolve().parent
+        folder = client / "Assets/Scripts/Battle"
+        prepare_opening(folder)
+        for source in (tools / "window/BattleWindowProbe.cs", tools / "window/OpeningWaveScenario.cs",
+                       tools / "window/BattleWindowTiming.cs", tools / "fixture/QaStartupMute.cs"):
+            check_path(source)
+            with (folder / source.name).open("xb") as target:
+                if source.name == "BattleWindowProbe.cs":
+                    target.write(b"#define QA_OPENING_RUN\n")
+                target.write(source.read_bytes())
     if window_probe:
         tools = Path(__file__).resolve().parent
         folder = client / "Assets/Scripts/Battle"
@@ -140,16 +172,16 @@ def expected_hashes(mode):
     return {dll: digest(reference / (dll + "." + mode.lower())) for dll in DLLS}
 
 
-def build(unity, output, mode, trace=False, window_probe=False):
-    if trace and window_probe:
-        raise ValueError("Choose one of the window and headless probes.")
+def build(unity, output, mode, trace=False, window_probe=False, opening=False):
+    if sum((trace, window_probe, opening)) > 1:
+        raise ValueError("Choose one of the window, opening and headless probes.")
     check_path(unity)
     if unity.name.lower() != "unity.exe" or not unity.is_file():
         raise ValueError("Specify an absolute path to the Unity editor executable.")
     validate_output(output)
     expected = expected_hashes(mode)
     output.mkdir(parents=True, exist_ok=False)
-    client = copy_project(output, trace, window_probe)
+    client = copy_project(output, trace, window_probe, opening)
     active = client / ASSEMBLIES
     if any(digest(active / dll) != expected[dll] for dll in DLLS):
         execute(unity, client, SWITCH + mode, output / "switch.log")
@@ -173,4 +205,5 @@ if __name__ == "__main__":
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--trace", action="store_true")
     overlay.add_argument("--window-probe", action="store_true", help="Record real graphical frames with player audio muted")
+    overlay.add_argument("--opening", action="store_true", help="Isolated NEPTUNE W001 to W010 graphical validation")
     print("Verified Battle player:", build(**vars(parser.parse_args())))

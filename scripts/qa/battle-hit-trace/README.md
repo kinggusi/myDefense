@@ -22,11 +22,53 @@ Copy-Item -LiteralPath $build -Destination $stage -Recurse -ErrorAction Stop
 ```
 
 ```powershell
-.\scripts\Start-BattlePair.ps1 -Build $build -Map NEPTUNE -Wave 9 -CheckOnly
-.\scripts\Start-BattlePair.ps1 -Build $build -Map NEPTUNE -Wave 9
+.\scripts\Start-BattlePair.ps1 -Build $build -Map NEPTUNE -CheckOnly
+.\scripts\Start-BattlePair.ps1 -Build $build -Map NEPTUNE
 ```
 
+일반 수동 실행은 **W001**이 기본이다. 이번 방에서 선택한 웨이브 하나만 진행하며 이전 웨이브의 보드와 성장 상태는 채워지지 않는다. Host에서 **Start P1 Wave 001**을 눌러 첫 웨이브의 납치와 전투를 확인한다. 다른 구간은 새 방에서 `-Wave 9`, `-Wave 10`, `-Wave 79` 중 하나를 지정한다. W079에서 빈 보드로 시작하면 초반 전력으로 후반 몬스터를 상대하게 된다.
+
+기존 계측 명령은 `-Wave`를 생략하면 **W079**를 유지한다. `-WindowProbe` 수동 관찰은 `-Wave 1`로 초반을 지정할 수 있다. `-WindowProbe -WindowRun` 자동 실행과 `-TraceMode Stream`·`Memory` 부하 측정은 해왕성 W079만 허용한다.
+
 설치 기록이 있는 PC는 `-Build`를 생략할 수 있다. 필요하면 `-ServerJar`와 `-PhotonSettings`에 개발용 파일 경로를 지정한다. `-CheckOnly`는 전투 앱·게임 데이터·서버 JAR·로컬 Fusion 설정을 확인한 뒤 반환한다. 실제 실행은 전용 루프백 포트 18163에 매번 새 인메모리 H2 서버를 띄우고, Host와 Client의 밸런스 버전·해시를 확인한 다음 두 창을 연다. Host의 **Start P1 Wave**로 웨이브를 시작한다. 두 창을 닫으면 해당 실행의 서버도 종료한다. 포트를 다른 프로세스가 사용 중이면 스크립트가 중지된다. 기본 해상도는 390×844이며 `-Width`·`-Height`로 조정할 수 있다.
+
+## 해왕성 W001~W010 연속 검증
+
+두 창이 같은 전투에서 10웨이브까지 진행한다. 별도 Development 복사본에만 `--opening`을 적용한다. 일반 P1VAL의 1회 시작 제한은 그대로다. 새 검증 빌드는 해왕성 W001의 시작 시점에 두 보드와 스냅숏이 준비될 때까지 기다린 뒤 게임의 연속 웨이브 루프를 시작한다. 정산 억제, 테스트용 익명 계정, 임시 H2와 플레이어 음소거는 유지된다. 전용 빌드는 수동·W079 계측 빌드와 섞어 쓸 수 없다.
+
+| 전략 | 초반 입력 | 이후 입력 |
+| --- | --- | --- |
+| Normal | W001 시작 약 1초 뒤부터 각 창에서 납치 6회 | 추가 입력 없음 |
+| Growth | Normal과 동일 | W002~W009마다 각자 납치 2회, 같은 종·등급 노말 또는 에픽 한 쌍이 있으면 1회 합성 |
+
+인젝터는 그대로 둔다. 납치는 HUD 버튼을 호출하며 합성은 해당 플레이어의 `RequestMerge`를 거친다. 자동 실행 중 두 테스트 프로세스에서만 포인터 상태 입력을 무시한다. 일반 빌드의 조작은 그대로다. 보드 이동, 자리 교환, 인젝터 적용 로그가 섞인 방은 비교에서 제외한다.
+
+설치된 일반 개발 빌드가 있는 PC에서 저장소 루트 기준으로 실행한다. `$unity`에는 설치된 Unity 실행 파일의 절대 경로를 쓴다.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$common = (Get-Item -Force -LiteralPath (git rev-parse --path-format=absolute --git-common-dir)).Parent.FullName
+$qa = Join-Path $common '_localbuild/P2Validation'
+$manual = (.\scripts\Start-BattlePair.ps1 -CheckOnly).Build
+$target = Join-Path $qa ('opening-' + [guid]::NewGuid().ToString('N'))
+$unity = 'C:\Program Files\Unity\Hub\Editor\6000.3.4f1\Editor\Unity.exe'
+python -B scripts/qa/battle-hit-trace/build_fusion_player.py --opening --mode Release --unity $unity --output $target
+if ($LASTEXITCODE) { throw 'Opening build failed' }
+try {
+    foreach ($mode in 'Normal','Growth') {
+        .\scripts\Start-BattlePair.ps1 -Build (Join-Path $target 'player') -WindowProbe -OpeningRun $mode -ServerReadySeconds 240
+    }
+} finally {
+    .\scripts\Install-BattlePairBuild.ps1 -Build $manual
+}
+```
+
+각 실행기가 출력한 해당 로그 폴더를 `$run`으로 지정하고 `python -B scripts/qa/battle-hit-trace/AnalyzeWindows.py $run --expect-fusion Release`로 검증한다. 실행 당시 사용한 밸런스 데이터와 같은 버전의 체크아웃에서 수행한다.
+
+- 결과 중 `opening.waves`가 10개 웨이브별 결과다. 별도로 출력되는 `host.combat`과 `client.combat` 프레임 통계는 진입 웨이브 W001만 집계한다.
+- Host의 `[Opening] result`는 화면에서 관측한 초 단위 경과 시간, 첫 처치, 평균·최대 개체 수명, 피해량과 장부를 제공한다. 개체 수명은 표시 준비 이벤트부터 실제 치명 피해까지다. `peak`는 양쪽 일반 필드 합계로, 공용 보스는 포함하지 않는다.
+- 각 `*-window-waveNN.txt`에는 두 플레이어의 누적 납치 수, 잔액, 지출액, 24칸 상태가 있다. 분석기는 두 창의 일치 여부, 원본 출현 수·HP·골드·납치 비용, 등급, 합성으로 줄어든 칸 수, Host의 납치·합성 승인 수를 확인한다. 인젝터는 유닛 수에서 뺀다. 두 창 자동 종료만으로 검증이 끝나지 않으며 분석기 통과가 필요하다.
+- W010 처치 후 두 창이 모든 기록을 비교하고 자동 종료한다. 이 검사는 실제 손 조작, 두 기기, 운영 매칭·정산 검증을 대신할 수 없다.
 
 ## 오프라인 검증
 
@@ -113,7 +155,7 @@ $traceBuild = Join-Path $out 'player'
 - 새 폴더를 지정한다. Unity 첫 임포트와 패키지 해석에 시간이 걸릴 수 있다. 전환 로그는 `switch.log`, 빌드 로그는 `build.log`다. 복사본이 이미 해당 모드이면 전환은 생략한다.
 - 비교할 때는 새 출력 경로에서 `--mode Debug`로 반복한다. 각 모드의 Runtime, Realtime, Log, Common, Sockets 파일 5개가 SDK 원본과 일치해야 한다. 설치·실행 전에 검증할 때는 실행기에 `-CheckOnly`를 추가한다.
 - 로컬 Spring 초기화가 평소보다 오래 걸리면 실행기에 `-ServerReadySeconds 240`을 추가할 수 있다. 기본값은 90초, 허용 범위는 30~300초다. 이 옵션은 서버 시작 대기에만 적용된다. 준비 신호와 프로세스 및 포트 검증, 전투 시간은 유지한다.
-- 일반 두 창으로 직접 플레이하려면 **새 출력 경로에서 --trace를 생략**해 다시 빌드하고 `.\scripts\Start-BattlePair.ps1 -Build (Join-Path $out 'player') -Wave 79`를 사용한다. 계측 빌드와 일반 빌드는 실행기에서 서로 바꿔 쓸 수 없다.
+- 일반 두 창으로 직접 플레이하려면 **새 출력 경로에서 --trace를 생략**해 다시 빌드하고 `.\scripts\Start-BattlePair.ps1 -Build (Join-Path $out 'player')`를 사용한다. 계측 빌드와 일반 빌드는 실행기에서 서로 바꿔 쓸 수 없다.
 - 검증용 빌드 폴더에는 로컬 프로젝트의 복사본이 있다. 전체 폴더를 배포하거나 Git에 올리지 않는다.
 
 새 실행기로 계측한 방은 실행 직전 고정 플레이어에 설치된 Fusion DLL 5개의 SHA-256을 `session.json`의 `fusionSha256`에 기록한다. 아래 명령은 해당 방의 영수증을 현재 SDK와 대조한다. 영수증이 없는 예전 방에는 `--expect-fusion`을 사용할 수 없다. 저장된 해시는 로컬 재현을 위한 정보다.

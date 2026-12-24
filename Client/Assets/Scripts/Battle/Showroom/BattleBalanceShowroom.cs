@@ -51,6 +51,7 @@ namespace MyDefense.Battle.Showroom
         private readonly HashSet<NetworkObject> _freeTargets = new();
         private readonly HashSet<BattleMonsterNetworkState> _pendingArt = new();
         private readonly List<Renderer> _unitPictures = new(), _monsterPictures = new();
+        private readonly List<(Renderer picture, Transform unit)> _boardPictures = new();
         private readonly List<UnityEngine.UI.Text> _hintLabels = new();
         private bool _refreshBadges;
         private readonly List<MonsterStat> _expiredObservers = new();
@@ -690,6 +691,17 @@ namespace MyDefense.Battle.Showroom
             Camera camera = Camera.main;
             if (camera == null) return;
             FaceCamera(_unitPictures, camera.transform.rotation, true);
+            // Preserve the flat comparison view only when explicitly previewing a
+            // chosen model. In auto mode use the same size and relief as Battle.
+            for (int i = _boardPictures.Count - 1; i >= 0; --i)
+            {
+                var (picture, unit) = _boardPictures[i];
+                if (picture == null || unit == null) { _boardPictures.RemoveAt(i); continue; }
+                if (_settings.previewVisual < 0 || !picture.enabled) continue;
+                Vector3 center = picture.transform.position;
+                center.z = unit.position.z; // Foot is near the front edge of the tile.
+                AlignPicture(picture, camera.transform.rotation, center, true);
+            }
             FaceCamera(_monsterPictures, camera.transform.rotation, false);
 #if UNITY_EDITOR
             RenderSkillFx();
@@ -703,20 +715,23 @@ namespace MyDefense.Battle.Showroom
             {
                 Renderer picture = pictures[i];
                 if (picture == null) { pictures.RemoveAt(i); continue; }
-                if (!picture.enabled) continue;
-                // Battle's pose renderer writes a fresh foot anchor and mirrored scale every frame.
-                Transform body = picture.transform;
-                Vector3 anchor = body.position;
-                body.rotation = rotation;
-                if (fitTile)
-                {
-                    Vector3 size = picture.localBounds.size;
-                    float span = Mathf.Max(size.x, size.y);
-                    if (span > 1.02f) body.localScale *= 1.02f / span;
-                }
-                body.position += anchor - picture.bounds.center;
+                if (picture.enabled) AlignPicture(picture, rotation, picture.transform.position, fitTile);
             }
         }
+
+        private static void AlignPicture(Renderer picture, Quaternion rotation, Vector3 anchor, bool fitTile)
+        {
+            Transform body = picture.transform;
+            body.rotation = rotation;
+            if (fitTile)
+            {
+                Vector3 size = picture.localBounds.size;
+                float span = Mathf.Max(size.x, size.y);
+                if (span > 1.02f) body.localScale *= 1.02f / span;
+            }
+            body.position += anchor - picture.bounds.center;
+        }
+
         private void RefreshViews(GameObject unit) => _nextObservedFrame = 0;
         private void RefreshGradeBadges()
         {
@@ -733,7 +748,7 @@ namespace MyDefense.Battle.Showroom
             }
             _hintLabels.Clear();
         }
-        private void CacheUnitPictures(Transform unit)
+        private void CacheUnitPictures(Transform unit, bool boardArt = false)
         {
             // Reconfiguration can leave the previous stage alive until the frame ends.
             for (int i = unit.childCount - 1; i >= 0; --i)
@@ -741,7 +756,12 @@ namespace MyDefense.Battle.Showroom
                 Transform stage = unit.GetChild(i);
                 if (stage.name != "Battle unit artwork") continue;
                 for (int j = 0; j < stage.childCount; ++j)
-                    if (stage.GetChild(j).TryGetComponent<MeshRenderer>(out var picture)) _unitPictures.Add(picture);
+                {
+                    if (!stage.GetChild(j).TryGetComponent<MeshRenderer>(out var picture)) continue;
+                    if (!boardArt) _unitPictures.Add(picture);
+                    // Drones and dolls have their own registered offset and flight path.
+                    else if (picture.name == "Unit") _boardPictures.Add((picture, unit));
+                }
                 break;
             }
         }
@@ -756,10 +776,10 @@ namespace MyDefense.Battle.Showroom
             _metrics?.RegisterShot(projectile.RuntimeProjectileId, tune.generation, UnitLabel(player, tune), _measuring);
             var unit = _board.UnitAt(player, slot); var art = unit == null ? null : EnsureArtwork(unit.gameObject);
             if (art == null || !art.enabled) return;
-            if (art.IsFrontOnly)
+            if (art.IsRoster)
             {
-                // Front-only units use the original projectile, never a borrowed animated kit.
-                art.PlayFrontAttack(projectile);
+                // Animate the species' own body and keep the original projectile.
+                art.PlayRosterAttack(projectile);
                 return;
             }
             var shot = art.CaptureShot(projectile); _paintedShots[projectile.RuntimeProjectileId] = shot;
@@ -821,8 +841,8 @@ namespace MyDefense.Battle.Showroom
                 return art;
             }
             var visual = (BattleUnitVisual)_settings.previewVisual;
-            bool front = _settings.previewVisual < 0 && BattleRosterArt.UsesFront(data.specId);
-            if (_unitArt == null || (!front && _settings.previewVisual < 0
+            bool roster = _settings.previewVisual < 0 && BattleRosterArt.UsesRoster(data.specId);
+            if (_unitArt == null || (!roster && _settings.previewVisual < 0
                 && !BattleUnitArtCatalog.TryGetCanonicalVisual(data.specId, out visual)))
             {
                 if (art != null) art.ReleaseArtwork();
@@ -830,14 +850,14 @@ namespace MyDefense.Battle.Showroom
             }
             if (art == null) art = unit.AddComponent<BattleUnitArtView>();
             if (art.IsArtworkActive && art.Profile == null && art.BoundSpecId == data.specId
-                && art.IsFrontOnly == front && (front || art.Visual == visual)) return art;
-            bool configured = front ? art.ConfigureFront(_unitArt, data.specId) : art.Configure(_unitArt, visual, false);
+                && art.IsRoster == roster && (roster || art.Visual == visual)) return art;
+            bool configured = roster ? art.ConfigureRoster(_unitArt, data.specId) : art.Configure(_unitArt, visual, false);
             if (!configured)
             {
                 art.ReleaseArtwork();
                 return null;
             }
-            CacheUnitPictures(unit.transform);
+            CacheUnitPictures(unit.transform, art.UsesBoardSheet);
             return art;
         }
         private async Task StopSession()
@@ -854,7 +874,7 @@ namespace MyDefense.Battle.Showroom
             BattleMonsterNetworkState.PresentationReady -= MonsterReady;
             BattleMonsterNetworkState.PresentationRemoved -= MonsterRemoved;
             _pendingArt.Clear();
-            _unitPictures.Clear(); _monsterPictures.Clear(); _hintLabels.Clear();
+            _unitPictures.Clear(); _boardPictures.Clear(); _monsterPictures.Clear(); _hintLabels.Clear();
             foreach (var item in _observed) if (item.Key != null) item.Key.DevelopmentDamageApplied -= Damage;
             _observed.Clear(); _freeTargets.Clear(); _paintedShots.Clear(); _bossDeadline = 0;
             if (_authority != null) { _authority.BoardChanged -= BoardChanged; _authority.BoardSwapped -= BoardSwapped; _authority.KidnapApplied -= UnitCreated; }

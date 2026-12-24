@@ -1,6 +1,6 @@
 --- a/Assets/Scripts/Units/UnitAttack.cs
 +++ b/Assets/Scripts/Units/UnitAttack.cs
-@@ -109,0 +110 @@
+@@ -110,0 +111 @@
 +        if(global::PressureTrace.HoldFire)return;
 --- a/Assets/Scripts/Battle/Combat/BattleProjectileSpawner.cs
 +++ b/Assets/Scripts/Battle/Combat/BattleProjectileSpawner.cs
@@ -89,20 +89,20 @@
 +            global::PressureTrace.Log("reset",Runner,details:_recentRemovals.Count+"/"+_presentationHits.Count+"/"+_presentedHits.Count);
 --- a/Assets/Scripts/Battle/Presentation/BattleDevelopmentArtOverride.cs
 +++ b/Assets/Scripts/Battle/Presentation/BattleDevelopmentArtOverride.cs
-@@ -245 +245,2 @@
+@@ -259 +259,2 @@
 -            if (sender == null || sender.gameObject.scene != gameObject.scene || projectileId == 0) return;
 +            void Mark(string evt)=>global::PressureTrace.Log(evt,sender!=null?sender.Runner:null,projectileId,attackerId,species:species,details:removed?"removed":"live",pos:position);
 +            if (sender == null || sender.gameObject.scene != gameObject.scene || projectileId == 0){Mark("art_wrong_scene");return;}
-@@ -247 +248 @@
+@@ -261 +262 @@
 -                || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)) return;
 +                || sender.Runner == null || !sender.Runner.IsRunning || sender.Runner != _board.Authority.Runner)){Mark("art_wrong_runner");return;}
-@@ -256,0 +258 @@
+@@ -272,0 +274 @@
 +                    Mark("art_unstamped");
-@@ -273,0 +276 @@
+@@ -290,0 +293 @@
 +                Mark("art_stamp_mismatch");
-@@ -276,0 +280 @@
+@@ -293,0 +297 @@
 +            Mark("art_start");
-@@ -280 +284 @@
+@@ -310 +314 @@
 -            ObservedImpacts++;
 +            ObservedImpacts++;Mark(shot.impactOnly?"art_impact_only":"art_impact");
 --- a/Assets/Scripts/Battle/Presentation/BattleMonsterArtView.cs
@@ -169,10 +169,10 @@
 +        {global::PressureTrace.Log("portal_rx",Runner,shot:sequence,net:objectId.Raw,runtime:runtimeId,room:session,actor:spawnedAtTick);try{PresentationSpawnAccepted?.Invoke(this,session,sequence,objectId,runtimeId,spawnedAtTick);}catch(Exception error){UnityEngine.Debug.LogException(error);}}
 --- a/Assets/Scripts/Battle/Monsters/BattleMonsterNetworkState.cs
 +++ b/Assets/Scripts/Battle/Monsters/BattleMonsterNetworkState.cs
-@@ -153,0 +154 @@
+@@ -197,0 +198 @@
 +            using var benchmarkScope = new global::FrameCosts.Scope(global::FrameCosts.Part.Despawn);
 --- a/Assets/Scripts/Battle/Runtime/BattleRunnerLifecycle.cs
 +++ b/Assets/Scripts/Battle/Runtime/BattleRunnerLifecycle.cs
-@@ -198 +198 @@
+@@ -202 +202 @@
 -                ?? _runnerObject.AddComponent<NetworkObjectProviderDefault>();
 +                ?? _runnerObject.AddComponent<global::MeasuredBattleProvider>();

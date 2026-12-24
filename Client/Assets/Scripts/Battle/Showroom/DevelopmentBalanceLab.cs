@@ -487,10 +487,10 @@ namespace MyDefense.Battle.Showroom
             {
                 var visual = (BattleUnitVisual)_runningSettings.previewVisual;
                 var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
-                bool front = _runningSettings.previewVisual < 0 && BattleRosterArt.UsesFront(_runningSettings.alienId);
-                if (!front && _runningSettings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(_runningSettings.alienId, out visual)) return;
+                bool roster = _runningSettings.previewVisual < 0 && BattleRosterArt.UsesRoster(_runningSettings.alienId);
+                if (!roster && _runningSettings.previewVisual < 0 && !BattleUnitArtCatalog.TryGetCanonicalVisual(_runningSettings.alienId, out visual)) return;
                 view = unit.AddComponent<BattleUnitArtView>();
-                bool configured = front ? view.ConfigureFront(catalog, _runningSettings.alienId)
+                bool configured = roster ? view.ConfigureRoster(catalog, _runningSettings.alienId)
                     : view.Configure(catalog, visual, _runningSettings.darkBold);
                 if (!configured) throw new InvalidOperationException("선택한 유닛 외형이 없습니다.");
             }
@@ -502,9 +502,9 @@ namespace MyDefense.Battle.Showroom
             _measurement.Shot(projectile.BattleSessionId.ToString(), projectile.AttackerServerId);
             if (_art.TryGetValue(projectile.AttackerServerId, out BattleUnitArtView view) && view != null)
             {
-                if (view.IsFrontOnly)
+                if (view.IsRoster)
                 {
-                    view.PlayFrontAttack(projectile);
+                    view.PlayRosterAttack(projectile);
                     return;
                 }
                 var painted = projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
@@ -534,6 +534,7 @@ namespace MyDefense.Battle.Showroom
             BattleProjectileSpawner.PresentationPrimaryHit -= ObservePrimaryImpact;
             foreach (MonsterStat stat in _observed) if (stat != null) stat.DevelopmentDamageApplied -= ObserveDamage;
             _observed.Clear();
+            foreach (var view in _art.Values) if (view != null) view.ReleaseArtwork();
             foreach (GameObject unit in _units) if (unit != null) { unit.SetActive(false); Destroy(unit); }
             _units.Clear(); _art.Clear(); _shots.Clear();
             NetworkRunner runner = _runner; GameObject session = _session;

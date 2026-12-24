@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using MyDefense.Battle.Presentation;
+using MyDefense.Battle.Balance.Canonical;
 using MyDefense.Shared.Contracts;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -56,6 +57,73 @@ namespace MyDefenseGame.Editor.Tests
         private Transform CanvasRoot()
         { foreach(GameObject root in _scene.GetRootGameObjects())if(root.name=="BattleHudCanvas")return root.transform; return null; }
 
+        [TestCase(320,640)]
+        [TestCase(360,740)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void SelectionShowsDnaWithoutTakingPointerInputAndClearsOnDeselect(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width, height, new Rect(0, 0, width, height), null);
+            var state = new BattleHudPresentation.DisplayState
+            {
+                SelectionDetail = "캐논 · 레전더리", SelectionDna = "비만 DNA",
+                SelectionSpec = new CanonicalMutationSpec("OBESE",true,true,true,1,1,1,.83f,1.12f,1),
+                SelectionAction = "신화 해금 필요  2/3"
+            };
+            hud.Render(state);
+            var card = CanvasRoot().Find("TacticalFrame/SelectedUnit");
+            Assert.That(card.gameObject.activeSelf, Is.True);
+            Assert.That(card.Find("SelectedDna").GetComponent<Text>().text, Is.EqualTo(state.SelectionDna));
+            Assert.That(card.Find("SelectionAction").GetComponent<Text>().text, Is.EqualTo(state.SelectionAction));
+            foreach (var graphic in card.GetComponentsInChildren<Graphic>(true))
+                Assert.That(graphic.raycastTarget, Is.False);
+            var dna = (RectTransform)card.Find("SelectedDna");
+            var hint = (RectTransform)card.Find("SelectionAction");
+            var effect = (RectTransform)card.Find("SelectedEffects");
+            var detail = (RectTransform)card.Find("SelectedUnitDetail");
+            Assert.That(effect.GetComponent<Text>().text, Does.Contain("+12%").And.Contain("-17%"));
+            Assert.That(card.GetComponent<RawImage>().texture.name, Is.EqualTo("HudDnaPanel"));
+            Assert.That(dna.anchoredPosition.x + dna.rect.width, Is.LessThanOrEqualTo(effect.anchoredPosition.x));
+            Assert.That(effect.anchoredPosition.y + effect.rect.height, Is.LessThan(hint.anchoredPosition.y));
+            Assert.That(detail.anchoredPosition.x + detail.rect.width, Is.LessThan(hint.anchoredPosition.x));
+            Assert.That(hud.Layout.Selection.Overlaps(hud.Layout.World), Is.False);
+            Assert.That(hud.Layout.Selection.Overlaps(hud.Layout.Footer), Is.False);
+            var arrow = card.Find("MergeIcon").GetComponent<RawImage>();
+            Assert.That(arrow.enabled, Is.False);
+            state.SelectionAction = BattleBoardInteractionPresentation.MergeHint(3, 12, 6);
+            hud.Render(state);
+            Assert.That(arrow.enabled, Is.True);
+            Assert.That(arrow.texture.name, Is.EqualTo("HudMerge"));
+            Assert.That(arrow.rectTransform.anchoredPosition.x, Is.GreaterThan(detail.anchoredPosition.x + detail.rect.width));
+            var notice = new BattleHudPresentation.DisplayState { SelectionAction = "신화 합성에 해금 3종 필요 · 현재 2종" };
+            hud.Render(notice);
+            Assert.That(arrow.enabled, Is.False);
+            Assert.That(hint.anchoredPosition.x, Is.EqualTo(detail.anchoredPosition.x));
+            Assert.That(hint.GetComponent<Text>().alignment, Is.EqualTo(TextAnchor.MiddleCenter));
+            hud.Render(state);
+            Assert.That(detail.anchoredPosition.x + detail.rect.width, Is.LessThan(hint.anchoredPosition.x));
+            state.ChoiceActive = true;
+            hud.Render(state);
+            Assert.That(card.gameObject.activeSelf, Is.False);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            Assert.That(card.gameObject.activeSelf, Is.False);
+            Assert.That(card.Find("SelectedDna").GetComponent<Text>().text, Is.Empty);
+            Assert.That(effect.GetComponent<Text>().text, Is.Empty);
+        }
+
+        [TestCase(390,844,0,45.76f)]
+        [TestCase(390,844,47,53f)]
+        [TestCase(320,640,0,22.84f)]
+        [TestCase(844,390,0,4.875f)]
+        public void ConsoleUsesSparePortraitHeightWithoutAddingTheSafeInsetTwice(int width,int height,int bottom,float expected)
+        {
+            var layout=BattleHudLayout.Calculate(width,height,new Rect(0,bottom,width,height-bottom));
+            Assert.That(layout.Footer.yMin,Is.EqualTo(expected).Within(.02f));
+            Assert.That(layout.World.yMin,Is.GreaterThan(layout.Footer.yMax));
+            Assert.That(layout.BlocksWorld(new Vector2(width/2f,layout.Footer.yMin-1),false,false),Is.True);
+        }
+
         [TestCase(800,960,0,28,800,900)]
         [TestCase(960,540,28,10,904,510)]
         [TestCase(1080,1920,0,60,1080,1800)]
@@ -89,6 +157,279 @@ namespace MyDefenseGame.Editor.Tests
                 if(previous!=null)Assert.That(rect.xMin,Is.GreaterThan(previous.anchoredPosition.x+previous.sizeDelta.x));
                 previous=choice;
             }
+        }
+
+        private static BattleHudPresentation.DisplayState Reveal(long first, long second, long third)
+        {
+            var state = new BattleHudPresentation.DisplayState
+            {
+                ChoiceActive = true, CanChoose = true, ChoiceSlot = 8,
+                ChoiceSeconds = 7, ChoiceDuration = 10, Gold = 100
+            };
+            state.ChoiceIds[0] = first;
+            state.ChoiceIds[1] = second;
+            state.ChoiceIds[2] = third;
+            state.SetReroll(true, 1, 1, 100);
+            return state;
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void AugmentShowsOwnedChoicesAndDiscardsHeldTapsAndPortraitsOnReroll(int width,int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var first = Reveal(38,31,32);
+            hud.Render(first);
+            var modal = CanvasRoot().Find("MythicChoiceModal");
+            Text Read(string path) => modal.Find(path).GetComponent<Text>();
+            var portrait = (RectTransform)modal.Find("Choice0/Portrait");
+            var cardRect = (RectTransform)portrait.parent;
+            Assert.That(portrait.rect.width, Is.EqualTo(portrait.rect.height).Within(.01f));
+            Assert.That(portrait.anchoredPosition.x + portrait.rect.width / 2,
+                Is.EqualTo(cardRect.rect.width / 2).Within(.01f));
+            var track = modal.Find("CountdownTrack").GetComponent<BattleHudMeter>();
+            using (var vertices = new VertexHelper())
+            {
+                typeof(BattleHudMeter).GetMethod("OnPopulateMesh", Hidden, null,
+                    new[]{ typeof(VertexHelper) }, null).Invoke(track, new object[]{vertices});
+                Assert.Greater(vertices.currentVertCount, 0);
+                var vertex = UIVertex.simpleVert;
+                for (int i = 0; i < vertices.currentVertCount; i++)
+                {
+                    vertices.PopulateUIVertex(ref vertex, i);
+                    Assert.That(vertex.position.x, Is.InRange(track.rectTransform.rect.xMin, track.rectTransform.rect.xMax));
+                }
+            }
+            Assert.That(Read("Title").text, Is.EqualTo("미스틱 증강"));
+            Assert.That(Read("Hint").text, Does.Contain("1번"));
+            Assert.That(Read("Countdown").text, Is.EqualTo("7초"));
+            Assert.That(modal.Find("CountdownTrack").GetComponent<BattleHudMeter>().Fraction, Is.EqualTo(.7f));
+            Assert.That(Read("Choice0/Name").text, Is.EqualTo("봄비"));
+            Assert.That(Read("Choice1/Concept").text, Is.EqualTo("군단 조종"));
+            Assert.That(Read("Choice2/Concept").text, Is.EqualTo("귀환 조종"));
+            var face = modal.Find("Choice0/Portrait").GetComponent<Image>();
+            Sprite original = face.sprite;
+            Assert.That(original != null && face.enabled && !face.raycastTarget, Is.True);
+            hud.Render(first);
+            Assert.That(face.sprite, Is.SameAs(original));
+            var card = modal.Find("Choice0").GetComponent<BattleAugmentPlate>();
+            var touch = new PointerEventData(_testEvents) { pointerId=5 };
+            card.OnPointerDown(touch);
+            var next = Reveal(39,40,46);
+            next.SetReroll(true,0,1,100);
+            hud.Render(next);
+            card.OnPointerUp(touch);
+            Assert.That(card.AcceptRelease, Is.False);
+            Assert.That(original == null, Is.True, "The current reveal owns the sprite, not its atlas");
+            Assert.That(Read("Choice0/Name").text, Is.EqualTo("프로스"));
+            Assert.That(Read("Choice2/Name").text, Is.EqualTo("미스틱 46"));
+            Assert.That(Read("Choice2/Emblem").text, Is.EqualTo("46"));
+            Assert.That(Read("Reroll/Label").text, Does.Contain("100 G"));
+            Assert.That(Read("Gold").text, Does.Contain("100 G"));
+            card.OnPointerDown(touch);
+            card.OnPointerUp(touch);
+            Assert.That(card.AcceptRelease, Is.True);
+            Assert.That(modal.Find("Choice2").GetComponent<Button>().interactable, Is.True);
+            next.ChoiceSeconds = 0;
+            hud.Render(next);
+            Assert.That(modal.Find("Choice0").GetComponent<Button>().interactable, Is.False);
+            Assert.That(modal.Find("Reroll").GetComponent<Button>().interactable, Is.False);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            Assert.That(modal.gameObject.activeSelf, Is.False);
+            Assert.That(face.sprite == null, Is.True);
+            Assert.That(CanvasRoot().Find("ChoiceInputBlocker").gameObject.activeSelf, Is.False);
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void AugmentKeysKeepKidnapColorsAndShowAnIndependentRerollPrice(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var modal = CanvasRoot().Find("MythicChoiceModal");
+            var controls = CanvasRoot().Find("BattleControls");
+            var ready = controls.Find("KidnapReady").GetComponent<RawImage>().texture;
+            var idle = controls.Find("KidnapIdle").GetComponent<RawImage>().texture;
+            Assert.That(ready, Is.Not.Null.And.Not.SameAs(idle));
+            Assert.That(idle, Is.Not.Null);
+
+            void Check(string path, bool available)
+            {
+                var plate = modal.Find(path).GetComponent<BattleAugmentPlate>();
+                Assert.That(plate.GetComponent<Button>().interactable, Is.EqualTo(available));
+                if (plate.IsReroll)
+                {
+                    var command = plate.transform.Find("Command").GetComponent<Text>();
+                    var cost = plate.transform.Find("Label").GetComponent<Text>();
+                    Assert.AreEqual("후보 리롤",command.text);
+                    Assert.False(command.raycastTarget || cost.raycastTarget);
+                    Assert.Less(command.rectTransform.anchoredPosition.x+command.rectTransform.rect.width,
+                        cost.rectTransform.anchoredPosition.x);
+                    Assert.AreEqual(available,command.color == Color.white);
+                    Assert.That(cost.text, Does.Not.Contain("후보 리롤"));
+                    using var layout = new TextGenerator();
+                    layout.Populate(cost.text, cost.GetGenerationSettings(cost.rectTransform.rect.size));
+                    Assert.AreEqual(1,layout.lineCount,cost.text);
+                    Assert.GreaterOrEqual(layout.characterCountVisible,cost.text.Length,cost.text);
+                }
+                else
+                {
+                    Assert.That(plate.texture, Is.SameAs(available ? ready : idle));
+                    var label = plate.transform.Find("Action").GetComponent<Text>();
+                    Assert.That((Color32)label.color, Is.EqualTo(available
+                        ? new Color32(4,24,44,255) : new Color32(241,255,255,255)));
+                }
+                using var vh = new VertexHelper();
+                typeof(BattleAugmentPlate).GetMethod("OnPopulateMesh", Hidden, null,
+                    new[]{typeof(VertexHelper)}, null).Invoke(plate,new object[]{vh});
+                Assert.Greater(vh.currentIndexCount,0);
+                var vertex = UIVertex.simpleVert;
+                float min = 1, max = 0;
+                for (int i=0; i<vh.currentVertCount; i++)
+                {
+                    vh.PopulateUIVertex(ref vertex,i);
+                    Rect bounds = plate.rectTransform.rect;
+                    Assert.That(vertex.position.x, Is.InRange(bounds.xMin-1,bounds.xMax+1));
+                    Assert.That(vertex.position.y, Is.InRange(bounds.yMin-1,bounds.yMax+1));
+                    if (plate.IsReroll) continue;
+                    Assert.That(vertex.uv0.x, Is.InRange(.23f,.77f));
+                    Assert.That(vertex.uv0.y, Is.InRange(.29f,.72f));
+                    min = Mathf.Min(min,vertex.uv0.y);
+                    max = Mathf.Max(max,vertex.uv0.y);
+                }
+                if (!plate.IsReroll) Assert.Greater(max-min, .39f, "Both luminous edges should be visible");
+            }
+
+            var state = Reveal(38,39,29);
+            hud.Render(state);
+            var detail = modal.Find("Reroll/Label").GetComponent<Text>();
+            Assert.That(detail.text,Does.Contain("무료"));
+            for (int i=0;i<3;i++) Check("Choice"+i,true);
+            Check("Reroll",true);
+
+            // A finger held on the free action must not buy the newly displayed paid reroll.
+            var reroll = modal.Find("Reroll").GetComponent<BattleAugmentPlate>();
+            var touch = new PointerEventData(_testEvents) { pointerId = 7 };
+            reroll.OnPointerDown(touch);
+            state.SetReroll(true,0,1,100);
+            hud.Render(state);
+            Check("Reroll",true);
+            Assert.That(detail.text,Does.Contain("100 G"));
+            reroll.OnPointerUp(touch);
+            Assert.False(reroll.AcceptRelease);
+            reroll.OnPointerDown(touch);
+            reroll.OnPointerUp(touch);
+            Assert.True(reroll.AcceptRelease);
+
+            state.Gold = 99;
+            state.SetReroll(true,0,1,100);
+            hud.Render(state);
+            Check("Reroll",false);
+            Check("Choice1",true);
+            Assert.That(detail.text,Does.Contain("부족"));
+            state.SetReroll(true,0,0,100);
+            hud.Render(state);
+            Assert.That(detail.text,Does.Contain("소진"));
+            state.SetReroll(false,1,1,100);
+            hud.Render(state);
+            Assert.That(detail.text,Does.Contain("6종"));
+            Check("Reroll",false);
+            Check("Choice0",true);
+            state.ChoiceSeconds = 0;
+            hud.Render(state);
+            Check("Choice0",false);
+            Check("Reroll",false);
+        }
+
+        [Test]
+        [SetCulture("fr-FR")]
+        public void AugmentUsesBattleDisplayForEveryRevealAndRerollState()
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(320, 640, new Rect(0, 0, 320, 640), null);
+            var modal = CanvasRoot().Find("MythicChoiceModal");
+            var face = Resources.Load<Font>("Battle/Presentation/WakjeoDisplay");
+            Assert.That(face, Is.Not.Null);
+            Assert.False(modal.Find("Bay0").GetComponent<BattleHudGraphic>().raycastTarget);
+            for (int i = 0; i < 6; ++i)
+            {
+                int id = 29 + i * 3;
+                var state = Reveal(id, id + 1, id + 2);
+                if (i == 1) state.ChoiceHint = "선택 요청을 처리하고 있어요";
+                if (i == 2) state.ChoiceHint = "후보를 불러오고 있어요";
+                state.ChoiceSeconds = 10 - i;
+                state.Gold = i == 3 ? 0 : 12890;
+                state.SetReroll(i != 1, i == 0 ? 1 : 0, i == 4 ? 0 : 1, 1000);
+                hud.Render(state);
+                if (i == 2)
+                {
+                    Assert.That(state.Reroll, Does.Contain("1,000 G"));
+                    Assert.That(modal.Find("Gold").GetComponent<Text>().text, Does.Contain("12,890 G"));
+                }
+                var labels = modal.GetComponentsInChildren<Text>(true);
+                Assert.That(labels.Length, Is.GreaterThanOrEqualTo(20));
+                foreach (var text in labels)
+                {
+                    Assert.That(text.font, Is.SameAs(face), text.name);
+                    Assert.That(text.fontStyle, Is.EqualTo(FontStyle.Normal), text.name);
+                    foreach (char glyph in text.text)
+                        Assert.True(face.HasCharacter(glyph), $"{text.name} / {glyph}");
+                }
+            }
+        }
+
+        [Test]
+        public void RejectedPaidRerollUnlocksCardsWhenTheReplicatedGoldFallsShort()
+        {
+            var submitted = Reveal(31, 33, 39);
+            submitted.SetReroll(true, 0, 1, 100);
+            var current = Reveal(31, 33, 39);
+            current.Gold = 100;
+            Assert.True(current.AwaitingChoice(submitted, true));
+            current.Gold = 99;
+            Assert.False(current.AwaitingChoice(submitted, true));
+            Assert.True(current.AwaitingChoice(submitted, false));
+            submitted.SetReroll(true, 1, 1, 100);
+            Assert.True(current.AwaitingChoice(submitted, true));
+        }
+
+        [Test]
+        public void AugmentDisablesPartialOrDuplicateRevealsAndDistinguishesTheTargetSlot()
+        {
+            var hud = CreateHud();
+            var one = Reveal(29,30,31);
+            var other = Reveal(29,30,31);
+            Assert.That(one.SameChoice(other), Is.True);
+            other.ChoiceSlot++;
+            Assert.That(one.SameChoice(other), Is.False);
+            foreach (var incomplete in new[]{Reveal(29,30,0), Reveal(29,30,29)})
+            {
+                Assert.That(incomplete.HasThreeChoices, Is.False);
+                hud.Render(incomplete);
+                var modal = CanvasRoot().Find("MythicChoiceModal");
+                foreach (Button button in modal.GetComponentsInChildren<Button>(true))
+                    Assert.That(button.interactable, Is.False);
+            }
+        }
+
+        [TestCase(false,1,1,300,false,"6종")]
+        [TestCase(true,1,1,0,true,"무료 1회")]
+        [TestCase(true,0,1,99,false,"부족")]
+        [TestCase(true,0,1,100,true,"100 G")]
+        [TestCase(true,0,0,100,false,"소진")]
+        public void AugmentRerollUsesCurrentPriceAndRemainingAttempts(bool pool,int free,int paid,int gold,bool enabled,string label)
+        {
+            var state = Reveal(29,30,31);
+            state.Gold = gold;
+            state.SetReroll(pool,free,paid,100);
+            Assert.That(state.CanReroll, Is.EqualTo(enabled));
+            Assert.That(state.Reroll, Does.Contain(label));
+            state.CanChoose = false;
+            state.SetReroll(pool,free,paid,100);
+            Assert.That(state.CanReroll, Is.False);
         }
 
         [Test]
@@ -170,8 +511,41 @@ namespace MyDefenseGame.Editor.Tests
         {
             CreateHud(); Text label=CanvasRoot().Find("BattleControls/Kidnap/Label").GetComponent<Text>();
             Assert.That(label.font,Is.Not.Null);
-            foreach(char ch in "왹져납치생체변이공명관전") Assert.That(label.font.HasCharacter(ch),Is.True,"Missing Korean glyph: "+ch);
+            foreach(char ch in "왹져납치생체변이강화웨이브해왕성0123456789,")
+                Assert.That(label.font.HasCharacter(ch),Is.True,"Missing glyph: "+ch);
+            foreach(char ch in "공명관전")
+                Assert.That(CanvasRoot().Find("MissionHeader/BattleStatus").GetComponent<Text>().font.HasCharacter(ch), Is.True);
             Assert.That(CanvasRoot().Find("MissionHeader/LocalPlayer/Identity").GetComponent<Text>().text,Does.Contain("참가자 확인 중"));
+        }
+
+        [Test]
+        public void BridgeMetersFollowPlayerSlotLimitAndSoloState()
+        {
+            var hud = CreateHud();
+            var display = new BattleHudPresentation.DisplayState { Map = "NEPTUNE", Wave = 79 };
+            var a = BattleHudPresentation.PlayerDisplay.FromReplicatedCount("a", 37, PlayerBattleState.ACTIVE, 40, 45);
+            var b = BattleHudPresentation.PlayerDisplay.FromReplicatedCount("b", 46, PlayerBattleState.ACTIVE, 40, 45);
+            BattleHudPresentation.AssignPlayerDisplays(display, 2, false, 50, a, b);
+            hud.Render(display);
+            var header = CanvasRoot().Find("MissionHeader");
+            var left = header.Find("LocalPlayer/MonsterMeter").GetComponent<BattleHudMeter>();
+            var right = header.Find("OtherPlayer/MonsterMeter").GetComponent<BattleHudMeter>();
+            Assert.That(left.Fraction, Is.EqualTo(.92f).Within(.001f));
+            Assert.That(right.Fraction, Is.EqualTo(.74f).Within(.001f));
+            Assert.That(left.color, Is.EqualTo(b.CountColor));
+            Assert.That(header.Find("MissionChip").GetComponent<RawImage>().texture.name, Is.EqualTo("HudCommandBridge"));
+            Assert.That(header.Find("Wave").GetComponent<Text>().text, Is.EqualTo("웨이브 79"));
+            foreach (var graphic in header.GetComponentsInChildren<Graphic>()) Assert.That(graphic.raycastTarget, Is.False);
+            display.Map = "DAILY_MUTATION_LAB";
+            BattleHudPresentation.AssignPlayerDisplays(display, 1, true, 50, a, b);
+            hud.Render(display);
+            Assert.That(right.Fraction, Is.Zero);
+            var map = header.Find("Planet").GetComponent<Text>();
+            foreach (char ch in "변이연구소") Assert.That(map.font.HasCharacter(ch), Is.True);
+            left.SetCount(110, 100, Color.white);
+            Assert.That(left.Fraction, Is.EqualTo(1f));
+            left.SetCount(5, 0, Color.white);
+            Assert.That(left.Fraction, Is.Zero);
         }
 
         [Test]
@@ -307,7 +681,8 @@ namespace MyDefenseGame.Editor.Tests
                 Color expected=current==93?new Color(1f,.54f,.24f):current==85?new Color(1f,.84f,.31f):BattleHudGraphic.Cyan;
                 Assert.That(count.color,Is.EqualTo(expected));
             }
-            Assert.That(count.text,Is.EqualTo("몬스터 · 79 / 100"));
+            Assert.That(count.text,Does.StartWith("몬스터  ").And.Contain("<b>79</b>"));
+            Assert.That(System.Text.RegularExpressions.Regex.Replace(count.text,"<[^>]+>",""),Is.EqualTo("몬스터  79 / 100"));
         }
 
         [Test]
@@ -319,19 +694,19 @@ namespace MyDefenseGame.Editor.Tests
             Button resonance=canvas.Find("BattleControls/ResonanceTab").GetComponent<Button>();
             GameObject drawer=canvas.Find("UnitUpgradeDrawer").gameObject;
             mutation.onClick.Invoke();Assert.That(drawer.activeSelf,Is.True);
-            Assert.That(mutation.GetComponentInChildren<Text>().text,Does.StartWith("−"));
+            Assert.That(mutation.GetComponentInChildren<Text>().color,Is.EqualTo(BattleHudGraphic.Cyan));
             Assert.That(BattleHudPresentation.ToggleDevelopmentDrawer(0),Is.True);
-            Assert.That(drawer.activeSelf,Is.False);Assert.That(mutation.GetComponentInChildren<Text>().text,Does.StartWith("+"));
+            Assert.That(drawer.activeSelf,Is.False);Assert.That(mutation.GetComponentInChildren<Text>().color,Is.EqualTo(Color.white));
             Vector2 worldPoint=new(hud.Layout.World.x+hud.Layout.World.width*.18f,hud.Layout.World.center.y);
             Vector2 guiPoint=new(worldPoint.x,Screen.height-worldPoint.y);
             BattleHudPresentation.RegisterDevelopmentInput(new Rect(guiPoint-Vector2.one*10,Vector2.one*20));
             Assert.That(BattleHudPresentation.BlocksWorldInput(worldPoint),Is.True);
             resonance.onClick.Invoke();Assert.That(BattleHudPresentation.IsDevelopmentDrawerOpen(0),Is.False);
-            Assert.That(drawer.activeSelf,Is.True);Assert.That(resonance.GetComponentInChildren<Text>().text,Does.StartWith("−"));
+            Assert.That(drawer.activeSelf,Is.True);Assert.That(resonance.GetComponentInChildren<Text>().color,Is.EqualTo(BattleHudGraphic.Cyan));
             Assert.That(BattleHudPresentation.BlocksWorldInput(worldPoint),Is.False,"Closed developer rect must not remain as an invisible blocker.");
             Assert.That(BattleHudPresentation.ToggleDevelopmentDrawer(1),Is.True);Assert.That(drawer.activeSelf,Is.False);
             mutation.onClick.Invoke();Assert.That(BattleHudPresentation.IsDevelopmentDrawerOpen(1),Is.False);Assert.That(drawer.activeSelf,Is.True);
-            mutation.onClick.Invoke();Assert.That(drawer.activeSelf,Is.False);Assert.That(mutation.GetComponentInChildren<Text>().text,Does.StartWith("+"));
+            mutation.onClick.Invoke();Assert.That(drawer.activeSelf,Is.False);Assert.That(mutation.GetComponentInChildren<Text>().color,Is.EqualTo(Color.white));
             Text unavailable=canvas.Find("UnitUpgradeDrawer/MutationAction/Label").GetComponent<Text>();
             Assert.That(unavailable.color,Is.EqualTo(new Color(.43f,.55f,.62f)),"Unavailable action must not use the active white caption.");
         }
@@ -350,7 +725,10 @@ namespace MyDefenseGame.Editor.Tests
             var style=Resources.Load<BattleHudStyleCatalog>(BattleHudStyleCatalog.ResourcePath);
             Assert.That(style!=null&&style.Available,Is.True,"Generate the authored HUD catalog before this asset-available regression.");
             var hud=CreateHud();hud.ApplyLayoutForScreen(width,height,new Rect(x,y,safeWidth,safeHeight),null);
-            var display=new BattleHudPresentation.DisplayState{Map="NEPTUNE",Gold=123456,CanKidnap=true,KidnapCost=1280,LocalIdentity="actual-roster-player-one",OtherIdentity="actual-roster-player-two",LocalCount="몬스터 · 11 / 100",OtherCount="몬스터 · 23 / 100",Status="BOSS · 18s"};
+            var display=new BattleHudPresentation.DisplayState{Map="NEPTUNE",Gold=123456,CanKidnap=true,KidnapCost=1280,LocalIdentity="actual-roster-player-one",OtherIdentity="actual-roster-player-two",Status="BOSS · 18s"};
+            BattleHudPresentation.AssignPlayerDisplays(display,1,false,100,
+                new BattleHudPresentation.PlayerDisplay(display.LocalIdentity,11,PlayerBattleState.ACTIVE,false,false),
+                new BattleHudPresentation.PlayerDisplay(display.OtherIdentity,100,PlayerBattleState.ACTIVE,false,true));
             hud.Render(display);Transform canvas=CanvasRoot(),header=canvas.Find("MissionHeader");
             RectTransform card=(RectTransform)header.Find("LocalPlayer"),status=(RectTransform)header.Find("BattleStatus"),wave=(RectTransform)header.Find("Wave");
             Assert.That(status.anchoredPosition.x,Is.GreaterThan(card.anchoredPosition.x+card.sizeDelta.x));
@@ -373,39 +751,183 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(identity.font,Is.SameAs(style.Korean));Assert.That(identity.fontStyle,Is.EqualTo(FontStyle.Normal));
                 Assert.That(identity.rectTransform.anchoredPosition.y,Is.GreaterThan(count.rectTransform.anchoredPosition.y+count.rectTransform.sizeDelta.y));
                 Assert.That(identity.text,Does.Not.Contain("내 필드"));Assert.That(identity.text,Does.Not.Contain("동료 필드"));
+                count.font.RequestCharactersInTexture(count.text,count.fontSize,count.fontStyle);
+                using var countMesh=new VertexHelper();
+                typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null).Invoke(count,new object[]{countMesh});
+                Assert.That(countMesh.currentVertCount,Is.GreaterThan(0),player+" count must be visible");
+                Assert.That(count.supportRichText, Is.True);
+                string visibleCount = System.Text.RegularExpressions.Regex.Replace(count.text,"<[^>]+>","");
+                Assert.That(count.cachedTextGenerator.characterCountVisible,Is.GreaterThanOrEqualTo(visibleCount.Length),player+" count truncated");
+                Assert.That(count.cachedTextGenerator.lineCount,Is.EqualTo(1));
             }
             Button button=canvas.Find("BattleControls/Kidnap").GetComponent<Button>();RectTransform rect=(RectTransform)button.transform;
-            Image skin=button.transform.Find("Skin").GetComponent<Image>();
-            Assert.That(button.GetComponents<Graphic>().Length,Is.EqualTo(1),"The code-native frame and painted Image cannot share one GameObject.");
-            Assert.That(skin.GetComponentInParent<Button>(),Is.SameAs(button));Assert.That(button.targetGraphic,Is.SameAs(skin));Assert.That(skin.raycastTarget,Is.True);
-            Assert.That(button.GetComponent<BattleHudGraphic>().enabled,Is.False);Assert.That(skin.sprite,Is.SameAs(style.Kidnap));Assert.That(skin.type,Is.EqualTo(Image.Type.Simple));Assert.That(skin.preserveAspect,Is.True);
-            Assert.That(rect.sizeDelta.x/rect.sizeDelta.y,Is.EqualTo(3).Within(.001));
-            Assert.That(skin.rectTransform.anchorMin,Is.EqualTo(Vector2.zero));Assert.That(skin.rectTransform.anchorMax,Is.EqualTo(Vector2.one));
-            Text label=button.transform.Find("Label").GetComponent<Text>(),price=button.transform.Find("Price").GetComponent<Text>();
-            Assert.That(label.text,Is.EqualTo("왹져 납치"));Assert.That(price.text,Is.EqualTo((1280).ToString("N0")+" G"));Assert.That(price.font,Is.SameAs(style.Numbers));
-            Assert.That(label.rectTransform.anchorMin.x,Is.GreaterThanOrEqualTo(.28f));Assert.That(price.rectTransform.anchorMin.x,Is.GreaterThanOrEqualTo(.28f));
-            Assert.That(label.rectTransform.anchorMax.x,Is.LessThanOrEqualTo(price.rectTransform.anchorMin.x));
+            Transform controls=canvas.Find("BattleControls");
             Assert.That(header.GetComponent<Graphic>(),Is.Null);
-            Assert.That(canvas.Find("BattleControls").GetComponent<Graphic>(),Is.Null);
+            Assert.That(controls.GetComponent<Graphic>(),Is.Null);
             Assert.That(header.Find("Planet").GetComponent<Text>().text,Is.EqualTo("해왕성"));
-            foreach(Text run in new[]{label,price})
+            foreach (string part in new[]{"KidnapIdle", "KidnapReady", "GoldCoin", "Kidnap/PriceCoin"})
             {
-                Assert.That(run.rectTransform.anchorMin.y,Is.GreaterThanOrEqualTo(.29f),"Inside the painted lower bevel");
-                Assert.That(run.rectTransform.anchorMax.y,Is.LessThanOrEqualTo(.75f),"Inside the painted upper bevel");
+                RawImage art=controls.Find(part).GetComponent<RawImage>();
+                Assert.That(art.texture,Is.Not.Null,part);
+                Assert.That(art.texture.name,Is.EqualTo(part.EndsWith("Coin")?"KidnapCoin":part));
+                Assert.That(art.raycastTarget,Is.False,part+" must not intercept taps");
+            }
+            Text label=button.transform.Find("Label").GetComponent<Text>(),price=button.transform.Find("Price").GetComponent<Text>();
+            Assert.That(label.text,Is.EqualTo("왹져 납치"));
+            Assert.That(label.font,Is.SameAs(Resources.Load<Font>("Battle/Presentation/WakjeoDisplay")));
+            Assert.That(header.Find("Wave").GetComponent<Text>().font,Is.SameAs(label.font));
+            Assert.That(price.text,Is.EqualTo((1280).ToString("N0")+" G"));
+            Assert.That(price.font,Is.SameAs(style.Numbers));
+            var left=(RectTransform)controls.Find("MutationTab");
+            var right=(RectTransform)controls.Find("ResonanceTab");
+            var purse=(RectTransform)controls.Find("BattleGold");
+            var wallet=(RectTransform)controls.Find("WalletChip");
+            Assert.That(purse.GetComponent<Text>().text,Is.EqualTo(display.Gold.ToString("N0",System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.That(left.Find("Label").GetComponent<Text>().text,Is.EqualTo("생체변이"));
+            foreach (var text in new[]{purse.GetComponent<Text>(),left.Find("Label").GetComponent<Text>(),right.Find("Label").GetComponent<Text>()})
+                Assert.That(text.font, Is.SameAs(label.font));
+            Assert.That(right.Find("Label").GetComponent<Text>().text,Is.EqualTo("강화"));
+            foreach(Text run in new[]{label,price,purse.GetComponent<Text>(),left.Find("Label").GetComponent<Text>(),right.Find("Label").GetComponent<Text>()})
+            {
+                Assert.That(run.raycastTarget,Is.False);
                 using var glyphs=new VertexHelper();
                 typeof(Text).GetMethod("OnPopulateMesh",Hidden,null,new[]{typeof(VertexHelper)},null).Invoke(run,new object[]{glyphs});
                 Assert.That(glyphs.currentVertCount,Is.GreaterThan(0),run.name+" did not draw at "+width+"×"+height);
                 Assert.That(run.cachedTextGenerator.lineCount,Is.EqualTo(1),run.name+" must fit on one line");
             }
-            var left=(RectTransform)canvas.Find("BattleControls/MutationTab");
-            var right=(RectTransform)canvas.Find("BattleControls/ResonanceTab");
-            var purse=(RectTransform)canvas.Find("BattleControls/BattleGold");
-            Assert.That(left.anchoredPosition.x+left.sizeDelta.x,Is.LessThan(rect.anchoredPosition.x));
-            Assert.That(right.anchoredPosition.x,Is.GreaterThan(rect.anchoredPosition.x+rect.sizeDelta.x));
-            foreach(var action in new[]{left,rect,right}) Assert.That(action.rect.height,Is.GreaterThanOrEqualTo(44));
-            Assert.That(purse.anchoredPosition.y,Is.GreaterThan(rect.anchoredPosition.y+rect.sizeDelta.y));
-            Assert.That(purse.anchoredPosition.x+purse.rect.width/2,Is.EqualTo(rect.anchoredPosition.x+rect.rect.width/2).Within(.1f));
-            Assert.That(purse.GetComponent<Text>().text,Is.EqualTo("보유 골드  "+display.Gold.ToString("N0")));
+            foreach(var action in new[]{left,rect,right})
+            {
+                Assert.That(action.rect.height,Is.GreaterThanOrEqualTo(44));
+                Assert.That(action.GetComponent<Graphic>().raycastTarget,Is.True);
+                Assert.That(action.GetComponents<Graphic>(),Has.Length.EqualTo(1));
+            }
+            Rect artBox=RelativeBox(controls,controls.Find("KidnapIdle") as RectTransform);
+            foreach (var (xRatio,yRatio,expected) in new[]{
+                (.26f,.12f,rect),(.26f,.86f,left),(.74f,.12f,rect),(.74f,.86f,right),(.5f,.5f,rect)})
+            {
+                // Tap the same x at two heights on each sloping seam. Exactly one of
+                // the three controls may accept a click after uGUI's rectangular pass.
+                Vector2 point=RectTransformUtility.WorldToScreenPoint(null,controls.TransformPoint(
+                    Rect.NormalizedToPoint(artBox,new Vector2(xRatio,yRatio))));
+                foreach (var action in new[]{left,rect,right})
+                {
+                    var hit=action.GetComponent<BattleConsoleHitArea>();
+                    bool inside=RectTransformUtility.RectangleContainsScreenPoint(action,point,null,hit.raycastPadding)
+                        && hit.IsRaycastLocationValid(point,null);
+                    Assert.That(inside,Is.EqualTo(action==expected),action.name+" at "+point);
+                }
+            }
+            Rect titleBox=RelativeBox(rect,label.rectTransform),costBox=RelativeBox(rect,price.rectTransform);
+            Assert.That(costBox.yMax,Is.LessThanOrEqualTo(titleBox.yMin+.1f));
+            Assert.That(costBox.yMin,Is.GreaterThan(rect.rect.yMin));
+            Assert.That(titleBox.yMax,Is.LessThan(rect.rect.yMax));
+            Rect chip=RelativeBox(controls,wallet),center=RelativeBox(controls,rect);
+            Assert.That(chip.yMin,Is.GreaterThanOrEqualTo(center.yMax-.1f));
+            Assert.That(chip.center.x,Is.EqualTo(center.center.x).Within(.1f));
+            Assert.That(RelativeBox(controls,purse).xMin,Is.GreaterThanOrEqualTo(RelativeBox(controls,(RectTransform)controls.Find("GoldCoin")).xMax-.1f));
+        }
+
+        private static Rect RelativeBox(Transform parent,RectTransform child)
+        {
+            var corners=new Vector3[4];
+            child.GetWorldCorners(corners);
+            Vector2 min=parent.InverseTransformPoint(corners[0]), max=parent.InverseTransformPoint(corners[2]);
+            return Rect.MinMaxRect(min.x,min.y,max.x,max.y);
+        }
+
+        [TestCase(49,50)]
+        [TestCase(279,280)]
+        [TestCase(12499,12500)]
+        public void KidnapUsesCurrentCostAndRespectsCooldownWithoutFlashingTheLowGoldSkin(int gold,int cost)
+        {
+            var hud=CreateHud();
+            var state=new BattleHudPresentation.DisplayState {Gold=gold,KidnapCost=cost};
+            var controls=CanvasRoot().Find("BattleControls");
+            var action=controls.Find("Kidnap").GetComponent<Button>();
+            var price=action.transform.Find("Price").GetComponent<Text>();
+            var ready=controls.Find("KidnapReady").GetComponent<RawImage>();
+            state.SetKidnapAvailability(true,true,true,false);
+            hud.Render(state);
+            Assert.That(action.interactable,Is.False);
+            Assert.That(state.KidnapGoldShort,Is.True);
+            Assert.That(price.text,Is.EqualTo(cost.ToString("N0")+" G"));
+            Assert.That(price.color.r,Is.GreaterThan(price.color.g));
+            Assert.That(ready.color.a,Is.Zero);
+            state.Gold=cost;
+            state.SetKidnapAvailability(true,true,true,false);
+            hud.Render(state);
+            Assert.That(action.interactable,Is.True);
+            Assert.That(ready.color.a,Is.EqualTo(1));
+            Assert.That(price.color.r,Is.LessThan(price.color.b));
+            state.SetKidnapAvailability(true,true,true,true);
+            hud.Render(state);
+            Assert.That(action.interactable,Is.False);
+            Assert.That(ready.color.a,Is.EqualTo(1),"Only the click gate changes during cooldown.");
+            state.KidnapCost=cost+10;
+            state.SetKidnapAvailability(true,true,true,true);
+            hud.Render(state);
+            Assert.That(action.interactable,Is.False);
+            Assert.That(ready.color.a,Is.Zero,"A real cost increase must remain visible during cooldown.");
+        }
+
+        [TestCase(12499,12500)]
+        [TestCase(12500,12500)]
+        [TestCase(12501,12500)]
+        public void FullBoardKeepsKidnapCoinAndCurrentPriceButOnlyMissingGoldTurnsCoral(int gold,int cost)
+        {
+            var hud=CreateHud();
+            var state=new BattleHudPresentation.DisplayState { Gold=gold,KidnapCost=cost };
+            var controls=CanvasRoot().Find("BattleControls");
+            var action=controls.Find("Kidnap").GetComponent<Button>();
+            var label=action.transform.Find("Label").GetComponent<Text>();
+            var price=action.transform.Find("Price").GetComponent<Text>();
+            var coin=action.transform.Find("PriceCoin").GetComponent<RawImage>();
+            var ready=controls.Find("KidnapReady").GetComponent<RawImage>();
+            state.SetKidnapAvailability(true,false,true,false);
+            hud.Render(state);
+            Assert.That(state.KidnapBoardFull,Is.True);
+            Assert.That(state.KidnapGoldShort,Is.EqualTo(gold<cost));
+            Assert.That(action.interactable,Is.False);
+            Assert.That(ready.color.a,Is.Zero);
+            Assert.That(label.text,Is.EqualTo("왹져 납치"));
+            foreach(char ch in "왹져납치") Assert.That(label.font.HasCharacter(ch),Is.True,"Missing Korean glyph: "+ch);
+            Assert.That(price.text,Is.EqualTo(cost.ToString("N0")+" G"));
+            Assert.That(coin.enabled,Is.True);
+            Assert.That(coin.texture.name,Is.EqualTo("KidnapCoin"));
+            Assert.That((Color32)price.color,Is.EqualTo(gold<cost ? new Color32(255,172,167,255) : new Color32(255,227,158,255)));
+            state.SetKidnapAvailability(true,true,true,false);
+            hud.Render(state);
+            Assert.That(state.KidnapBoardFull,Is.False);
+            Assert.That(action.interactable,Is.EqualTo(gold>=cost));
+            Assert.That(ready.color.a,Is.EqualTo(gold>=cost ? 1f : 0f));
+            Assert.That(price.text,Is.EqualTo(cost.ToString("N0")+" G"));
+            Assert.That(coin.enabled,Is.True);
+        }
+
+        [Test]
+        public void NeutrallyBlockedStatesNeverClaimAGoldShortage()
+        {
+            var hud=CreateHud();
+            var state=new BattleHudPresentation.DisplayState { Gold=10,KidnapCost=50 };
+            var action=CanvasRoot().Find("BattleControls/Kidnap").GetComponent<Button>();
+            var price=action.transform.Find("Price").GetComponent<Text>();
+            var coin=action.transform.Find("PriceCoin").GetComponent<RawImage>();
+            foreach(string reason in new[]{"spectating","choice","stopped","no cost"})
+            {
+                state.IsSpectating=reason=="spectating";
+                state.ChoiceActive=reason=="choice";
+                state.SetKidnapAvailability(reason!="stopped",true,reason!="no cost",false);
+                hud.Render(state);
+                Assert.That(action.interactable,Is.False,reason);
+                Assert.That(state.KidnapGoldShort||state.KidnapBoardFull,Is.False,reason);
+                Assert.That((Color32)price.color,Is.EqualTo(new Color32(255,227,158,255)),reason);
+            }
+            state.Gold=100;
+            state.SetKidnapAvailability(true,true,true,false);
+            hud.Render(state);
+            Assert.That(action.interactable,Is.True);
+            Assert.That(price.text,Is.EqualTo("50 G"));
+            Assert.That(coin.enabled,Is.True);
         }
 
         [Test]

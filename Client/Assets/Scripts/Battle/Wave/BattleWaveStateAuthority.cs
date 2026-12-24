@@ -136,6 +136,9 @@ namespace MyDefense.Battle
         [Networked] private NetworkBool Player2MythicChoiceActive { get; set; }
         [Networked] private NetworkBool Player1HasRerollPool { get; set; }
         [Networked] private NetworkBool Player2HasRerollPool { get; set; }
+        // Only replicate the hint needed by the board. 0 = unknown, 1..4 = 0..3+ usable choices.
+        [Networked] private byte Player1MythicReadiness { get; set; }
+        [Networked] private byte Player2MythicReadiness { get; set; }
         [Networked] private int Player1MythicChoiceSlot { get; set; }
         [Networked] private int Player2MythicChoiceSlot { get; set; }
         [Networked] private int Player1MythicFreeRerolls { get; set; }
@@ -480,11 +483,21 @@ namespace MyDefense.Battle
         public bool IsMythicChoiceActive(int playerSlot) => playerSlot == 1 ? Player1MythicChoiceActive : playerSlot == 2 && Player2MythicChoiceActive;
         public bool HasMythicRerollPool(int playerSlot) => playerSlot == 1 ? Player1HasRerollPool : playerSlot == 2 && Player2HasRerollPool;
 
+        public int MythicChoicesForHint(int playerSlot)
+        {
+            if (playerSlot != 1 && playerSlot != 2) return -1;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_showroomMythicPool != null) return Math.Min(3, _showroomMythicPool.Length);
+#endif
+            return (playerSlot == 1 ? Player1MythicReadiness : Player2MythicReadiness) - 1;
+        }
+
         private void ResetMythicPools()
         {
             _mythicPools.Clear();
             _mythicNoticeUntil = 0;
             Player1HasRerollPool = Player2HasRerollPool = false;
+            Player1MythicReadiness = Player2MythicReadiness = 0;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _showroomMythicPool = null;
 #endif
@@ -517,6 +530,9 @@ namespace MyDefense.Battle
                 && existing.session == session && existing.playerId == playerId) return true;
             if (!BattleMergeResultResolver.TryGetOwnedMythicPool(unlockedIds, out long[] pool)) return false;
             _mythicPools[slot] = (session, playerId, pool);
+            byte readiness = (byte)(1 + Math.Min(3, pool.Length));
+            if (slot == 1) Player1MythicReadiness = readiness;
+            else Player2MythicReadiness = readiness;
             return true;
         }
 
@@ -532,13 +548,16 @@ namespace MyDefense.Battle
         internal bool BothEntrySnapshotsReady => GetMythicPool(1) != null && GetMythicPool(2) != null;
         internal AlphaBattleSession Alpha => _localLifecycle != null ? _localLifecycle.Alpha : null;
 
+        public event Action<int, int, int> LocalMythicMergeRejected;
+
         [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
-        private void RPC_MythicMergeRejected(int playerSlot, int available)
+        private void RPC_MythicMergeRejected(int playerSlot, int source, int target, int available)
         {
             if (GetNetworkedPlayerSlot(Runner.LocalPlayer) != playerSlot) return;
             _mythicNotice = available < 0 ? "신화 해금 정보 미수신 · 합성 보류"
                 : $"신화 합성에 해금 3종 필요 · 현재 {available}종";
             _mythicNoticeUntil = Time.unscaledTime + 4f;
+            LocalMythicMergeRejected?.Invoke(playerSlot, source, target);
         }
 
         /// <summary>
@@ -1114,7 +1133,8 @@ namespace MyDefense.Battle
                 long[] pool = GetMythicPool(playerSlot);
                 if (!BattleMergeResultResolver.TryPickMythics(seed, pool, null, out long[] candidates))
                 {
-                    RPC_MythicMergeRejected(playerSlot, pool?.Length ?? -1);
+                    Debug.Log($"[Fusion] Mythic merge rejected: player={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, eligible={pool?.Length ?? -1}.");
+                    RPC_MythicMergeRejected(playerSlot, sourceSlotIndex, targetSlotIndex, pool?.Length ?? -1);
                     return;
                 }
                 // The three current candidates must all be excluded on a reroll.

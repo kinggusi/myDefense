@@ -31,13 +31,19 @@ namespace MyDefense.Battle.Presentation
         public int PhysicsPickCount {get;private set;}
         public int SelectedSlot=>_selectedSlot;
         public string SelectionDetail {get;private set;}="";
+        public string SelectionDna {get;private set;}="";
+        public string ActiveDnaType { get; private set; }
+        public string SelectionAction {get;private set;}="";
+        private float _timedOutUntil;
         public bool HasPending=>_preview!=null&&_preview.Pending;
         public Vector3 PreviewPosition=>_preview==null?Vector3.zero:_preview.Position;
 
         public void Initialize(FusionKidnapBoardView view,BattleWaveStateAuthority authority)
         {
             if(_view!=null)_view.UnitViewChanged-=UnitChanged;
+            if (_authority != null) _authority.LocalMythicMergeRejected -= RejectMythic;
             _view=view;_authority=authority;
+            if (isActiveAndEnabled && _authority != null) _authority.LocalMythicMergeRejected += RejectMythic;
             if(_view!=null){_view.UnitViewChanged-=UnitChanged;_view.UnitViewChanged+=UnitChanged;}
             if(_canvas==null)
             {
@@ -50,8 +56,20 @@ namespace MyDefense.Battle.Presentation
                 _canvas.gameObject.SetActive(false);
             }
         }
-        private void OnEnable(){BattleProjectileSpawner.PresentationSessionReset+=SessionReset;if(_view!=null){_view.UnitViewChanged-=UnitChanged;_view.UnitViewChanged+=UnitChanged;}}
-        private void OnDisable(){BattleProjectileSpawner.PresentationSessionReset-=SessionReset;if(_view!=null)_view.UnitViewChanged-=UnitChanged;CancelAll();if(_canvas!=null)_canvas.gameObject.SetActive(false);}
+        private void OnEnable()
+        {
+            BattleProjectileSpawner.PresentationSessionReset += SessionReset;
+            if (_view != null) { _view.UnitViewChanged -= UnitChanged; _view.UnitViewChanged += UnitChanged; }
+            if (_authority != null) _authority.LocalMythicMergeRejected += RejectMythic;
+        }
+        private void OnDisable()
+        {
+            BattleProjectileSpawner.PresentationSessionReset -= SessionReset;
+            if (_view != null) _view.UnitViewChanged -= UnitChanged;
+            if (_authority != null) _authority.LocalMythicMergeRejected -= RejectMythic;
+            CancelAll();
+            if (_canvas != null) _canvas.gameObject.SetActive(false);
+        }
         private void OnDestroy(){CancelAll();BattleSpriteGeometry.Release(_canvas==null?null:_canvas.gameObject);}
         private void SessionReset(BattleProjectileSpawner sender){if(sender!=null&&sender.gameObject.scene==gameObject.scene)CancelAll();}
 
@@ -72,12 +90,19 @@ namespace MyDefense.Battle.Presentation
             if(!LocalActive(out int player))
             { if(_preview!=null||_selectedSlot>=0)CancelAll(); return; }
             TickPreview(Time.unscaledTime);
-            if(Mouse.current!=null&&Mouse.current.leftButton.wasPressedThisFrame)
+            if(!HasPending&&Mouse.current!=null&&Mouse.current.leftButton.wasPressedThisFrame)
             {
                 FusionKidnapUnitDrag pick=Pick(Mouse.current.position.ReadValue());
-                _selectedSlot=pick==null?-1:pick.SlotIndex;_selectedPlayer=player;
-                if(pick!=null)_view.SelectMythicIfApplicable(player,pick.SlotIndex);
+                SelectUnit(pick, player);
             }
+        }
+        internal void SelectUnit(FusionKidnapUnitDrag pick, int player)
+        {
+            if (HasPending) return;
+            _timedOutUntil = 0f;
+            _selectedSlot = pick == null ? -1 : pick.SlotIndex;
+            _selectedPlayer = player;
+            if (pick != null) _view.SelectMythicIfApplicable(player, pick.SlotIndex);
         }
         private void UnitChanged(GameObject unit)
         {
@@ -88,7 +113,21 @@ namespace MyDefense.Battle.Presentation
         private void TickPreview(float now)
         {
             if(_preview==null)return;
-            if(_preview.IsStale||_preview.Pending&&(now>=_preview.Deadline||_preview.Drag.SlotIndex!=_preview.SourceSlot))CancelActivePreview();
+            if (_preview.IsStale || _preview.Pending && _preview.Drag.SlotIndex != _preview.SourceSlot)
+                CancelActivePreview();
+            else if (_preview.Pending && now >= _preview.Deadline)
+            {
+                _timedOutUntil = now + 2f;
+                CancelActivePreview();
+            }
+        }
+
+        private void RejectMythic(int player, int source, int target)
+        {
+            if (!HasPending || _preview.Drag == null || _preview.Drag.PlayerSlot != player
+                || _preview.SourceSlot != source || _preview.TargetSlot != target) return;
+            EndPreview();
+            _timedOutUntil = 0f;
         }
 
         public FusionKidnapUnitDrag Pick(Vector2 position)
@@ -159,7 +198,36 @@ namespace MyDefense.Battle.Presentation
         {if(_preview!=null&&_preview.Drag==drag)EndPreview();}
         private void EndPreview(){_preview?.Dispose();_preview=null;}
         private void CancelActivePreview(){FusionKidnapUnitDrag drag=_preview?.Drag;EndPreview();if(drag!=null)drag.CancelPresentationInput();}
-        public void CancelAll(){_generation++;CancelActivePreview();if(_picked!=null)_picked.CancelPresentationInput();_picked=null;_selectedSlot=-1;_selectedPlayer=0;SelectionDetail="";_pickFrame=-1;}
+        public void CancelAll()
+        {
+            _generation++; CancelActivePreview();
+            if (_picked != null) _picked.CancelPresentationInput();
+            _picked = null; _selectedSlot = -1; _selectedPlayer = 0; _timedOutUntil = 0;
+            SelectionDetail = SelectionAction = SelectionDna = ""; ActiveDnaType = null; _pickFrame = -1;
+        }
+
+        public static string DnaCaption(string type) => type switch
+        {
+            "GIANT" => "거대화 DNA",
+            "BERSERK" => "광폭 DNA",
+            "SWIFT" => "신속 DNA",
+            "TOXIC" => "독성 DNA",
+            "GREEDY" => "약탈 DNA",
+            "OBESE" => "비만 DNA",
+            "FROZEN" => "빙결 DNA",
+            "BLANK" => "꽝 DNA",
+            null or "" or "NONE" => "DNA 없음",
+            _ => "DNA  " + type
+        };
+
+        public static string MergeHint(byte grade, int partners, int mythicCount)
+        {
+            if (grade == 4) return "최고 등급";
+            if (partners == 0) return "합성 짝 없음";
+            if (grade == 3 && mythicCount < 0) return "신화 해금 정보 미수신";
+            if (grade == 3 && mythicCount < 3) return $"신화 해금 필요  {mythicCount}/3";
+            return $"합성 가능  {partners}";
+        }
 
         public static bool IsMergePartner(int source,int target,bool sourceOccupied,bool targetOccupied,long sourceId,long targetId,byte sourceGrade,byte targetGrade,
             bool localActive,bool choiceActive,bool sourceInjector,bool targetInjector)
@@ -174,6 +242,7 @@ namespace MyDefense.Battle.Presentation
             _canvas.gameObject.SetActive(true);
             Camera camera=Camera.main;if(camera==null)return;
             bool canAct=LocalActive(out int local);int partners=0;
+            int mythics = canAct ? _authority.MythicChoicesForHint(local) : -1;
             _stale.Clear();foreach(var pair in _badges)if(pair.Key==null)_stale.Add(pair.Key);
             foreach(GameObject key in _stale){_badges[key].Dispose();_badges.Remove(key);}
             foreach(GameObject unit in _view.VisibleUnits)
@@ -188,13 +257,35 @@ namespace MyDefense.Battle.Presentation
                     partner=IsMergePartner(_selectedSlot,slot,_authority.IsBoardOccupied(p,_selectedSlot),_authority.IsBoardOccupied(p,slot),
                         _authority.GetBoardAlienId(p,_selectedSlot),_authority.GetBoardAlienId(p,slot),_authority.GetBoardGrade(p,_selectedSlot),grade,
                         canAct,_authority.IsMythicChoiceActive(p),_authority.IsBoardInjector(p,_selectedSlot),_authority.IsBoardInjector(p,slot));
-                if(partner)partners++;
+                if (partner)
+                {
+                    partners++;
+                    if (grade == 3 && mythics < 3) partner = false;
+                }
                 Vector3 root=_preview!=null&&_preview.Drag==drag?_preview.Position:unit.transform.position;
                 badge.Draw(camera,root,grade,selected,partner);
             }
-            if(_selectedSlot>=0&&_selectedPlayer==local&&_authority.IsBoardOccupied(local,_selectedSlot))
-                SelectionDetail=(_authority.IsBoardInjector(local,_selectedSlot)?"Mutation Injector · DNA":$"Alien #{_authority.GetBoardAlienId(local,_selectedSlot)} · {FusionKidnapBoardView.GradeNameForPresentation(_authority.GetBoardGrade(local,_selectedSlot))} · 합성 가능 {partners}")+(_preview!=null&&_preview.Pending?" · 승인 대기":"");
-            else SelectionDetail="";
+            if (canAct && _selectedSlot >= 0 && _selectedPlayer == local && _authority.IsBoardOccupied(local, _selectedSlot))
+            {
+                bool injector = _authority.IsBoardInjector(local, _selectedSlot);
+                long id = _authority.GetBoardAlienId(local, _selectedSlot);
+                byte grade = _authority.GetBoardGrade(local, _selectedSlot);
+                string name = BattleRosterArt.Label(id) ?? $"왹져 #{id}";
+                string rank = grade switch { 0 => "노말", 1 => "에픽", 2 => "유니크", 3 => "레전더리", 4 => "신화", _ => "" };
+                SelectionDetail = injector ? "변이 인젝터" : $"{name} · {rank}";
+                string dna = _authority.GetBoardMutationType(local, _selectedSlot);
+                SelectionDna = DnaCaption(dna);
+                ActiveDnaType = !injector && (BattleMutationState)_authority.GetBoardMutationState(local, _selectedSlot) == BattleMutationState.ACTIVE
+                    ? dna : null;
+                SelectionAction = HasPending ? "요청 처리 중" :
+                    _timedOutUntil > Time.unscaledTime ? "응답 지연 · 결과 확인 필요" :
+                    injector ? "유닛에 끌어 사용" : MergeHint(grade, partners, mythics);
+            }
+            else
+            {
+                SelectionDetail = SelectionAction = SelectionDna = "";
+                ActiveDnaType = null;
+            }
         }
 
         private static Rect ScreenRect(Camera camera,Bounds bounds)
@@ -241,11 +332,16 @@ namespace MyDefense.Battle.Presentation
                 Vector3 foot=root-Vector3.up*.735f;Vector3 screen=camera.WorldToScreenPoint(foot);
                 _root.gameObject.SetActive(screen.z>0&&camera.pixelRect.Contains(screen));
                 Rect tile=ScreenRect(camera,new Bounds(foot,new Vector3(1.02f,.01f,1.02f)));
-                float width = grade > 4 ? Mathf.Min(34f, tile.width * .56f)
-                    : Mathf.Clamp(tile.width * .34f, 13f, 19f);
-                float height=Mathf.Clamp(tile.height*.30f,12f,16f);
+                // The bottom edge carries the painted feet, DNA orbit and resting dolls.
+                // Keep unit grades in a uniform upper corner. Injector tags stay below.
+                bool injector = grade > 4;
+                float width = injector ? Mathf.Min(34f, tile.width * .56f)
+                    : Mathf.Clamp(tile.width * .275f, 13f, 19f);
+                float height=Mathf.Clamp(tile.height*(injector ? .30f : .25f),12f,16f);
                 _label.fontSize=Mathf.Clamp(Mathf.FloorToInt(height)-1,10,12);
-                Place(_root,new Rect(tile.xMin+1,tile.yMin+1,width,height));_label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);
+                float bottom = injector ? tile.yMin + 1 : tile.yMax - height;
+                Place(_root,new Rect(tile.xMin,bottom,width,height));
+                _label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);
                 _outline.gameObject.SetActive((selected||partner)&&screen.z>0);
                 _underlay.gameObject.SetActive((selected||partner)&&screen.z>0);_pill.gameObject.SetActive(partner);_inner.gameObject.SetActive(partner);
                 if(selected||partner)

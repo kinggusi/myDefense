@@ -65,14 +65,21 @@ namespace MyDefense.Battle.Presentation
             if (Matches(source)) source.EndFlight(_projectileId);
         }
 
-        public Sprite CreateProjectileSprite() => Visual >= BattleUnitVisual.Puppeteer1
-            ? Catalog?.Doll.Pose(BattleArtPose.Attack)?.Create(BattleArtFacing.Side, .455f, DarkBold)
-            : Effects?.Create(Visual == BattleUnitVisual.Mecharon
-                ? (IsSpecial ? 2 : 1) : (IsSpecial ? 3 : (Pattern & 1) == 0 ? 1 : 2));
+        public Sprite CreateProjectileSprite()
+        {
+            if (Visual < BattleUnitVisual.Puppeteer1)
+                return Effects?.Create(Visual == BattleUnitVisual.Mecharon
+                    ? (IsSpecial ? 2 : 1) : (IsSpecial ? 3 : (Pattern & 1) == 0 ? 1 : 2));
+            if (Catalog == null) return null;
+            var doll = Profile == null ? BattleRosterArt.FeaturedDoll : null;
+            return (doll ?? Catalog.Doll).Pose(BattleArtPose.Attack)?.Create(
+                BattleArtFacing.Side, doll != null ? BattleUnitArtView.BoardDollHeight : .455f, doll == null && DarkBold);
+        }
 
         public Vector3 ResolveEmissionPoint(Vector3 localTarget)
             => Visual == BattleUnitVisual.Puppeteer1
-                ? LaunchFoot + BattleUnitArtView.DollRestOffset(Visual, Pattern % 3) + Vector3.up * .165f
+                ? LaunchFoot + BattleUnitArtView.DollRestOffset(Visual, Pattern % 3,
+                    Profile == null && BattleRosterArt.FeaturedDoll != null) + Vector3.up * .165f
                 : Profile != null ? Profile.Muzzle(LaunchFoot, localTarget)
                 : BattleUnitArtView.ResolveEmissionPoint(Visual, LaunchFoot, localTarget);
 

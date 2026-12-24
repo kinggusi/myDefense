@@ -104,6 +104,50 @@ namespace MyDefense.Battle.Runtime
         {
             if (!IsInitialized)
                 TryInitializeFromRunner();
+            else
+                RefreshBoundLocalLane();
+        }
+
+        private void RefreshBoundLocalLane()
+        {
+            if (_runnerLifecycle == null || !ReferenceEquals(SessionContext, _runnerLifecycle.SessionContext)
+                || _waveExecutor == null || _waveExecutor.IsDailyBattle)
+                return;
+            NetworkRunner runner = _runnerLifecycle.Runner;
+            if (runner != null && runner.IsRunning)
+                TryBindLocalLane(runner, 0);
+        }
+
+        private bool TryBindLocalLane(NetworkRunner runner, int provisionalSlot)
+        {
+            bool replicated = _stateAuthority != null && _stateAuthority.IsSpawnedForAccess
+                && _stateAuthority.Object != null && _stateAuthority.Object.IsValid && _stateAuthority.Runner == runner;
+            return ApplyLocalPlayerRefs(runner.LocalPlayer,
+                replicated ? _stateAuthority.Player1Ref : default,
+                replicated ? _stateAuthority.Player2Ref : default, runner.IsServer, provisionalSlot);
+        }
+
+        // A proxy's first roster callback can label it slot 1. Wait for its replicated
+        // identity. Only the host needs the roster to bootstrap the PlayerRefs.
+        // After binding, missing refs during reconnect must not undo the last valid lane.
+        private bool ApplyLocalPlayerRefs(PlayerRef local, PlayerRef first, PlayerRef second, bool isServer, int provisionalSlot)
+        {
+            if (!local.IsRealPlayer || (local == first && local == second))
+                return false;
+            LaneType lane;
+            if (local == first)
+                lane = LaneType.Player1Lane;
+            else if (local == second)
+                lane = LaneType.Player2Lane;
+            else if (isServer && provisionalSlot == 1 && !first.IsRealPlayer)
+                lane = LaneType.Player1Lane;
+            else if (isServer && provisionalSlot == 2 && !second.IsRealPlayer)
+                lane = LaneType.Player2Lane;
+            else
+                return false;
+            if (_waveExecutor.LocalPlayerLane != lane)
+                _waveExecutor.SetLocalPlayerLane(lane);
+            return true;
         }
 
         public bool TryInitializeFromRunner()
@@ -203,6 +247,7 @@ namespace MyDefense.Battle.Runtime
                         "Already initialized Session mapId no longer matches authoritative mapId.");
                     return false;
                 }
+                RefreshBoundLocalLane();
                 return true;
             }
 
@@ -225,12 +270,8 @@ namespace MyDefense.Battle.Runtime
                 return false;
             }
 
-            // A client may not know the remote user's account ID yet. Bind its
-            // local lane immediately; full authoritative initialization waits
-            // until the host has both identities.
-            if (_waveExecutor != null)
-                _waveExecutor.SetLocalPlayerLane(
-                    localIdentity.PlayerSlot == 1 ? LaneType.Player1Lane : LaneType.Player2Lane);
+            if (_waveExecutor == null)
+                return false;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             DailyBattleDevelopmentSessionProfile dailyProfile = _runnerLifecycle.DailyBattleDevelopmentProfile;
@@ -264,6 +305,9 @@ namespace MyDefense.Battle.Runtime
             }
 #endif
 
+            if (!TryBindLocalLane(_runnerLifecycle.Runner, localIdentity.PlayerSlot))
+                return false;
+
             string player1Id;
             string player2Id;
             if (roster.TryGetByUserIdForSlot(1, out BattlePlayerIdentity player1)
@@ -288,7 +332,7 @@ namespace MyDefense.Battle.Runtime
             return Initialize(
                 _runnerLifecycle.SessionContext,
                 new BattlePlayerIdentityMap(player1Id, player2Id),
-                localIdentity.PlayerSlot == 1 ? LaneType.Player1Lane : LaneType.Player2Lane);
+                _waveExecutor.LocalPlayerLane);
         }
 
         private bool TryCreateSessionContext()

@@ -111,6 +111,9 @@ def analyze(folder, expect_fusion=None):
             or (auto and (meta["map"] != "NEPTUNE" or wave != 79))):
         raise ValueError("Invalid graphical scenario options")
     result = {"session": name, "wave": wave, "windowRun": auto, "windowCapture": capture, "windowTiming": timing}
+    if "openingRun" in meta:
+        from OpeningResults import verify_opening
+        result["opening"] = verify_opening(folder, meta)
     if expect_fusion:
         check_fusion(meta, expect_fusion)
         result["verifiedFusion"] = expect_fusion

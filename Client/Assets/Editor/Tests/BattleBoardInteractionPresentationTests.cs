@@ -96,6 +96,41 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
+        public void MythicRejectionOnlyClearsTheMatchingPendingDrop()
+        {
+            var unit = Unit(0);
+            var origin = unit.transform.position;
+            Preview(unit);
+            _interaction.Await(unit.GetComponent<FusionKidnapUnitDrag>(), 1);
+            Invoke(_interaction, "RejectMythic", 2, 0, 1);
+            Invoke(_interaction, "RejectMythic", 1, 0, 3);
+            Invoke(_interaction, "RejectMythic", 1, 2, 1);
+            Assert.That(_interaction.HasPending, Is.True);
+            Invoke(_interaction, "RejectMythic", 1, 0, 1);
+            Assert.That(_interaction.HasPending, Is.False);
+            Assert.That(unit.transform.position, Is.EqualTo(origin));
+        }
+
+        [TestCase(3, 2, -1, "신화 해금 정보 미수신")]
+        [TestCase(3, 1, 0, "신화 해금 필요  0/3")]
+        [TestCase(3, 1, 2, "신화 해금 필요  2/3")]
+        [TestCase(3, 2, 3, "합성 가능  2")]
+        [TestCase(0, 2, -1, "합성 가능  2")]
+        [TestCase(4, 0, 3, "최고 등급")]
+        public void SelectionDistinguishesSpeciesPairsFromAvailableMythicChoices(int grade, int partners, int available, string expected)
+            => Assert.That(BattleBoardInteractionPresentation.MergeHint((byte)grade, partners, available), Is.EqualTo(expected));
+
+        [Test]
+        public void DnaSelectionUsesTheLocalNameWithoutInternalCodes()
+        {
+            foreach (string type in new[] { "GIANT","BERSERK","SWIFT","TOXIC","GREEDY","OBESE","FROZEN","BLANK" })
+                Assert.That(BattleBoardInteractionPresentation.DnaCaption(type), Does.Match("^[가-힣]+ DNA$"));
+            Assert.That(BattleBoardInteractionPresentation.DnaCaption("OBESE"), Is.EqualTo("비만 DNA"));
+            Assert.That(BattleBoardInteractionPresentation.DnaCaption(null), Is.EqualTo("DNA 없음"));
+            Assert.That(BattleBoardInteractionPresentation.DnaCaption("NONE"), Is.EqualTo("DNA 없음"));
+        }
+
+        [Test]
         public void PendingDropIgnoresSameOrOtherUnitPressAndDoesNotQueueHeldInputAfterAcknowledgement()
         {
             GameObject unit=Unit(0),other=Unit(2);var drag=unit.GetComponent<FusionKidnapUnitDrag>();
@@ -235,6 +270,8 @@ namespace MyDefenseGame.Editor.Tests
                 }
                 Assert.That(hint.color.g,Is.EqualTo(1));Assert.That(pill.GetComponent<BattleHudGraphic>().Flat,Is.True);
                 Text gradeText=grade.GetComponentInChildren<Text>();
+                Assert.Greater(grade.anchoredPosition.y, outline.anchoredPosition.y + outline.sizeDelta.y * .5f,
+                    "The upper corner leaves room for resting puppets and active DNA.");
                 Vector2 originalSize=grade.sizeDelta;
                 grade.sizeDelta=new Vector2(22,12);
                 foreach(string value in new[]{"N","M","DNA"})

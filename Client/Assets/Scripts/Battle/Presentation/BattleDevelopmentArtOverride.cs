@@ -142,7 +142,7 @@ namespace MyDefense.Battle.Presentation
                 return bound;
             }
             bool animated = TryGetVisual(unit.specId, out BattleUnitVisual kind);
-            if (!animated && !BattleRosterArt.UsesFront(unit.specId))
+            if (!animated && !BattleRosterArt.UsesRoster(unit.specId))
             {
                 if (_views.Remove(unit, out BattleUnitArtView old) && old != null)
                 {
@@ -172,22 +172,22 @@ namespace MyDefense.Battle.Presentation
             if (_catalog == null) return null;
             if (!animated)
             {
-                if (!_views.TryGetValue(unit, out var front) || front == null || !front.enabled)
+                if (!_views.TryGetValue(unit, out var roster) || roster == null || !roster.enabled)
                 {
                     // Reuse the view released by a previous profile or development override.
-                    front = bound != null ? bound : unit.gameObject.AddComponent<BattleUnitArtView>();
-                    front.enabled = true;
-                    _views[unit] = front;
+                    roster = bound != null ? bound : unit.gameObject.AddComponent<BattleUnitArtView>();
+                    roster.enabled = true;
+                    _views[unit] = roster;
                 }
-                if (front.IsFrontOnly && front.BoundSpecId == unit.specId) return front;
-                if (front.ConfigureFront(_catalog, unit.specId)) return front;
-                front.ReleaseArtwork();
-                _error = "Missing roster art for Alien " + unit.specId;
+                if (roster.IsRoster && roster.BoundSpecId == unit.specId) return roster;
+                if (roster.ConfigureRoster(_catalog, unit.specId)) return roster;
+                roster.ReleaseArtwork();
+                _error = "Missing front, side or rear art for Alien " + unit.specId;
                 return null;
             }
             if (_views.TryGetValue(unit, out BattleUnitArtView current) && current != null && current.enabled)
             {
-                if ((current.IsFrontOnly || current.Visual != kind || current.BoundSpecId != unit.specId || current.DarkBold != _darkBold)
+                if ((current.IsRoster || current.Visual != kind || current.BoundSpecId != unit.specId || current.DarkBold != _darkBold)
                     && !current.Configure(_catalog, kind, _darkBold))
                 { _error = "Artwork unavailable for merged unit: " + kind; return null; }
                 return current;
@@ -209,7 +209,7 @@ namespace MyDefense.Battle.Presentation
         {
             if (projectile == null || FusionKidnapBoardView.Active == null) return;
             if (projectile.AttackerAlienSpecId > 0 && !TryGetVisual(projectile.AttackerAlienSpecId, out _)
-                && !BattleRosterArt.UsesFront(projectile.AttackerAlienSpecId)) return;
+                && !BattleRosterArt.UsesRoster(projectile.AttackerAlienSpecId)) return;
             if (projectile.gameObject.scene != gameObject.scene) return;
             if (!TryObserveSpawn(projectile) && !_pendingProjectiles.Contains(projectile))
                 _pendingProjectiles.Add(projectile);
@@ -234,13 +234,13 @@ namespace MyDefense.Battle.Presentation
             // The first real shot can precede the periodic board scan.
             var data = unit.GetComponent<UnitData>();
             if (data == null || (projectile.AttackerAlienSpecId > 0 && projectile.AttackerAlienSpecId != data.specId)
-                || (!TryGetVisual(data.specId, out _) && !BattleRosterArt.UsesFront(data.specId))) return true;
+                || (!TryGetVisual(data.specId, out _) && !BattleRosterArt.UsesRoster(data.specId))) return true;
             BattleUnitArtView art = EnsureView(data);
             if (art == null || !art.enabled) return false;
             if (art.Profile != null) return true; // Registered projectile presentation belongs to the board.
-            if (art.IsFrontOnly)
+            if (art.IsRoster && !BattleRosterProjectileStyle.For(projectile.AttackerAlienSpecId, projectile.IsUnitSpecial).Active)
             {
-                art.PlayFrontAttack(projectile);
+                art.PlayRosterAttack(projectile);
                 return true;
             }
             BattleUnitArtShot shot = art.CaptureShot(projectile);
@@ -248,7 +248,7 @@ namespace MyDefense.Battle.Presentation
                 ?? projectile.gameObject.AddComponent<BattlePaintedProjectileView>();
             painted.Configure(projectile, art, shot);
             _shots[projectile.RuntimeProjectileId] = new ShotArt
-                { artwork = shot, source = art, attackerId = projectile.AttackerServerId };
+                { artwork = shot, source = art, attackerId = projectile.AttackerServerId, roster = art.IsRoster };
             ObservedShots++;
             return true;
         }
@@ -262,12 +262,13 @@ namespace MyDefense.Battle.Presentation
             if (!_shots.TryGetValue(projectileId, out ShotArt shot))
             {
                 if (_board != null && _board.HasRegisteredShot(projectileId)) return;
-                if (BattleRosterArt.UsesFront(species) && !TryGetVisual(species, out _)) return;
+                bool dedicated = TryGetVisual(species, out BattleUnitVisual kind);
+                bool roster = !dedicated && BattleRosterArt.UsesRoster(species);
+                if (roster && !BattleRosterProjectileStyle.For(species, special).Active) return;
                 // A short-lived shot may never spawn on this peer. Its authority stamp can identify
                 // the impact without binding to a slot that has since been emptied or swapped.
                 if (!FusionKidnapBoardView.TryDecodeUnitServerId(attackerId, out _, out _)
-                    || species <= 0 || !TryGetVisual(species, out BattleUnitVisual kind)
-                    || _catalog?.Effects(kind)?.HasValidBounds != true)
+                    || species <= 0 || (!roster && (!dedicated || _catalog?.Effects(kind)?.HasValidBounds != true)))
                 {
                     SkippedUnstampedImpacts++;
                     return;
@@ -277,6 +278,7 @@ namespace MyDefense.Battle.Presentation
                     artwork = new BattleUnitArtShot(_catalog, kind, _darkBold, species, default, default,
                         0, 0, isSpecial: special, projectileId: projectileId),
                     attackerId = attackerId,
+                    roster = roster,
                     impactOnly = true
                 };
                 // Keep this entry for the same lifetime as a captured shot. A late projection of
@@ -289,9 +291,22 @@ namespace MyDefense.Battle.Presentation
                 SkippedUnstampedImpacts++;
                 return;
             }
-            shot.artwork.PlayImpact(position, shot.source, removed);
+            if (shot.roster)
+            {
+                // A replicated hit may outlive its source unit or arrive before the flight.
+                // Always use the launch identity and the spawner's projected contact point.
+                if (shot.presented) return;
+                shot.presented = true;
+                var style = BattleRosterProjectileStyle.For(shot.artwork.AlienSpecId, shot.artwork.IsSpecial);
+                style.Flash(shot.artwork.Catalog, true, position, position - shot.artwork.LaunchFoot);
+                if (!removed) shot.artwork.Observe(shot.source, position);
+                shot.artwork.EndFlight(shot.source);
+                // Keep the launch stamp until expiry so late deliveries cannot paint the same hit twice.
+                shot.source = null;
+            }
+            else shot.artwork.PlayImpact(position, shot.source, removed);
             if (shot.impactOnly) ImpactOnlyCount++;
-            else _shots.Remove(projectileId);
+            else if (!shot.roster) _shots.Remove(projectileId);
             ObservedImpacts++;
         }
 
@@ -403,6 +418,8 @@ namespace MyDefense.Battle.Presentation
             public BattleUnitArtView source;
             public long attackerId;
             public bool impactOnly;
+            public bool roster;
+            public bool presented;
         }
         private void OnDisable()
         {

@@ -86,10 +86,20 @@ namespace MyDefense.Battle
         {
             candidates = null;
             if (pool == null || pool.Length < 3) return false;
-            long[] available = pool.Where(id => previousCandidates == null || !previousCandidates.Contains(id)).ToArray();
+            long[] available = pool.Where(id => id > 0 && (previousCandidates == null || !previousCandidates.Contains(id)))
+                .Distinct().ToArray();
             if (available.Length < 3) return false;
-            int start = (int)(seed % (ulong)available.Length);
-            candidates = new[] { available[start], available[(start + 1) % available.Length], available[(start + 2) % available.Length] };
+
+            // Partial Fisher-Yates on a private copy. Sorted IDs must not restrict which
+            // three species can appear together, or which is first on timeout.
+            var random = new System.Random(unchecked((int)(seed ^ (seed >> 32))));
+            candidates = new long[3];
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                int pick = random.Next(i, available.Length);
+                candidates[i] = available[pick];
+                available[pick] = available[i];
+            }
             return true;
         }
 

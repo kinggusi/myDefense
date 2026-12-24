@@ -48,8 +48,19 @@ public sealed class BattleWindowProbe : MonoBehaviour
         probe.session = room;
         probe.role = peer;
         probe.stem = Path.Combine(Path.GetDirectoryName(log), peer + "-window");
+#if QA_OPENING_RUN
+        string mode = Value("-qaOpeningRun=");
+        if (!room.StartsWith("P1VAL-NEPTUNE-W001-", StringComparison.Ordinal) || (mode != "Normal" && mode != "Growth"))
+        {
+            Debug.LogError("[WindowProbe] Expected NEPTUNE W001 and an explicit opening strategy.");
+            Application.Quit(7);
+            return;
+        }
+        probe.scenario = new OpeningWaveScenario(probe.stem, room, peer, mode);
+#else
         if (Array.IndexOf(args, "-qaWindowRun") >= 0 && room.StartsWith("P1VAL-NEPTUNE-W079-", StringComparison.Ordinal))
             probe.scenario = new W079WindowScenario(probe.stem, room, peer, Array.IndexOf(args, "-qaWindowCapture") >= 0);
+#endif
         try
         {
             probe.recordTiming = Array.IndexOf(args, "-qaWindowTiming") >= 0;
@@ -64,7 +75,11 @@ public sealed class BattleWindowProbe : MonoBehaviour
         catch (Exception error) { probe.Fail(error); }
     }
 
+#if QA_OPENING_RUN
+    private OpeningWaveScenario scenario;
+#else
     private W079WindowScenario scenario;
+#endif
 
     private void LateUpdate()
     {

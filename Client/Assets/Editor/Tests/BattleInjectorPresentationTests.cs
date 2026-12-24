@@ -165,6 +165,48 @@ namespace MyDefense.Battle.Editor.Tests
         }
 
         [Test]
+        public void ActiveDnaOrbitFollowsThePaintedFootAndClearsWhenSealed()
+        {
+            var unit = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            try
+            {
+                unit.transform.localScale = Vector3.one * .55f;
+                var data = unit.AddComponent<UnitData>();
+                data.specId = 22;
+                var art = unit.AddComponent<BattleUnitArtView>();
+                var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+                Assert.That(art.ConfigureRoster(catalog, data.specId), Is.True);
+                var restore = typeof(FusionKidnapBoardView).GetMethod("ApplyInitialActiveMutationVisual",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                FusionKidnapBoardView.ApplyMutationState(data, 3, "GIANT");
+                restore.Invoke(null, new object[] { unit });
+                var aura = unit.GetComponent<MutationAuraView>();
+                var root = unit.transform.Find("MutationAura");
+                var visible = root.GetComponentsInChildren<Renderer>();
+                Assert.That(visible, Has.Length.EqualTo(1));
+                var ink = visible[0].sharedMaterial;
+                Assert.That(ink.shader.name, Is.EqualTo("MyDefense/Battle/DNA orbit"));
+                Assert.That(ink.GetColor("_Tint").r, Is.EqualTo(1f).Within(.01f));
+                Assert.That(unit.GetComponent<MeshRenderer>().enabled, Is.False);
+                unit.transform.position = new Vector3(2f, .8f, 1f);
+                typeof(MutationAuraView).GetMethod("Update", InstanceMember).Invoke(aura, null);
+                Assert.That(Vector3.Distance(root.position, art.Foot), Is.LessThan(.001f));
+                FusionKidnapBoardView.ApplyMutationState(data, 3, "SWIFT");
+                restore.Invoke(null, new object[] { unit });
+                Assert.That(root.GetComponentsInChildren<Renderer>(), Has.Length.EqualTo(1));
+                Assert.That(root.GetComponentInChildren<Renderer>().sharedMaterial, Is.SameAs(ink));
+                Assert.That(ink.GetColor("_Tint").b, Is.GreaterThan(.9f));
+                foreach (byte state in new byte[] { 4, 2, 0 })
+                {
+                    FusionKidnapBoardView.ApplyMutationState(data, state, "TOXIC");
+                    restore.Invoke(null, new object[] { unit });
+                    Assert.That(root.gameObject.activeSelf, Is.False);
+                }
+            }
+            finally { Object.DestroyImmediate(unit); }
+        }
+
+        [Test]
         public void RestoringTheSameMutationKeepsItsFootprintAndDoesNotReplayTransfer()
         {
             var unit = new GameObject("reconnected unit");

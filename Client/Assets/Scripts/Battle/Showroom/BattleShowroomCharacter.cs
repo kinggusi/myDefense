@@ -17,6 +17,7 @@ namespace MyDefense.Battle.Showroom
         private static readonly string[] MutationStates = { "Pending DNA", "Active", "Sealed" };
         private static readonly string[] PreviewChoices = { "Canonical", "Diad", "Mecharon", "Puppeteer 1", "Puppeteer 2" };
         private static readonly string[] Facings = { "Front", "Side", "Rear" };
+        private static readonly string[] RosterFacings = { "Front", "Left", "Right", "Rear" };
         private static readonly string[] Looks = { "Original", "Dark + Bold" };
         private static readonly string[] Modes = { "Single", "Board placement" };
         private static readonly string[] PlacementChoices = { "Diad", "Mecharon", "Puppeteer 1", "Puppeteer 2" };
@@ -38,6 +39,8 @@ namespace MyDefense.Battle.Showroom
             public float zoom = 1f;
             public float rotation;
             public bool battleAngle;
+            public int rosterFacing;
+            public bool rosterLoop;
             public BattleShowroomConcept concept;
             public bool conceptLoop;
             public bool conceptAutomatic = true;
@@ -62,7 +65,9 @@ namespace MyDefense.Battle.Showroom
         private string _alienLoadError;
         private string _status;
         private Transform _preview;
-        private Sprite _frontSprite;
+        private BattleUnitArtView _original;
+        private BattleUnitArtView _altered;
+        private float _nextAttack;
         private MutationAuraView _mutationAura;
 
         protected override string Title => "Battle Showroom | Character";
@@ -71,9 +76,8 @@ namespace MyDefense.Battle.Showroom
         private void Start()
         {
             CanonicalBattleAlienIdProvider.TryCreate(out _alienIds, out _alienLoadError);
-            _profiles = UnitPresentationRegistry.Load();
-            _artCatalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
             _settings = BattleShowroomPreferences.Load<Settings>(PreferenceId);
+            if (_settings.rosterFacing == 0) _settings.rosterFacing = FacingIndex(_settings.rotation);
             _settings.concept = (BattleShowroomConcept)Mathf.Clamp((int)_settings.concept, 0, PreviewChoices.Length - 1);
             if (_settings.conceptElevation < 50f)
                 _settings.conceptElevation = 60f;
@@ -141,8 +145,36 @@ namespace MyDefense.Battle.Showroom
             if (input != _settings.alienId) SelectAlien(input);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("< Prev")) StepRoster(-1);
+            if (GUILayout.Button("Load")) ApplyPreview();
             if (GUILayout.Button("Next >")) StepRoster(1);
             GUILayout.EndHorizontal();
+            if (_original != null)
+            {
+                GUILayout.Label($"#{_original.BoundSpecId} · {BattleRosterArt.Label(_original.BoundSpecId) ?? _original.Profile?.presentationKey}");
+                int facing = GUILayout.SelectionGrid(_settings.rosterFacing, RosterFacings, controlWidth < 210f ? 2 : 4);
+                if (facing != _settings.rosterFacing)
+                {
+                    _settings.rosterFacing = facing;
+                    _settings.rotation = facing switch { 1 => -90f, 2 => 90f, 3 => 180f, _ => 0f };
+                    PoseRoster(_settings.rosterLoop);
+                }
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Idle"))
+                {
+                    _settings.rosterLoop = false;
+                    PoseRoster(false);
+                }
+                if (GUILayout.Button("Attack")) PoseRoster(true);
+                GUILayout.EndHorizontal();
+                bool loop = GUILayout.Toggle(_settings.rosterLoop, "Loop attack motion");
+                if (loop != _settings.rosterLoop)
+                {
+                    _settings.rosterLoop = loop;
+                    PoseRoster(loop);
+                }
+            }
+            else if (!string.IsNullOrEmpty(_status))
+                GUILayout.Label(_status, GUI.skin.box);
             GUILayout.Label("Preview grade");
             _settings.grade = GUILayout.SelectionGrid(_settings.grade, Grades, 3);
             GUILayout.Label("Preview level");
@@ -166,6 +198,11 @@ namespace MyDefense.Battle.Showroom
             if (zoom != _settings.zoom || rotation != _settings.rotation || battleAngle != _settings.battleAngle)
             {
                 _settings.zoom = zoom;
+                if (rotation != _settings.rotation && _settings.rosterFacing != FacingIndex(rotation))
+                {
+                    _settings.rosterFacing = FacingIndex(rotation);
+                    PoseRoster(_settings.rosterLoop);
+                }
                 _settings.rotation = rotation;
                 _settings.battleAngle = battleAngle;
                 UpdateCamera();
@@ -176,9 +213,16 @@ namespace MyDefense.Battle.Showroom
                 _mutationAura.Apply(_mutationAura.ActiveMutationType);
 
             GUILayout.Space(12);
-            GUILayout.Label(_status ?? string.Empty, GUI.skin.box);
+            if (_original != null) GUILayout.Label(_status ?? string.Empty, GUI.skin.box);
             GUILayout.Label("ID selects the official grade. A different preview grade uses the common mesh.");
-            GUILayout.Label("Roster stills show the front pose. Select a concept for its directional clips.");
+            GUILayout.Label("Body motion only. Use the Battle lab for live projectiles and hits.");
+        }
+
+        // The slider and the direction buttons drive the same pose, including during attack loops.
+        private static int FacingIndex(float degrees)
+        {
+            float angle = Mathf.Abs(degrees);
+            return angle < 45f ? 0 : angle >= 135f ? 3 : degrees < 0f ? 1 : 2;
         }
 
         private void StepRoster(int direction)
@@ -467,21 +511,46 @@ namespace MyDefense.Battle.Showroom
 
         private void ClearCanonicalPreview()
         {
-            if (_frontSprite != null) Destroy(_frontSprite);
-            _frontSprite = null;
+            // EditMode previews can be replaced before Unity runs OnDestroy on their children.
+            // Each view acquired its own reference, even when both display the same frame.
+            if (_original != null) _original.ReleaseArtwork();
+            if (_altered != null) _altered.ReleaseArtwork();
+            _original = _altered = null;
+            _mutationAura = null;
             if (_preview != null)
             {
                 _preview.gameObject.SetActive(false);
-                Destroy(_preview.gameObject);
+                BattleSpriteGeometry.Release(_preview.gameObject);
                 _preview = null;
-                _mutationAura = null;
             }
+        }
+
+        private void PoseRoster(bool fire)
+        {
+            if (_original == null || _altered == null) return;
+            var facing = _settings.rosterFacing switch
+            {
+                0 => BattleArtFacing.Front,
+                3 => BattleArtFacing.Rear,
+                _ => BattleArtFacing.Side
+            };
+            bool mirror = _settings.rosterFacing == 1;
+            _original.InspectDirection(facing, mirror, fire);
+            _altered.InspectDirection(facing, mirror, fire);
+            _nextAttack = Time.time + 1f;
+        }
+
+        private void Update()
+        {
+            if (_original != null && _settings.rosterLoop && Time.time >= _nextAttack)
+                PoseRoster(true);
         }
 
         private bool ApplyPreview()
         {
             ClearCanonicalPreview();
 
+            _settings.rosterFacing = Mathf.Clamp(_settings.rosterFacing, 0, RosterFacings.Length - 1);
             _settings.grade = Mathf.Clamp(_settings.grade, 0, Grades.Length - 1);
             _settings.mutation = Mathf.Clamp(_settings.mutation, 0, DevelopmentMythicFixtureRules.Mutations.Count - 1);
             _settings.mutationState = Mathf.Clamp(_settings.mutationState, 0, MutationStates.Length - 1);
@@ -499,32 +568,40 @@ namespace MyDefense.Battle.Showroom
             bool active = _settings.mutationState == 1 && mutation != DevelopmentMythicFixtureRules.NoneMutation;
             if (_previewCamera == null)
                 return Fail("The preview camera is missing.");
-            if (Grades[_settings.grade] == officialGrade && BattleRosterArt.UsesFront(id)
-                && !_profiles.TryGet(id, officialGrade, out _))
-            {
-                _frontSprite = BattleRosterArt.CreatePreview(id);
-                if (_frontSprite == null)
-                    return Fail($"Alien {id} has no roster sprite.");
-            }
+            try { _profiles ??= UnitPresentationRegistry.Load(); }
+            catch (ArgumentException ex) { return Fail(ex.Message); }
+            if (_artCatalog == null)
+                _artCatalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+            bool gradeOverride = Grades[_settings.grade] != officialGrade;
+            if (gradeOverride && (_commonBattleMesh == null || _commonBattleRenderer == null))
+                return Fail("The common mesh for the selected preview grade is missing.");
 
             _preview = new GameObject("Appearance Comparison").transform;
             _preview.SetParent(transform, false);
             _preview.localPosition = new Vector3(3f, 0f, 0f);
-            var original = CreateView("Original", -1.15f, id, officialGrade);
-            GameObject altered = CreateView("Mutation", 1.15f, id, officialGrade);
+            float spacing = gradeOverride ? 1.15f : .88f;
+            var original = CreateView("Original", -spacing, id, officialGrade);
+            var altered = CreateView("Mutation", spacing, id, officialGrade);
+            _original = original.GetComponent<BattleUnitArtView>();
+            _altered = altered.GetComponent<BattleUnitArtView>();
+            if (!gradeOverride && (_original == null || !_original.IsArtworkActive ||
+                _altered == null || !_altered.IsArtworkActive))
+            {
+                ClearCanonicalPreview();
+                return Fail($"Alien {id} is missing its profile or front, side or rear artwork.");
+            }
             if (active)
             {
                 _mutationAura = altered.AddComponent<MutationAuraView>();
                 _mutationAura.Apply(mutation);
             }
-            var art = original.GetComponent<BattleUnitArtView>();
-            string source = art == null ? "Common Battle mesh" : art.Profile != null
-                ? $"Profile: {art.Profile.presentationKey} ({(art.Profile.useInBattle ? "Battle" : "Preview only")})"
-                : $"Built-in: {art.Visual}";
+            string source = gradeOverride ? "Common Battle mesh (preview grade override)"
+                : _original.Profile != null ? $"Profile: {_original.Profile.presentationKey} ({(_original.Profile.useInBattle ? "Battle" : "Preview only")})"
+                : _original.IsRoster ? "Battle roster" : $"Built-in: {_original.Visual}";
             _status = $"Left: Original. Right: {MutationStates[_settings.mutationState]} {mutation}.\n"
-                + $"Alien {id} | {Grades[_settings.grade]} | Level {level}\n"
-                + (_frontSprite != null ? $"{BattleRosterArt.Label(id)} · Front sprite" : source);
+                + $"Alien {id} | {Grades[_settings.grade]} | Level {level}\n{source}";
             UpdateCamera();
+            PoseRoster(_settings.rosterLoop);
             return true;
         }
 
@@ -542,14 +619,14 @@ namespace MyDefense.Battle.Showroom
             var data = item.GetComponent<UnitData>();
             data.specId = id;
             data.grade = Grades[_settings.grade];
-            if (_frontSprite != null)
+            if (data.grade == officialGrade)
             {
-                var front = new GameObject("Roster front", typeof(SpriteRenderer));
-                front.transform.SetParent(item.transform, false);
-                front.GetComponent<SpriteRenderer>().sprite = _frontSprite;
+                if (BattleRosterArt.UsesRoster(id) && !_profiles.TryGet(id, officialGrade, out _))
+                    item.AddComponent<BattleUnitArtView>().ConfigureRoster(_artCatalog, id);
+                else
+                    TryPreviewArt(data, officialGrade, _profiles, _artCatalog);
                 return item;
             }
-            if (TryPreviewArt(data, officialGrade, _profiles, _artCatalog)) return item;
             var model = new GameObject("Common Battle mesh", typeof(MeshFilter), typeof(MeshRenderer));
             model.transform.SetParent(item.transform, false);
             model.transform.localScale = _commonBattleMesh.transform.localScale * 0.8f;
@@ -577,18 +654,15 @@ namespace MyDefense.Battle.Showroom
                 return;
 
             Quaternion rotation = _settings.battleAngle ? _battleCameraRotation : Quaternion.Euler(27f, 0f, 0f);
-            foreach (Transform item in _preview)
+            if (_original != null && _altered != null)
             {
-                if (_frontSprite == null)
-                {
+                _original.SetInspectionRotation(rotation);
+                _altered.SetInspectionRotation(rotation);
+            }
+            else
+            {
+                foreach (Transform item in _preview)
                     item.localRotation = Quaternion.Euler(0f, _settings.rotation, 0f);
-                    if (item.TryGetComponent<BattleUnitArtView>(out var art))
-                        art.SetShowroomFacing(_settings.rotation);
-                    continue;
-                }
-                Transform model = item.Find("Roster front");
-                model.rotation = rotation * Quaternion.Euler(0f, 0f, _settings.rotation);
-                model.localPosition = model.localRotation * Vector3.down * .75f;
             }
             _previewCamera.transform.SetPositionAndRotation(
                 _preview.position - rotation * Vector3.forward * 10f, rotation);
@@ -612,18 +686,14 @@ namespace MyDefense.Battle.Showroom
                 return;
             }
             float aspect = area.width * Screen.width / Mathf.Max(1, Screen.height);
-            _previewCamera.orthographicSize = Mathf.Max(1.8f, 1.7f / Mathf.Max(0.15f, aspect)) / _settings.zoom;
-        }
-
-        private void OnDestroy()
-        {
-            if (_frontSprite != null) Destroy(_frontSprite);
+            _previewCamera.orthographicSize = Mathf.Max(1.35f, 1.72f / Mathf.Max(0.15f, aspect)) / _settings.zoom;
         }
 
         protected override void ReturnToHub()
         {
             if (_settings != null)
                 BattleShowroomPreferences.Save(PreferenceId, _settings);
+            ClearCanonicalPreview();
             base.ReturnToHub();
         }
 

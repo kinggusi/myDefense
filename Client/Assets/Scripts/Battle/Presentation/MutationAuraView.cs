@@ -1,285 +1,156 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MyDefense.Battle.Presentation
 {
-    /// <summary>
-    /// Procedural Battle-owned presentation for the eight Mutation families.
-    /// The hierarchy is built once and profiles are toggled without allocating
-    /// materials or colliders when Mutation state changes.
-    /// </summary>
+    /// <summary>One camera-facing orbit at the painted foot. Only active DNA owns a visible pass.</summary>
     public sealed class MutationAuraView : MonoBehaviour
     {
-        private const string AuraRootName = "MutationAura";
-        private const string ProfilePrefix = "Profile_";
-
+        private const string ShaderPath = "Battle/Presentation/Mutation/DnaOrbit";
+        private static readonly int Phase = Shader.PropertyToID("_Phase");
+        private readonly Transform[] _groups = new Transform[Profiles.Length];
         private Transform _auraRoot;
-        private MutationVisualProfile _activeProfile;
-        private string _activeMutationType = "NONE";
-        private float _elapsed;
+        private BattleUnitArtView _art;
+        private Material _ink;
+        private Mesh _plane;
+        private float _elapsed, _rate;
 
-        public string ActiveMutationType => _activeMutationType;
+        public string ActiveMutationType { get; private set; } = "NONE";
 
         public void Apply(string mutationType)
         {
-            string normalized = Normalize(mutationType);
-            EnsureHierarchy();
-
-            bool supported = TryGetProfile(normalized, out MutationVisualProfile profile);
-            _activeMutationType = supported ? normalized : "NONE";
-            _activeProfile = supported ? profile : default;
-            _elapsed = 0f;
-
-            for (int index = 0; index < Profiles.Length; index++)
+            var profile = Resolve(mutationType);
+            bool active = profile.Type != null;
+            ActiveMutationType = profile.Type ?? "NONE";
+            if (_art == null) TryGetComponent(out _art);
+            if (_art != null) _art.ApplyMutationAppearance(ActiveMutationType);
+            if (!active)
             {
-                Transform group = _auraRoot.Find(ProfilePrefix + Profiles[index].MutationType);
-                if (group != null)
-                    group.gameObject.SetActive(supported && Profiles[index].MutationType == normalized);
+                if (_auraRoot != null) _auraRoot.gameObject.SetActive(false);
+                return;
             }
 
-            _auraRoot.localPosition = new Vector3(0f, -0.42f, 0f);
-            _auraRoot.localRotation = Quaternion.identity;
-            _auraRoot.localScale = Vector3.one;
-            _auraRoot.gameObject.SetActive(supported);
+            if (_auraRoot == null && !CreateOrbit()) return;
+            _elapsed = 0f;
+            _rate = profile.Rate;
+            _ink.SetColor("_Tint", profile.Color);
+            _ink.SetFloat("_Facets", profile.Facets);
+            _ink.SetVector("_Size", new Vector4(profile.Width, profile.Height, 0f, 0f));
+            _ink.SetFloat(Phase, 0f);
+            for (int i = 0; i < Profiles.Length; i++)
+                _groups[i].gameObject.SetActive(Profiles[i].Type == profile.Type);
+            _auraRoot.gameObject.SetActive(isActiveAndEnabled);
+            Anchor();
+        }
+
+        private void OnEnable()
+        {
+            if (_auraRoot != null && ActiveMutationType != "NONE") _auraRoot.gameObject.SetActive(true);
+        }
+
+        private void OnDisable()
+        {
+            if (_auraRoot != null) _auraRoot.gameObject.SetActive(false);
         }
 
         private void Update()
         {
-            if (_auraRoot == null || !_auraRoot.gameObject.activeSelf || _activeProfile.MutationType == null)
-                return;
-
+            if (_auraRoot == null || !_auraRoot.gameObject.activeSelf) return;
             _elapsed += Time.deltaTime;
-            float bob = _activeProfile.BobAmplitude <= 0f
-                ? 0f
-                : Mathf.Sin(_elapsed * _activeProfile.BobSpeed) * _activeProfile.BobAmplitude;
-            _auraRoot.localPosition = new Vector3(0f, -0.42f + bob, 0f);
-            _auraRoot.localRotation = Quaternion.Euler(
-                _activeProfile.TiltDegrees,
-                _elapsed * _activeProfile.RotationSpeed,
-                0f);
+            _ink.SetFloat(Phase, _elapsed * _rate);
+            Anchor();
         }
 
-        private void EnsureHierarchy()
+        private void Anchor()
         {
-            if (_auraRoot == null)
+            // A restored slot can receive DNA before its body is bound. Both grids and
+            // the showroom use the body's ground socket, independent of the tile's Y scale.
+            if (_art == null) TryGetComponent(out _art);
+            _auraRoot.position = _art != null && _art.IsArtworkActive
+                ? _art.Foot : transform.position - Vector3.up * .735f;
+        }
+
+        private bool CreateOrbit()
+        {
+            Shader shader = Resources.Load<Shader>(ShaderPath);
+            if (shader == null)
             {
-                Transform existing = transform.Find(AuraRootName);
-                if (existing != null)
-                {
-                    _auraRoot = existing;
-                    DisableAndRemoveCollider(existing.gameObject);
-                    Renderer legacyRenderer = existing.GetComponent<Renderer>();
-                    if (legacyRenderer != null)
-                        legacyRenderer.enabled = false;
-                }
-                else
-                {
-                    GameObject root = new GameObject(AuraRootName);
-                    root.transform.SetParent(transform, false);
-                    _auraRoot = root.transform;
-                }
+                Debug.LogWarning("Missing Battle DNA orbit shader at " + ShaderPath, this);
+                return false;
             }
 
-            for (int index = 0; index < Profiles.Length; index++)
+            _ink = new Material(shader);
+            _plane = new Mesh
             {
-                MutationVisualProfile profile = Profiles[index];
-                string groupName = ProfilePrefix + profile.MutationType;
-                if (_auraRoot.Find(groupName) != null)
-                    continue;
-
-                GameObject group = new GameObject(groupName);
-                group.transform.SetParent(_auraRoot, false);
-                BuildProfileGeometry(group.transform, profile);
+                name = "DNA orbit plane",
+                vertices = new[] { new Vector3(-.5f,0,0), new Vector3(.5f,0,0), new Vector3(-.5f,1,0), new Vector3(.5f,1,0) },
+                uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one },
+                triangles = new[] { 0,2,1, 2,3,1 },
+                bounds = new Bounds(Vector3.zero, Vector3.one * 4f)
+            };
+            _auraRoot = new GameObject("MutationAura").transform;
+            _auraRoot.SetParent(transform, false);
+            for (int i = 0; i < Profiles.Length; i++)
+            {
+                var profile = Profiles[i];
+                var group = new GameObject("Profile_" + profile.Type);
                 group.SetActive(false);
+                group.transform.SetParent(_auraRoot, false);
+                _groups[i] = group.transform;
+                var orbit = new GameObject("Orbit", typeof(MeshFilter), typeof(MeshRenderer));
+                orbit.transform.SetParent(group.transform, false);
+                orbit.transform.localScale = new Vector3(profile.Width, profile.Height, 1f);
+                orbit.GetComponent<MeshFilter>().sharedMesh = _plane;
+                var renderer = orbit.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = _ink;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
             }
+            return true;
         }
 
-        private static void BuildProfileGeometry(Transform group, MutationVisualProfile profile)
+        private void OnDestroy()
         {
-            switch (profile.MutationType)
+            if (_auraRoot != null) BattleSpriteGeometry.Release(_auraRoot.gameObject);
+            BattleSpriteGeometry.Release(_plane);
+            BattleSpriteGeometry.Release(_ink);
+        }
+
+        public static string ResolveMarker(string mutationType) => Resolve(mutationType).Marker ?? string.Empty;
+        public static Color ResolveColor(string mutationType) => Resolve(mutationType).Color;
+
+        private static Profile Resolve(string type)
+        {
+            if (string.IsNullOrWhiteSpace(type)) return default;
+            type = type.Trim();
+            foreach (var profile in Profiles)
+                if (string.Equals(profile.Type, type, StringComparison.OrdinalIgnoreCase)) return profile;
+            return default;
+        }
+
+        private readonly struct Profile
+        {
+            public readonly string Type, Marker;
+            public readonly Color Color;
+            public readonly float Width, Height, Rate, Facets;
+            public Profile(string type, string marker, Color color, float width, float height, float rate, float facets)
             {
-                case "GIANT":
-                    CreateElement(group, "GiantHalo", PrimitiveType.Cylinder,
-                        Vector3.zero, new Vector3(0.92f, 0.025f, 0.92f), Vector3.zero, profile.PrimaryColor);
-                    CreateElement(group, "GiantCore", PrimitiveType.Sphere,
-                        new Vector3(0f, 0.08f, 0f), new Vector3(0.28f, 0.08f, 0.28f), Vector3.zero, profile.SecondaryColor);
-                    break;
-                case "BERSERK":
-                    for (int index = 0; index < 4; index++)
-                    {
-                        float angle = 45f + index * 90f;
-                        Vector3 position = Quaternion.Euler(0f, angle, 0f) * new Vector3(0f, 0f, 0.42f);
-                        CreateElement(group, "BerserkSpike" + index, PrimitiveType.Cube,
-                            position, new Vector3(0.09f, 0.035f, 0.42f), new Vector3(0f, angle, 0f),
-                            index % 2 == 0 ? profile.PrimaryColor : profile.SecondaryColor);
-                    }
-                    break;
-                case "SWIFT":
-                    for (int index = 0; index < 3; index++)
-                    {
-                        CreateElement(group, "SwiftWing" + index, PrimitiveType.Cube,
-                            new Vector3(-0.32f + index * 0.32f, 0.02f * index, 0f),
-                            new Vector3(0.26f, 0.018f, 0.62f - index * 0.12f),
-                            new Vector3(0f, -24f, 0f),
-                            index == 1 ? profile.SecondaryColor : profile.PrimaryColor);
-                    }
-                    break;
-                case "TOXIC":
-                    CreateElement(group, "ToxicPool", PrimitiveType.Cylinder,
-                        Vector3.zero, new Vector3(0.64f, 0.018f, 0.64f), Vector3.zero, profile.PrimaryColor);
-                    for (int index = 0; index < 3; index++)
-                    {
-                        CreateElement(group, "ToxicBubble" + index, PrimitiveType.Sphere,
-                            new Vector3(-0.3f + index * 0.3f, 0.08f + index * 0.025f, index % 2 == 0 ? 0.16f : -0.12f),
-                            Vector3.one * (0.09f + index * 0.025f), Vector3.zero, profile.SecondaryColor);
-                    }
-                    break;
-                case "GREEDY":
-                    for (int index = 0; index < 3; index++)
-                    {
-                        float angle = index * 120f;
-                        Vector3 position = Quaternion.Euler(0f, angle, 0f) * new Vector3(0f, 0.12f, 0.42f);
-                        CreateElement(group, "GreedyCoin" + index, PrimitiveType.Cylinder,
-                            position, new Vector3(0.16f, 0.025f, 0.16f), new Vector3(90f, angle, 0f),
-                            index == 0 ? profile.SecondaryColor : profile.PrimaryColor);
-                    }
-                    break;
-                case "OBESE":
-                    CreateElement(group, "ObeseShell", PrimitiveType.Sphere,
-                        new Vector3(0f, 0.05f, 0f), new Vector3(0.72f, 0.16f, 0.72f), Vector3.zero, profile.PrimaryColor);
-                    CreateElement(group, "ObeseBelt", PrimitiveType.Cylinder,
-                        Vector3.zero, new Vector3(0.82f, 0.025f, 0.82f), Vector3.zero, profile.SecondaryColor);
-                    break;
-                case "FROZEN":
-                    for (int index = 0; index < 3; index++)
-                    {
-                        float angle = index * 120f;
-                        Vector3 position = Quaternion.Euler(0f, angle, 0f) * new Vector3(0f, 0.08f, 0.34f);
-                        CreateElement(group, "FrozenCrystal" + index, PrimitiveType.Cube,
-                            position, new Vector3(0.16f, 0.22f + index * 0.04f, 0.16f),
-                            new Vector3(35f, angle, 45f), index == 1 ? profile.SecondaryColor : profile.PrimaryColor);
-                    }
-                    break;
-                case "BLANK":
-                    CreateElement(group, "BlankPlate", PrimitiveType.Cylinder,
-                        Vector3.zero, new Vector3(0.58f, 0.012f, 0.58f), Vector3.zero, profile.PrimaryColor);
-                    CreateElement(group, "BlankBar", PrimitiveType.Cube,
-                        new Vector3(0f, 0.04f, 0f), new Vector3(0.42f, 0.025f, 0.08f), Vector3.zero, profile.SecondaryColor);
-                    break;
+                Type = type; Marker = marker; Color = color;
+                Width = width; Height = height; Rate = rate; Facets = facets;
             }
         }
 
-        private static void CreateElement(
-            Transform parent,
-            string name,
-            PrimitiveType primitiveType,
-            Vector3 localPosition,
-            Vector3 localScale,
-            Vector3 localEulerAngles,
-            Color color)
+        private static readonly Profile[] Profiles =
         {
-            GameObject element = GameObject.CreatePrimitive(primitiveType);
-            element.name = name;
-            element.transform.SetParent(parent, false);
-            element.transform.localPosition = localPosition;
-            element.transform.localScale = localScale;
-            element.transform.localEulerAngles = localEulerAngles;
-            DisableAndRemoveCollider(element);
-
-            Renderer renderer = element.GetComponent<Renderer>();
-            if (renderer == null)
-                return;
-            var properties = new MaterialPropertyBlock();
-            renderer.GetPropertyBlock(properties);
-            properties.SetColor("_Color", color);
-            properties.SetColor("_BaseColor", color);
-            renderer.SetPropertyBlock(properties);
-        }
-
-        private static void DisableAndRemoveCollider(GameObject target)
-        {
-            Collider collider = target == null ? null : target.GetComponent<Collider>();
-            if (collider == null)
-                return;
-            collider.enabled = false;
-            if (Application.isPlaying)
-                Destroy(collider);
-            else
-                DestroyImmediate(collider);
-        }
-
-        public static string ResolveMarker(string mutationType)
-        {
-            return TryGetProfile(Normalize(mutationType), out MutationVisualProfile profile)
-                ? profile.Marker
-                : string.Empty;
-        }
-
-        public static Color ResolveColor(string mutationType)
-        {
-            return TryGetProfile(Normalize(mutationType), out MutationVisualProfile profile)
-                ? profile.PrimaryColor
-                : Color.clear;
-        }
-
-        private static string Normalize(string mutationType)
-            => string.IsNullOrWhiteSpace(mutationType) ? "NONE" : mutationType.Trim().ToUpperInvariant();
-
-        private static bool TryGetProfile(string mutationType, out MutationVisualProfile profile)
-        {
-            for (int index = 0; index < Profiles.Length; index++)
-            {
-                if (!string.Equals(Profiles[index].MutationType, mutationType, StringComparison.Ordinal))
-                    continue;
-                profile = Profiles[index];
-                return true;
-            }
-            profile = default;
-            return false;
-        }
-
-        private readonly struct MutationVisualProfile
-        {
-            public readonly string MutationType;
-            public readonly string Marker;
-            public readonly Color PrimaryColor;
-            public readonly Color SecondaryColor;
-            public readonly float RotationSpeed;
-            public readonly float BobAmplitude;
-            public readonly float BobSpeed;
-            public readonly float TiltDegrees;
-
-            public MutationVisualProfile(
-                string mutationType,
-                string marker,
-                Color primaryColor,
-                Color secondaryColor,
-                float rotationSpeed,
-                float bobAmplitude,
-                float bobSpeed,
-                float tiltDegrees = 0f)
-            {
-                MutationType = mutationType;
-                Marker = marker;
-                PrimaryColor = primaryColor;
-                SecondaryColor = secondaryColor;
-                RotationSpeed = rotationSpeed;
-                BobAmplitude = bobAmplitude;
-                BobSpeed = bobSpeed;
-                TiltDegrees = tiltDegrees;
-            }
-        }
-
-        private static readonly MutationVisualProfile[] Profiles =
-        {
-            new("GIANT", "GIA", new Color(1f, 0.35f, 0.15f), new Color(1f, 0.72f, 0.18f), 22f, 0.01f, 1.2f),
-            new("BERSERK", "BER", new Color(0.75f, 0.05f, 0.05f), new Color(1f, 0.28f, 0.12f), 135f, 0.02f, 7f, 4f),
-            new("SWIFT", "SWI", new Color(0.1f, 0.85f, 1f), new Color(0.65f, 1f, 1f), 260f, 0.035f, 9f, -8f),
-            new("TOXIC", "TOX", new Color(0.25f, 1f, 0.2f), new Color(0.75f, 1f, 0.12f), 34f, 0.075f, 2.4f, 2f),
-            new("GREEDY", "GRE", new Color(1f, 0.8f, 0.05f), new Color(1f, 1f, 0.45f), 175f, 0.04f, 4f, 7f),
-            new("OBESE", "OBE", new Color(0.8f, 0.25f, 0.95f), new Color(1f, 0.55f, 0.9f), -28f, 0.018f, 1.4f),
-            new("FROZEN", "FRO", new Color(0.35f, 0.6f, 1f), new Color(0.75f, 0.95f, 1f), 12f, 0.008f, 1f, 12f),
-            new("BLANK", "BLK", new Color(0.55f, 0.55f, 0.55f), new Color(0.25f, 0.25f, 0.25f), 0f, 0f, 0f)
+            new("GIANT",   "GIA", new Color(1f, .35f, .15f), 1.16f, .74f, .88f, 3),
+            new("BERSERK", "BER", new Color(.75f, .05f, .05f), 1.10f, .91f, 1.70f, 5),
+            new("SWIFT",   "SWI", new Color(.1f, .85f, 1f), 1.09f, .83f, 2.05f, 2),
+            new("TOXIC",   "TOX", new Color(.25f, 1f, .2f), 1.12f, .79f, 1.15f, 4),
+            new("GREEDY",  "GRE", new Color(1f, .8f, .05f), 1.08f, .82f, 1.30f, 6),
+            new("OBESE",   "OBE", new Color(.8f, .25f, .95f), 1.16f, .69f, -.78f, 2),
+            new("FROZEN",  "FRO", new Color(.35f, .6f, 1f), 1.10f, .87f, .72f, 6),
+            new("BLANK",   "BLK", new Color(.55f, .55f, .55f), 1.02f, .63f, 0f, 1)
         };
     }
 }
