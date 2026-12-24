@@ -382,6 +382,34 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
+        public void OwnedMythicsCanFormAllTriplesWithoutRepeatsOrChangingThePool()
+        {
+            var method = typeof(BattleMergeResultResolver).GetMethod("TryPickMythics", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            long[] Draw(ulong seed, long[] ids, long[] previous = null)
+            {
+                object[] args = { seed, ids, previous, null };
+                return (bool)method.Invoke(null, args) ? (long[])args[3] : null;
+            }
+
+            long[] owned = { 29, 30, 31, 32, 33, 34 };
+            var combinations = new HashSet<string>();
+            for (ulong seed = 0; seed < 512; seed++)
+            {
+                var picked = Draw(seed, owned);
+                Assert.That(picked.Distinct().Count(), Is.EqualTo(3));
+                Assert.That(picked, Is.SubsetOf(owned));
+                combinations.Add(string.Join(",", picked.OrderBy(id => id)));
+            }
+            Assert.That(combinations.Count, Is.EqualTo(20));
+            Assert.That(owned, Is.EqualTo(new long[] { 29, 30, 31, 32, 33, 34 }));
+            var first = Draw(82, owned);
+            Assert.That(Draw(82, owned), Is.EqualTo(first));
+            Assert.That(Draw(83, owned, first), Is.EquivalentTo(owned.Except(first)));
+            Assert.That(Draw(84, new long[] { 0, 29, 29, 30 }), Is.Null);
+        }
+
+        [Test]
         public void MythicCandidatesAndRerollPolicyComeFromCanonicalBalance()
         {
             Assert.That(BattleMergeResultResolver.TryResolveMythicCandidates(7, out long[] first), Is.True);

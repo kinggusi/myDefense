@@ -1,3 +1,4 @@
+using PlayerRef = Fusion.PlayerRef;
 using MyDefense.Battle.Runtime;
 using NUnit.Framework;
 using UnityEngine;
@@ -56,6 +57,66 @@ namespace MyDefense.Battle.Tests
 
             Assert.That(_adapter.Initialize(session, identities, LaneType.BossSharedLane), Is.False);
             Assert.That(_adapter.IsInitialized, Is.False);
+        }
+
+        private bool ApplyRefs(PlayerRef local, PlayerRef first, PlayerRef second, int provisionalSlot = 0, bool isServer = false)
+        {
+            var method = typeof(BattleSceneSessionAdapter).GetMethod("ApplyLocalPlayerRefs",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            return (bool)method.Invoke(_adapter, new object[] { local, first, second, isServer, provisionalSlot });
+        }
+
+        [Test]
+        public void ClientOnlyRoster_ReplicatedSecondPlayerWinsEvenOnFirstBinding()
+        {
+            PlayerRef host = PlayerRef.FromIndex(0), client = PlayerRef.FromIndex(1);
+            var roster = new BattlePlayerRoster();
+            Assert.That(roster.TryAdd(client, "client", out BattlePlayerIdentity provisional), Is.True);
+            Assert.That(provisional.PlayerSlot, Is.EqualTo(1));
+            Assert.That(ApplyRefs(client, default, default, provisional.PlayerSlot), Is.False);
+            Assert.That(ApplyRefs(client, host, default, provisional.PlayerSlot), Is.False);
+            Assert.That(ApplyRefs(client, default, client, provisional.PlayerSlot), Is.True);
+            Assert.That(ApplyRefs(client, host, client, provisional.PlayerSlot), Is.True);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player2Lane));
+            Assert.That(provisional.PlayerSlot, Is.EqualTo(1), "The local hint must not rewrite the roster.");
+            Assert.That(ApplyRefs(host, host, client, 2), Is.True);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player1Lane));
+        }
+
+        [Test]
+        public void LateReplicationAndReconnect_OnlyCorrectLocalLaneWithoutReinitializingSession()
+        {
+            PlayerRef first = PlayerRef.FromIndex(0), client = PlayerRef.FromIndex(1);
+            Assert.That(ApplyRefs(first, default, default, 1, isServer: true), Is.True);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player1Lane));
+            var session = new BattleSessionContext("delayed", "balance", "hash", "battle", "battle-hash", 1, "NEPTUNE");
+            Assert.That(_adapter.Initialize(session, new BattlePlayerIdentityMap("host", "client"),
+                _executor.LocalPlayerLane), Is.True);
+            GameObject environment = _adapter.PlanetContentApplicator.ActiveEnvironment;
+            Assert.That(ApplyRefs(client, first, client), Is.True);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player2Lane));
+            PlayerRef replacement = PlayerRef.FromIndex(2);
+            Assert.That(ApplyRefs(replacement, first, default), Is.False);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player2Lane));
+            Assert.That(ApplyRefs(replacement, replacement, first), Is.True);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player1Lane));
+            Assert.That(_adapter.IsInitialized, Is.True);
+            Assert.That(_adapter.SessionContext, Is.SameAs(session));
+            Assert.That(_executor.RuntimeSession, Is.SameAs(session));
+            Assert.That(_adapter.PlanetContentApplicator.ActiveEnvironment, Is.SameAs(environment));
+        }
+
+        [Test]
+        public void UnresolvedOrConflictingRefs_DoNotAssignAnotherPlayersLane()
+        {
+            PlayerRef local = PlayerRef.FromIndex(0), remote = PlayerRef.FromIndex(1);
+            _executor.SetLocalPlayerLane(LaneType.Player1Lane);
+            Assert.That(ApplyRefs(default, default, default, 2, isServer: true), Is.False);
+            Assert.That(ApplyRefs(local, default, default, 3, isServer: true), Is.False);
+            Assert.That(ApplyRefs(local, local, local, 2), Is.False);
+            Assert.That(ApplyRefs(local, default, remote, 2, isServer: true), Is.False);
+            Assert.That(_executor.LocalPlayerLane, Is.EqualTo(LaneType.Player1Lane));
         }
 
         [Test]

@@ -8,6 +8,7 @@ namespace MyDefense.Battle.Presentation
     public enum BattleUnitVisual { Diad, Mecharon, Puppeteer1, Puppeteer2 }
     public enum BattleArtFacing { Front, Side, Rear }
     public enum BattleArtPose { Idle, Windup, Attack, Recover }
+    internal enum BattleReliefShape { Default, Pilot, Narrow, Wings, Armour, Console, Twins, Doll }
 
     [Serializable]
     public sealed class BattleDirectionArt
@@ -16,25 +17,40 @@ namespace MyDefense.Battle.Presentation
         [SerializeField] private Texture2D _darkBold;
         [SerializeField] private RectInt[] _frames;
         [SerializeField] private float[] _feet;
-        public bool Available => _original != null && _frames != null && _frames.Length == 3;
-        internal bool HasFront => _original != null && _frames?.Length == 1;
-        internal static BattleDirectionArt FrontOnly(Texture2D texture, RectInt area) =>
-            new BattleDirectionArt { _original = texture, _frames = new[] { area } };
+        // Registered poses use one atlas. A roster turnaround has a separate sheet per view.
+        [NonSerialized] private Texture2D[] _directions;
+        // Pivot (xy) and units of source height (z) align the hand-painted contact points.
+        [NonSerialized] private Vector3[] _registration;
+        public bool Available => _original != null && _frames?.Length == 3 &&
+            (_directions == null || _directions.Length == 3 && _directions[1] != null && _directions[2] != null);
+        internal static BattleDirectionArt Roster(Texture2D[] textures, RectInt[] frames, Vector3[] registration) =>
+            new BattleDirectionArt { _original = textures[0], _directions = textures, _frames = frames, _registration = registration };
         private BattleDirectionArt() { }
         public bool HasDarkBold => Available && _darkBold != null
             && _darkBold.width == _original.width && _darkBold.height == _original.height;
-        public bool HasValidBounds => Available && BattleEffectArt.ValidFrames(_original, _frames);
+        public bool HasValidBounds
+        {
+            get
+            {
+                if (!Available) return false;
+                for (int i = 0; i < _frames.Length; i++)
+                    if (!BattleEffectArt.ValidFrame(OriginalAt(i), _frames[i])) return false;
+                return true;
+            }
+        }
+        private Texture2D OriginalAt(int index) => _directions == null ? _original : _directions[index];
 
         public Sprite Create(BattleArtFacing facing, float height, bool darkBold)
         {
-            if ((!Available && !(HasFront && facing == BattleArtFacing.Front)) ||
-                darkBold && !HasDarkBold || height <= 0f) return null;
-            int index = Mathf.Clamp((int)facing, 0, 2);
+            int index = (int)facing;
+            if (!Available || (uint)index >= 3u || darkBold && !HasDarkBold || height <= 0f) return null;
             RectInt r = _frames[index];
-            if (r.width <= 0 || r.height <= 0) return null;
+            var texture = darkBold ? _darkBold : OriginalAt(index);
+            if (!BattleEffectArt.ValidFrame(texture, r)) return null;
             float foot = _feet != null && _feet.Length == 3 ? _feet[index] : 0.5f;
-            return Sprite.Create(darkBold ? _darkBold : _original,
-                new Rect(r.x, r.y, r.width, r.height), new Vector2(foot, 0f), r.height / height,
+            var anchor = _registration != null ? _registration[index] : new Vector3(foot, 0f, r.height);
+            return Sprite.Create(texture,
+                new Rect(r.x, r.y, r.width, r.height), new Vector2(anchor.x, anchor.y), anchor.z / height,
                 0, SpriteMeshType.FullRect);
         }
 
@@ -49,8 +65,11 @@ namespace MyDefense.Battle.Presentation
     {
         [SerializeField] private BattleDirectionArt[] _poses;
         private BattleUnitPoseArt() { }
-        internal static BattleUnitPoseArt FrontOnly(Texture2D texture, RectInt area) =>
-            new BattleUnitPoseArt { _poses = new[] { BattleDirectionArt.FrontOnly(texture, area) } };
+        internal BattleReliefShape Shape { get; private set; }
+        internal static BattleUnitPoseArt Roster(BattleDirectionArt idle, BattleDirectionArt attack, BattleReliefShape shape) =>
+            new BattleUnitPoseArt { _poses = new[] { idle, null, attack }, Shape = shape };
+        internal static BattleUnitPoseArt FourPoses(BattleDirectionArt[] poses, BattleReliefShape shape) =>
+            new BattleUnitPoseArt { _poses = poses, Shape = shape };
         public BattleDirectionArt Pose(BattleArtPose pose)
             => _poses != null && (int)pose < _poses.Length ? _poses[(int)pose] : null;
         public bool Available(bool darkBold)
@@ -79,9 +98,12 @@ namespace MyDefense.Battle.Presentation
         internal static bool ValidFrames(Texture2D texture, RectInt[] frames)
         {
             if (texture == null || frames == null) return false;
-            foreach (var r in frames) if (r.width <= 0 || r.height <= 0 || r.x < 0 || r.y < 0 || (long)r.x + r.width > texture.width || (long)r.y + r.height > texture.height) return false;
+            foreach (var r in frames) if (!ValidFrame(texture, r)) return false;
             return true;
         }
+        internal static bool ValidFrame(Texture2D texture, RectInt r)
+            => texture != null && r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 &&
+                (long)r.x + r.width <= texture.width && (long)r.y + r.height <= texture.height;
         public Sprite Create(int index)
         {
             if (!Available || index < 0 || index >= 6) return null;
@@ -107,9 +129,46 @@ namespace MyDefense.Battle.Presentation
                 return camera != null ? camera.transform.rotation * Quaternion.Euler(-25f, 0f, 0f) : Quaternion.Euler(25f, 0f, 0f);
             }
         }
-        public static Mesh CreateRelief(Sprite pose)
+        public static Mesh CreateRelief(Sprite pose) => CreateRelief(pose, BattleReliefShape.Default, BattleArtFacing.Front);
+
+        // Smooth lobes in cell coordinates. Head, hull and tools each turn the light
+        // independently. Only built on first use of a cached pose, never per frame.
+        private static float Depth(BattleReliefShape shape, BattleArtFacing facing, float u, float v)
         {
-            const int segments = 12;
+            if (shape == BattleReliefShape.Default)
+                return .13f * Mathf.Sin(u * Mathf.PI) * Mathf.Sin(v * Mathf.PI);
+
+            float Dome(float x, float y, float rx, float ry)
+            {
+                float dx = (u - x) / rx, dy = (v - y) / ry;
+                float t = Mathf.Max(0f, 1f - dx * dx - dy * dy);
+                return t * t;
+            }
+
+            bool side = facing == BattleArtFacing.Side;
+            float face = side ? .60f : .50f;
+            float hull = .061f * Dome(.5f, .46f, .50f, .52f);
+            float Pair(float offset, float y, float width, float height) =>
+                Dome(.5f - offset, y, width, height) + Dome(.5f + offset, y, width, height);
+            return hull + (shape switch
+            {
+                BattleReliefShape.Twins when !side => .106f * Pair(.182f, .607f, .221f, .268f)
+                    + .042f * Dome(.5f, .275f, .26f, .214f),
+                BattleReliefShape.Armour => .097f * Dome(face, .711f, .26f, .224f)
+                    + .103f * Pair(.273f, .397f, .214f, .252f) + .045f * Dome(.5f, .38f, .2f, .24f),
+                BattleReliefShape.Console => .087f * Dome(face, .65f, .297f, .246f)
+                    + .109f * Dome(.5f, .359f, .466f, .216f),
+                BattleReliefShape.Wings => .104f * Dome(face, .541f, .245f, .314f)
+                    + .056f * Pair(.309f, .53f, .208f, .325f),
+                BattleReliefShape.Doll => .121f * Dome(face, .62f, .33f, .34f),
+                _ => .102f * Dome(face, .615f, shape == BattleReliefShape.Narrow ? .26f : .343f, .284f)
+                    + .056f * Dome(.50f, .286f, .273f, .224f)
+            });
+        }
+
+        internal static Mesh CreateRelief(Sprite pose, BattleReliefShape shape, BattleArtFacing facing)
+        {
+            int segments = shape == BattleReliefShape.Default ? 12 : 20;
             int stride = segments + 1;
             var vertices = new Vector3[stride * stride];
             var uv = new Vector2[vertices.Length];
@@ -124,7 +183,7 @@ namespace MyDefense.Battle.Presentation
                 poseUv[i] = new Vector2(u, v);
                 vertices[i] = new Vector3((u * pose.rect.width - pose.pivot.x) / pose.pixelsPerUnit,
                     (v * pose.rect.height - pose.pivot.y) / pose.pixelsPerUnit,
-                    -height * .13f * Mathf.Sin(u * Mathf.PI) * Mathf.Sin(v * Mathf.PI));
+                    -height * Depth(shape, facing, u, v));
                 uv[i] = new Vector2((pose.rect.x + u * pose.rect.width) / pose.texture.width,
                     (pose.rect.y + v * pose.rect.height) / pose.texture.height);
             }
@@ -164,7 +223,7 @@ namespace MyDefense.Battle.Presentation
             if(!Entries.TryGetValue(key,out Entry entry))
             {
                 Sprite sprite=art.Pose(pose)?.Create(facing,height,dark);if(sprite==null){mesh=null;return null;}
-                mesh=BattleSpriteGeometry.CreateRelief(sprite);
+                mesh=BattleSpriteGeometry.CreateRelief(sprite, art.Shape, facing);
                 if(register)
                 {
                     Sprite idle=art.Pose(BattleArtPose.Idle).Create(facing,height,dark);

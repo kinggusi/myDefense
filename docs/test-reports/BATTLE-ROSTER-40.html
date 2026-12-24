@@ -9,7 +9,7 @@ main{max-width:1320px;margin:auto;padding:32px 4vw 60px}
 header,nav,.title,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,.line{justify-content:space-between}
 h1{font-size:clamp(25px,3.7vw,40px);letter-spacing:-.05em;margin:0}small,.key{font:700 12px monospace;letter-spacing:.12em;color:#7ae6f1}
 nav{margin:22px 0 14px}button{cursor:pointer;border:1px solid #34455e;border-radius:9px;color:inherit;background:#101f33;padding:9px 14px;font:inherit}
-nav button[aria-pressed=true]{background:#87ebf3;color:#102036;font-weight:bold}button:hover,button:focus-visible{border-color:#88e7ff;outline:none}
+button[aria-pressed=true]{background:#87ebf3;color:#102036;font-weight:bold}button:hover,button:focus-visible{border-color:#88e7ff;outline:none}
 section{margin-top:22px}.title{margin-bottom:10px;color:var(--color);font-weight:bold;font-size:14px}.title:after{content:"";height:1px;background:#293d56;flex:1}.title span,p{color:#9cb1ca}p{margin:5px 0;font-size:14px}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
 .card{padding:8px 7px 10px;background:linear-gradient(160deg,#223652,#101a2d);display:flex;flex-direction:column;align-items:center;min-width:0}
@@ -18,7 +18,8 @@ section{margin-top:22px}.title{margin-bottom:10px;color:var(--color);font-weight
 .portrait{display:block;width:100%;aspect-ratio:1;background-repeat:no-repeat;filter:drop-shadow(0 5px 6px #01081b66)}
 .name{font-size:clamp(12px,1.15vw,15px);font-weight:bold;letter-spacing:-.04em}
 dialog{background:#101d32;color:inherit;border:1px solid #405777;padding:20px;border-radius:15px;width:min(90vw,430px)}dialog::backdrop{background:#010611dc}
-#hero{max-height:54vh;width:auto;max-width:100%;margin:0 auto}h2{margin:6px 0 0}#controls{margin-top:20px}footer{margin-top:32px;border-top:1px solid #33415b;padding-top:16px}
+#hero{width:min(44vh,100%);height:auto;margin:0 auto}h2{margin:6px 0 0}#controls{margin-top:20px}footer{margin-top:32px;border-top:1px solid #33415b;padding-top:16px}
+#facing{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}#facing button{padding:7px 0}
 @media(max-width:900px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:520px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.card{padding:6px 3px}nav button{font-size:13px;padding:7px 11px}.name{font-size:11px}.flag{font-size:10px}}
 a{color:#86eaf5;text-underline-offset:4px}
@@ -29,18 +30,21 @@ a{color:#86eaf5;text-underline-offset:4px}
 </style>
 <main>
 <header><div><small>WAKJEO DEFENSE &nbsp; / &nbsp; BATTLE</small><h1>전투 외형 도감</h1></div><strong class="key" id="count"></strong></header>
-<p>카드를 눌러 확대하고 좌우 방향키로 비교하세요. 이름은 외형 시안 기준입니다. &nbsp; <a href="#field">실제 전투 화면 보기 ↓</a></p>
+<p>카드에서 방향을 선택한 뒤 좌우 방향키로 같은 방향의 다른 캐릭터를 비교하세요. 이름은 외형 시안 기준입니다. &nbsp; <a href="#field">실제 전투 화면 보기 ↓</a></p>
 <nav aria-label="등급 선택"></nav><div id="cards"></div>
 <section id="field"><small>NEPTUNE &nbsp; / &nbsp; WAVE 79</small><h2>실제 전투 화면</h2>
 <p>해왕성에서 40종을 한 번씩 배치했습니다. 아래쪽이 내 보드이고, 양쪽에 각각 4칸을 비웠습니다.</p>
 <div class="captures">
-<a href="battle-roster-40/host.png">Host<img src="battle-roster-40/host.png" width="390" height="844" loading="lazy" alt="Host 시점 전투 캡처"></a>
-<a href="battle-roster-40/client.png">Client<img src="battle-roster-40/client.png" width="390" height="844" loading="lazy" alt="Client 시점 전투 캡처"></a>
+<a href="battle-roster-40/host-directions.png">Host<img src="battle-roster-40/host-directions.png" width="390" height="844" loading="lazy" alt="Host 시점 전투 캡처"></a>
+<a href="battle-roster-40/client-directions.png">Client<img src="battle-roster-40/client-directions.png" width="390" height="844" loading="lazy" alt="Client 시점 전투 캡처"></a>
 </div></section>
 <footer><p>게임의 계정 및 해금 상태와 연결되지 않는 로컬 미리보기입니다. 31번과 32번은 본체를 공유합니다.</p>
-<p>Unity의 Feature Test Hub → Character → Single → Canonical에서 ID를 고르세요. 29~32번의 방향별 동작은 각 전용 프리뷰에서 재생할 수 있습니다.</p></footer>
+<p>이 도감에서는 방향별 원화를 비교할 수 있습니다. 대기와 공격은 Unity의 Feature Test Hub → Character → Single → Canonical에서 ID와 방향을 고른 뒤 재생하세요.</p></footer>
 </main>
-<dialog aria-labelledby="name"><div class="line"><span class="key" id="id"></span><button id="close">닫기</button></div><div class="portrait" id="hero"></div>
+<dialog aria-labelledby="name"><div class="line"><span class="key" id="id"></span><button id="close">닫기</button></div>
+<canvas class="portrait" id="hero" width="512" height="512"></canvas>
+<div id="facing" role="group" aria-label="바라보는 방향"><button>정면</button><button>왼쪽</button><button>오른쪽</button><button>후면</button></div>
+<p id="warning" role="status"></p>
 <h2 id="name"></h2><p id="note"></p><div class="line" id="controls"><button id="prev">← 이전</button><button id="next">다음 →</button></div></dialog>
 <script>
 const names=["플레임","트윈블레이드","골렘","캐논","사이오닉","크레센트","가디언","알케미","크리스탈","섀도우","피닉스","트리톤","오키드","솔라","마그몬","에코","크로니","유포","루나","젤리","허니","버블리","스파키","리프리","락키","플레리","실리","윈디","디아드","메카론","퍼펫티어 · 군단","퍼펫티어 · 귀환","네리온","볼타","베노크","브레인코어","타이탄골렘","봄리","프로스","아스트로노바"];
@@ -53,29 +57,60 @@ const silhouettes={
   25:'보랏빛 돌등을 가진 작은 거북',26:'두 귀에 불씨가 피어나는 불꽃 정령',27:'소용돌이 껍데기를 멘 민트 달팽이',28:'날개 끝이 말려 있는 바람새'
 };
 const $=s=>document.querySelector(s);
-let visible=[],index=0;
-function paint(node,id){
-  let path,size='contain',pos='center';
+let visible=[],index=0,facing=0,revision=0;
+function paint(node,id,angle=0){
+  let path,size,pos;
+  const direction=[0,1,1,2][angle];
+  let x=direction*512,y=0,w=512,h=512;
   if(id>=29 && id<=32){
     path='Art/Battle/ShowroomConcepts/VisualVariants/DarkBold/'+['Diad','Mecharon','Puppeteer','Puppeteer'][id-29]+'BoardViews';
     size='300% 100%';pos='left center';
   }else{
     const [sheet,first]=id<=7?['Legend',1]:id<=14?['Unique',8]:id<=21?['Epic',15]:id<=28?['Normal',22]:['Mythic',33];
     const cell=id-first;
-    path='Resources/Battle/Roster/'+sheet;
+    path='Resources/Battle/Roster/'+sheet+['','Side','Rear'][direction];
     size='300% 300%';pos=(cell%3*50)+'% '+(Math.floor(cell/3)*50)+'%';
     if(id===40)pos='50% 99.76%';
+    // Same cell boundaries as BattleRosterArt.Frame, with the origin at the top left.
+    const cut=[{37:8},{11:22,12:8,36:10,37:10},{11:12,35:10,36:21,37:21}][direction][id]||0;
+    const extend=[{40:8},{14:22,39:10,40:10},{14:12,38:10,39:21,40:21}][direction][id]||0;
+    x=cell%3*418;y=Math.floor(cell/3)*418-extend;w=418;h=418+extend-cut;
+    if(direction===2&&id===5)w-=9;
+    if(direction===2&&id===6){x-=9;w+=9}
+    if(direction===0&&id===21)w-=8;
   }
-  node.style.backgroundImage='url("../../Client/Assets/'+path+'.png")';
-  node.style.backgroundSize=size;node.style.backgroundPosition=pos;
+  const url='../../Client/Assets/'+path+'.png';
+  if(node.id!=='hero'){
+    node.style.backgroundImage='url("'+url+'")';
+    node.style.backgroundSize=size;node.style.backgroundPosition=pos;
+    return;
+  }
+  const ticket=++revision,art=new Image(),ctx=node.getContext('2d');
+  $('#warning').textContent='';
+  const buttons=document.querySelectorAll('#facing button');
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===angle)));
+  node.setAttribute('aria-label',names[id-1]+' '+buttons[angle].textContent);
+  ctx.clearRect(0,0,512,512);
+  art.onload=()=>{
+    if(ticket!==revision)return;
+    const s=512/Math.max(w,h);
+    ctx.save();
+    ctx.translate(256,256);
+    ctx.scale(angle===1?-s:s,s);
+    ctx.drawImage(art,x,y,w,h,-w/2,-h/2,w,h);
+    ctx.restore();
+  };
+  art.onerror=()=>{if(ticket===revision)$('#warning').textContent='방향별 원화 파일을 찾을 수 없습니다.'};
+  art.src=url;
 }
+document.querySelectorAll('#facing button').forEach((b,i)=>b.onclick=()=>{facing=i;paint($('#hero'),visible[index],i)});
 function view(at){
   index=(at+visible.length)%visible.length;
   const id=visible[index];
   $('#id').textContent='ID '+String(id).padStart(2,'0')+' · '+groups.find(g=>id>=g[1]&&id<=g[2])[0];
-  paint($('#hero'),id);
+  paint($('#hero'),id,facing);
   $('#name').textContent=names[id-1];
-  $('#note').textContent=actions[id-29] || (id>32?'잠긴 신화 슬롯 · 개발용 전투에서 정면 외형 확인 가능':(silhouettes[id]?silhouettes[id]+' · ':'')+'정면 외형 · 기본 발사 반응');
+  $('#note').textContent=actions[id-29] || (id>32?'미해금 신화 · 개발 전투와 쇼룸에서 확인 가능':(silhouettes[id]?silhouettes[id]+' · ':'')+'기본 공격');
   if(!$('dialog').open)$('dialog').showModal();
 }
 function render(active){
@@ -89,7 +124,7 @@ function render(active){
     for(let id=lo;id<=hi;id++){
       const button=document.createElement('button');
       button.className='card';
-      button.innerHTML='<div class="line">#'+String(id).padStart(2,'0')+' <span class="flag">'+(id>32?'잠금':actions[id-29]?'방향별':'정면')+'</span></div><div class="portrait"></div><span class="name">'+names[id-1]+'</span>';
+      button.innerHTML='<div class="line">#'+String(id).padStart(2,'0')+' <span class="flag">'+(id>32?'잠금':actions[id-29]?'전용 스킬':'기본 공격')+'</span></div><div class="portrait"></div><span class="name">'+names[id-1]+'</span>';
       paint(button.children[1],id);
       button.onclick=()=>view(visible.indexOf(id));visible.push(id);
       section.lastChild.append(button);

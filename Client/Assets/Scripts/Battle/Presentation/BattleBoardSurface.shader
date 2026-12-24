@@ -54,7 +54,10 @@ Shader "MyDefense/Battle/Board Surface"
                 float2 skyUv = screen * visible + (1.0 - visible) * float2(.79, .53);
                 fixed4 sky = tex2D(_OrbitalSky, skyUv);
                 float2 edge = abs(input.edge);
-                return lerp(floorColor, sky, smoothstep(.935, 1.0, max(edge.x, edge.y)));
+                // The rim can have cutouts. Keep the world-space fade for the
+                // oversized backing quad and legacy opaque terrain.
+                float coverage = floorColor.a * (1.0 - smoothstep(.935, 1.0, max(edge.x, edge.y)));
+                return fixed4(lerp(sky.rgb, floorColor.rgb, coverage), 1.0);
                 #else
                 return floorColor;
                 #endif

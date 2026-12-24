@@ -97,6 +97,8 @@ namespace MyDefense.Battle.Presentation
             if (BattleHudPresentation.BlocksWorldInput(screenPosition)) { CancelPointer(); return; }
             if(_view?.Interaction!=null&&_view.Interaction.Pick(screenPosition)!=this)return;
             if (_dragging) return;
+            // A touch can select a unit without ever crossing the drag threshold.
+            _view?.Interaction?.SelectUnit(this, _playerSlot);
             _pointerPressed = true;
             _pointerDownScreenPosition = screenPosition;
         }

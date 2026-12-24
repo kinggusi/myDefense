@@ -14,6 +14,9 @@ namespace MyDefense.Battle.Presentation
         private ulong _projectileId;
         private SpriteRenderer _paint;
         private SpriteRenderer[] _burst;
+        private BattleRosterProjectileStyle _style;
+        private SpriteRenderer _wake;
+        private Sprite _wakeSprite;
         private Sprite _sprite;
         private Vector3 _launchOffset;
         private float _initialDistance;
@@ -37,6 +40,8 @@ namespace MyDefense.Battle.Presentation
             _released = false;
             _initialized = false;
             _source = source; _shot = shot; _kind = shot.Visual; _projectileId = projectileId;
+            _style = source != null && source.IsRoster && shot.Profile == null
+                ? BattleRosterProjectileStyle.For(shot.AlienSpecId, shot.IsSpecial) : default;
             _legacy = GetComponentsInChildren<Renderer>(true);
             _legacyEnabled = new bool[_legacy.Length];
             for (int i = 0; i < _legacy.Length; i++)
@@ -69,6 +74,11 @@ namespace MyDefense.Battle.Presentation
             // Only the sprite trajectory is adjusted. Simulation origin, locked
             // target, travel time, collisions and accepted hit remain untouched.
             Vector3 position = current + _launchOffset * remaining+(visualTarget-target)*progress;
+            if (_style.Active)
+            {
+                DrawRoster(position, visualTarget, progress);
+                return;
+            }
             if (_kind >= BattleUnitVisual.Puppeteer1)
             {
                 float height = _kind == BattleUnitVisual.Puppeteer2 ? (_shot.IsSpecial ? 1.35f : .38f) : .16f;
@@ -109,18 +119,56 @@ namespace MyDefense.Battle.Presentation
             if (_shot.Matches(_source)) _source.UpdateFlight(_projectileId, position);
         }
 
+        private void DrawRoster(Vector3 position, Vector3 target, float progress)
+        {
+            Camera camera = Camera.main;
+            Quaternion view = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
+            Vector3 delta = target - position;
+            float angle = Mathf.Atan2(Vector3.Dot(delta, view * Vector3.up),
+                Vector3.Dot(delta, view * Vector3.right)) * Mathf.Rad2Deg;
+            Quaternion aim = view * Quaternion.Euler(0, 0, angle);
+            _style.Sample(progress, out float bend, out float spin, out float width);
+            // The painted silhouette can bow slightly between the two sockets. Its wake
+            // stays aligned with the flight even when the core is spinning.
+            position += aim * Vector3.up * bend;
+            _paint.transform.SetPositionAndRotation(position, aim * Quaternion.Euler(0, 0, spin));
+            _paint.transform.localScale = Vector3.one * width;
+            if (_wake == null) return;
+            float stretch = Mathf.SmoothStep(0f, 1f, progress * 4f);
+            _wake.transform.SetPositionAndRotation(position - aim * Vector3.right * (width * .46f * stretch), aim);
+            _wake.transform.localScale = new Vector3(.85f * stretch, .56f, 1f);
+        }
+
         private bool InitializeArtwork(Vector3 target)
         {
             // A move, merge or deletion cannot change this projectile's launch
             // metadata. Source is optional and only supplies matching animation.
             _shot.Observe(_source, target);
-            _sprite = _shot.CreateProjectileSprite();
+            _sprite = _style.Active ? _style.CreateSprite(_shot.Catalog, false) : _shot.CreateProjectileSprite();
             if (_sprite == null) return false;
-            Vector3 emission = _shot.ResolveEmissionPoint(target);
+            Vector3 emission = _style.Active
+                ? _shot.LaunchFoot + BattleSpriteGeometry.ViewRotation * Vector3.up * .56f
+                : _shot.ResolveEmissionPoint(target);
+            if (_style.Active) emission += (target - emission).normalized * .18f;
             _initialDistance = Mathf.Max(.001f, Vector3.Distance(_shot.SimulationOrigin, target));
             _launchOffset = emission - _shot.SimulationOrigin;
             _paint.sprite = _sprite; _paint.enabled = true; _initialized = true;
-            if (_kind == BattleUnitVisual.Mecharon && !_shot.IsSpecial)
+            if (_style.Active)
+            {
+                RosterShotInk.Bind(_paint);
+                _paint.color = _style.Tint;
+                _wakeSprite = _style.CreateSprite(_shot.Catalog, true);
+                if (_wakeSprite != null)
+                {
+                    _wake = new GameObject("Painted wake").AddComponent<SpriteRenderer>();
+                    _wake.transform.SetParent(_paint.transform, false);
+                    _wake.sprite = _wakeSprite;
+                    _wake.sharedMaterial = _paint.sharedMaterial;
+                    _wake.sortingOrder = _paint.sortingOrder - 1;
+                    _wake.color = _style.Tint * new Color(1, 1, 1, .64f);
+                }
+            }
+            else if (_kind == BattleUnitVisual.Mecharon && !_shot.IsSpecial)
             {
                 _burst = new SpriteRenderer[2];
                 for (int i = 0; i < _burst.Length; i++)
@@ -135,7 +183,8 @@ namespace MyDefense.Battle.Presentation
                 }
             }
             for (int i = 0; i < _legacy.Length; i++) if (_legacy[i] != null) _legacy[i].enabled = false;
-            BattleArtImpact.Play(_shot.Effects, _kind == BattleUnitVisual.Mecharon ? 0
+            if (_style.Active) _style.Flash(_shot.Catalog, false, emission, target - emission);
+            else BattleArtImpact.Play(_shot.Effects, _kind == BattleUnitVisual.Mecharon ? 0
                 : _kind == BattleUnitVisual.Diad ? 0 : 3, emission, .42f, .14f,
                 _kind == BattleUnitVisual.Mecharon ? target - emission : Vector3.zero);
             return true;
@@ -150,7 +199,13 @@ namespace MyDefense.Battle.Presentation
                 for (int i = 0; i < _legacy.Length; i++)
                     if (_legacy[i] != null) _legacy[i].enabled = _legacyEnabled[i];
             BattleSpriteGeometry.Release(_paint != null ? _paint.gameObject : null);
-            BattleSpriteGeometry.Release(_sprite);
+            if (_style.Active)
+            {
+                RosterShotInk.Release(_sprite);
+                RosterShotInk.Release(_wakeSprite);
+            }
+            else BattleSpriteGeometry.Release(_sprite);
+            _wake = null; _wakeSprite = null; _style = default;
             _paint = null; _sprite = null; _legacy = null; _burst = null;
         }
         private void OnDestroy() => ReleaseArtwork();
@@ -165,16 +220,25 @@ namespace MyDefense.Battle.Presentation
         private float _started;
         private float _life;
         private float _size;
+        private Color _tint;
+        private bool _roster;
 
         public static void Play(BattleEffectArt atlas, int index, Vector3 position, float size, float life, Vector3 direction = default)
+            => PlayTinted(atlas, index, position, size, life, direction, Color.white, false);
+
+        internal static void PlayTinted(BattleEffectArt atlas, int index, Vector3 position, float size,
+            float life, Vector3 direction, Color tint, bool roster = true)
         {
-            Sprite sprite = atlas?.Create(index);
+            Sprite sprite = roster ? RosterShotInk.Acquire(atlas, index) : atlas?.Create(index);
             if (sprite == null) return;
             var root = new GameObject("Accepted Battle artwork");
             var impact = root.AddComponent<BattleArtImpact>();
             impact._sprite = sprite; impact._started = Time.time; impact._life = Mathf.Max(.01f, life); impact._size = size;
             impact._renderer = root.AddComponent<SpriteRenderer>();
             impact._renderer.sprite = sprite; impact._renderer.sortingOrder = 6;
+            impact._roster = roster;
+            if (roster) RosterShotInk.Bind(impact._renderer);
+            impact._renderer.color = impact._tint = tint;
             Camera camera = Camera.main;
             Quaternion rotation = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
             if (camera != null && direction.sqrMagnitude > .0001f)
@@ -189,9 +253,14 @@ namespace MyDefense.Battle.Presentation
             float phase = (Time.time - _started) / _life;
             if (phase >= 1f) { Destroy(gameObject); return; }
             transform.localScale = Vector3.one * (_size * Mathf.Lerp(.70f, 1.15f, Mathf.Sqrt(phase)));
-            _renderer.color = new Color(1f, 1f, 1f, 1f - phase);
+            _renderer.color = new Color(_tint.r, _tint.g, _tint.b, 1f - phase);
         }
-        public void ReleaseArtwork() { BattleSpriteGeometry.Release(_sprite); _sprite = null; }
+        public void ReleaseArtwork()
+        {
+            if (_roster) RosterShotInk.Release(_sprite);
+            else BattleSpriteGeometry.Release(_sprite);
+            _sprite = null;
+        }
         private void OnDestroy() => ReleaseArtwork();
     }
 }

@@ -6,11 +6,13 @@ namespace MyDefense.Battle.Presentation
     public readonly struct BattleHudLayout
     {
         public readonly Rect Safe, Header, Footer, World, Drawer, Modal;
+        // A stable strip for the selection readout keeps the camera still on every tap.
+        public readonly Rect Selection;
         public readonly bool Landscape;
         public readonly float Scale;
 
-        private BattleHudLayout(Rect safe, Rect header, Rect footer, Rect world, Rect drawer, Rect modal, bool landscape, float scale)
-        { Safe = safe; Header = header; Footer = footer; World = world; Drawer = drawer; Modal = modal; Landscape = landscape; Scale = scale; }
+        private BattleHudLayout(Rect safe, Rect header, Rect footer, Rect world, Rect drawer, Rect modal, Rect selection, bool landscape, float scale)
+        { Safe = safe; Header = header; Footer = footer; World = world; Drawer = drawer; Modal = modal; Selection = selection; Landscape = landscape; Scale = scale; }
 
         public static BattleHudLayout Calculate(int width, int height, Rect safeArea)
         {
@@ -22,18 +24,23 @@ namespace MyDefense.Battle.Presentation
             float scale = Mathf.Clamp(Mathf.Min(safe.width / (landscape ? 800f : 390f),
                 safe.height / (landscape ? 480f : 700f)), .72f, 4f);
             float gap = 6 * scale;
-            float headerHeight = (landscape ? 62 : 70) * scale;
-            float footerHeight = Mathf.Max(44f, 64 * scale) + 29 * scale;
+            float headerHeight = (landscape ? 78 : 114) * scale;
+            // 73 px for the console, 8 px of clearance, 29 px for the wallet at 390 px wide.
+            float footerHeight = 110 * scale;
             Rect header = new(safe.x + gap, safe.yMax - gap - headerHeight, safe.width - gap * 2, headerHeight);
-            Rect footer = new(safe.x + gap, safe.y + gap, safe.width - gap * 2, footerHeight);
-            Rect world = Rect.MinMaxRect(safe.x, footer.yMax + gap, safe.xMax, header.yMin - gap);
+            // Use spare portrait height for thumb clearance. Count the OS inset only once.
+            float inset = landscape ? 0f : Mathf.Clamp((height - 1.8f * width) * .28f, 0f, 40f * scale);
+            Rect footer = new(safe.x + gap, Mathf.Max(safe.y, inset) + gap, safe.width - gap * 2, footerHeight);
+            float readoutWidth = Mathf.Min(safe.width, 390 * scale);
+            Rect selection = new(safe.center.x - readoutWidth * .5f, footer.yMax + 2 * scale, readoutWidth, (landscape ? 53 : 62) * scale);
+            Rect world = Rect.MinMaxRect(safe.x, selection.yMax + gap, safe.xMax, header.yMin - gap);
             float drawerWidth = Mathf.Min(430 * scale, safe.width - gap * 2);
             Rect drawer = new(safe.xMax - drawerWidth - gap, footer.yMax + gap, drawerWidth,
                 Mathf.Min(268 * scale, world.height - gap));
             Rect modal = new(safe.center.x - Mathf.Min(760 * scale, safe.width - 24 * scale) / 2,
                 safe.center.y - Mathf.Min(475 * scale, safe.height - 24 * scale) / 2,
                 Mathf.Min(760 * scale, safe.width - 24 * scale), Mathf.Min(475 * scale, safe.height - 24 * scale));
-            return new(safe, header, footer, world, drawer, modal, landscape, scale);
+            return new(safe, header, footer, world, drawer, modal, selection, landscape, scale);
         }
 
         public bool BlocksWorld(Vector2 point, bool drawerOpen, bool modalOpen)

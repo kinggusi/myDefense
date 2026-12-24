@@ -72,6 +72,45 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
+        public void NeptuneMidnightRimShowsSkyOnlyOutsideThePlate()
+        {
+            PlanetContentProfile profile = Profile("NEPTUNE");
+            string path = AssetDatabase.GetAssetPath(profile.BattlefieldTerrain);
+            if (!path.Contains("/SFDetailBattlefields/")) Assert.Ignore("Requires the detailed SF theme.");
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            Assert.That(importer.DoesSourceTextureHaveAlpha(), Is.True);
+            Assert.That(importer.alphaSource, Is.EqualTo(TextureImporterAlphaSource.FromInput));
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("The orbital blend requires a graphics device.");
+
+            var material = new Material(profile.EnvironmentMaterial);
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture target = RenderTexture.GetTemporary(128, 160, 0, RenderTextureFormat.ARGB32);
+            var pixels = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
+            try
+            {
+                // Keep the entire blit inside the world fade so only the art can reveal the sky.
+                material.SetVector("_ArenaXZ", new Vector4(0, 0, 100, 100));
+                material.SetTexture("_OrbitalSky", Texture2D.whiteTexture);
+                material.EnableKeyword("BATTLE_ORBITAL_SKY");
+                Graphics.Blit(profile.BattlefieldTerrain, target, material);
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                foreach (int x in new[] { 1, target.width - 2 })
+                    Assert.That(pixels.GetPixel(x, 80).grayscale, Is.GreaterThan(.95f), "Sky outside the rim");
+                foreach (int x in new[] { 8, 64, 119 })
+                    Assert.That(pixels.GetPixel(x, 60).grayscale, Is.LessThan(.65f), "Solid rails and deck");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(target);
+                Object.DestroyImmediate(pixels);
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
         public void AuthoredLaneRibbonMapsUAcrossWidthVAlongTravelAndFacesUp()
         {
             Scene scene = EditorSceneManager.OpenPreviewScene("Assets/Scenes/Battle.unity");

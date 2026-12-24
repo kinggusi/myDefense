@@ -24,13 +24,16 @@ namespace MyDefense.Battle.Presentation
 
         private float _nextAllowedClickTime;
         private float _nextAllowedMutationClickTime;
+        private BattleHudPresentation.DisplayState _pendingAugment;
+        private bool _pendingReroll;
         private float _nextAllowedResonanceClickTime;
         private GUIStyle _choiceTitleStyle;
         private GUIStyle _choiceButtonStyle;
+        private GUIStyle _augmentTitle, _augmentHint, _augmentButton;
         private BattleHudPresentation _presentation;
         private BattleMonsterPresentationCoordinator _monsterPresentation;
         private BattleSoundscape _soundscape;
-        private readonly BattlePresentationValueCache<int,(int free,int paid,int cost)> _rerollDisplay = new();
+        private readonly BattlePresentationValueCache<int,(int free,int paid,int cost,int seconds)> _rerollDisplay = new();
         private readonly BattlePresentationValueCache<(int player,int slot,long alien,byte grade,byte state,int rerolls,string mutation),(bool available,bool initial,int cost)> _mutationDisplay = new();
         private float _nextDisplayRefresh;
         private BattleWaveExecutor _displayExecutor;
@@ -81,6 +84,7 @@ namespace MyDefense.Battle.Presentation
         private void OnEnable()
         {
             _rerollDisplay.Clear(); _mutationDisplay.Clear(); _nextDisplayRefresh=0;
+            _pendingAugment = null;
             if (_presentation != null) _presentation.Show();
             _soundscape?.Bind(_stateAuthority);
             _monsterPresentation?.Resume();
@@ -176,42 +180,33 @@ namespace MyDefense.Battle.Presentation
                 return;
             }
 
-            const float width = 820f;
-            const float height = 520f;
-            Rect panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+            // The legacy panels below still need a general font for English text.
+            // Keep the Korean HUD subset confined to the augment window.
+            if (_augmentTitle == null)
+            {
+                Font face = Resources.Load<Font>("Battle/Presentation/WakjeoDisplay");
+                _augmentTitle = new GUIStyle(_choiceTitleStyle) { font = face, fontStyle = FontStyle.Normal };
+                _augmentHint = new GUIStyle(GUI.skin.label) { font = face, alignment = TextAnchor.MiddleCenter };
+                _augmentButton = new GUIStyle(_choiceButtonStyle) { font = face };
+            }
+            // Fallback for legacy scenes without a canvas. Use the same candidate and cost checks.
+            var state = CaptureDisplayState();
+            float width = Mathf.Min(500f, Screen.width - 20f), height = Mathf.Min(364f, Screen.height - 16f);
+            var panel = new Rect((Screen.width - width) * .5f, (Screen.height - height) * .5f, width, height);
             GUI.Box(panel, GUIContent.none);
-            GUI.Label(new Rect(panel.x + 15f, panel.y + 20f, width - 30f, 55f), "MYTHIC AUGMENT", _choiceTitleStyle);
-            GUI.Label(new Rect(panel.x + 15f, panel.y + 75f, width - 30f, 32f), "Choose one powerful mutation", GUI.skin.label);
-
-            for (int index = 0; index < 3; index++)
-            {
-                long alienId = _stateAuthority.GetMythicChoiceCandidate(playerSlot, index);
-                Rect button = new Rect(panel.x + 25f + index * 265f, panel.y + 125f, 245f, 265f);
-                if (alienId > 0 && GUI.Button(button, $"ALIEN {alienId}\n\nAUGMENT {index + 1}\n\nSELECT", _choiceButtonStyle))
-                {
-                    _stateAuthority.RequestMythicChoice(index);
-                    Event.current.Use();
-                    return;
-                }
-            }
-
-            int freeUsed = _stateAuthority.GetMythicFreeRerolls(playerSlot);
-            int paidUsed = _stateAuthority.GetMythicPaidRerolls(playerSlot);
-            BattleMergeResultResolver.TryGetMythicRerollPolicy(
-                out int freeLimit, out int paidLimit, out int paidCost, out _);
-            Rect rerollButton = new Rect(panel.x + 25f, panel.y + 425f, width - 50f, 55f);
-            if (!_stateAuthority.HasMythicRerollPool(playerSlot))
-            {
-                GUI.Label(rerollButton, "후보 리롤 불가 · 신화 6종 해금 필요", _choiceTitleStyle);
-                return;
-            }
-            if (GUI.Button(rerollButton,
-                    $"Reroll (free {freeUsed}/{freeLimit}, paid {paidUsed}/{paidLimit}, {paidCost:N0} Gold)", _choiceButtonStyle))
-            {
-                _stateAuthority.RequestMythicReroll();
-                Event.current.Use();
-                return;
-            }
+            GUI.Label(new Rect(panel.x, panel.y + 6, width, 36), $"미스틱 증강   {state.ChoiceSeconds}초", _augmentTitle);
+            GUI.Label(new Rect(panel.x + 12, panel.y + 44, width - 24, 28), state.ChoiceHint, _augmentHint);
+            float row = (height - 80) / 4;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && state.CanChoose;
+            for (int i = 0; i < 3; i++)
+                if (GUI.Button(new Rect(panel.x + 12, panel.y + 72 + row * i, width - 24, row - 4),
+                        $"{i+1}    {state.ChoiceName(i)}", _augmentButton))
+                    SubmitAugment(i, state);
+            GUI.enabled = enabled && state.CanReroll;
+            if (GUI.Button(new Rect(panel.x + 12, panel.y + 72 + row * 3, width - 24, row - 4), state.Reroll, _augmentButton))
+                SubmitAugment(-1, state);
+            GUI.enabled = enabled;
         }
 
         private void DrawResonancePanel(int playerSlot)
@@ -336,12 +331,24 @@ namespace MyDefense.Battle.Presentation
 
         public void OnClickMythicChoice(int index)
         {
-            if (index >= 0 && index < 3 && CaptureDisplayState().CanChoose) _stateAuthority.RequestMythicChoice(index);
+            if (index >= 0 && index < 3) SubmitAugment(index, _presentation?.VisibleAugment);
         }
 
-        public void OnClickMythicReroll()
+        public void OnClickMythicReroll() => SubmitAugment(-1, _presentation?.VisibleAugment);
+
+        // A tap is valid only for the specific reveal the player saw. Do not allow a
+        // second RPC (especially a paid reroll) until the replicated choice changes.
+        private void SubmitAugment(int index, BattleHudPresentation.DisplayState shown)
         {
-            if (CaptureDisplayState().CanReroll) _stateAuthority.RequestMythicReroll();
+            if (shown == null || !shown.CanChoose || index < -1 || index > 2) return;
+            var current = CaptureDisplayState();
+            if (!current.CanChoose || !current.SameChoice(shown)) return;
+            if (index == -1 && (!shown.CanReroll || !current.CanReroll || shown.RerollPrice != current.RerollPrice)) return;
+            _pendingAugment = current;
+            _pendingReroll = index == -1;
+            _nextDisplayRefresh = 0;
+            if (index == -1) _stateAuthority.RequestMythicReroll();
+            else _stateAuthority.RequestMythicChoice(index);
         }
 
         private bool TryGetActivePlayer(out int slot)
@@ -369,7 +376,13 @@ namespace MyDefense.Battle.Presentation
             if (!string.IsNullOrWhiteSpace(map)) display.Map = map;
             display.Wave = _stateAuthority.CurrentWave;
             display.Gold = _stateAuthority.GetInGameGoldForPlayerSlot(local);
-            display.SelectionDetail=_boardView?.Interaction?.SelectionDetail??string.Empty;
+            var interaction = _boardView?.Interaction;
+            display.SelectionDetail = interaction?.SelectionDetail ?? string.Empty;
+            display.SelectionDna = interaction?.SelectionDna ?? string.Empty;
+            if (executor != null && !string.IsNullOrEmpty(interaction?.ActiveDnaType)
+                && executor.TryGetCanonicalMutationSpec(interaction.ActiveDnaType, out var selectedSpec))
+                display.SelectionSpec = selectedSpec;
+            display.SelectionAction = interaction?.SelectionAction ?? string.Empty;
             // Reached flags are sticky audit facts. Recover the current warning display
             // from replicated counts and the same canonical thresholds on either peer.
             int warningThreshold=_stateAuthority.Executor == null ? int.MaxValue : _stateAuthority.Executor.MonsterWarningThreshold;
@@ -388,32 +401,35 @@ namespace MyDefense.Battle.Presentation
                 : display.Map.StartsWith("DAILY_",System.StringComparison.Ordinal) ? "솔로 전투 진행 중" : "협동 전투 진행 중";
             bool canAct = TryGetActivePlayer(out _);
             display.ChoiceActive = canAct && _stateAuthority.IsMythicChoiceActive(local);
-            if (canAct && !display.ChoiceActive && !string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice))
-                display.Status = _stateAuthority.LocalMythicNotice;
-            display.CanChoose = display.ChoiceActive;
-            if(display.ChoiceActive)display.ChoiceHint=$"후보 3종 중 하나를 선택하세요 · {_stateAuthority.GetMythicChoiceRemainingSeconds(local)}초";
+            if (canAct && !display.ChoiceActive && !string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice)
+                && string.IsNullOrEmpty(display.SelectionDetail))
+                display.SelectionAction = _stateAuthority.LocalMythicNotice;
+            if (display.ChoiceActive)
+            {
+                display.ChoiceSlot = _stateAuthority.GetMythicChoiceSlot(local);
+                display.ChoiceSeconds = _stateAuthority.GetMythicChoiceRemainingSeconds(local);
+                for (int i = 0; i < 3; i++)
+                    display.ChoiceIds[i] = _stateAuthority.GetMythicChoiceCandidate(local, i);
+                if (!display.AwaitingChoice(_pendingAugment, _pendingReroll)) _pendingAugment = null;
+                display.CanChoose = display.ChoiceSeconds > 0 && display.HasThreeChoices && _pendingAugment == null;
+                if (_pendingAugment != null) display.ChoiceHint = "선택 요청을 처리하고 있어요";
+                else if (!display.HasThreeChoices) display.ChoiceHint = "후보를 불러오고 있어요";
+            }
+            else _pendingAugment = null;
             bool hasEmpty = false;
             for (int i = 0; i < 24; i++) if (!_stateAuthority.IsBoardOccupied(local,i)) { hasEmpty = true; break; }
             bool hasCost = _stateAuthority.Executor != null && _stateAuthority.Executor.TryGetCanonicalSummonCost(_stateAuthority.GetKidnapCount(local), out display.KidnapCost);
-            display.CanKidnap = canAct && !display.ChoiceActive && hasEmpty && hasCost && display.Gold >= display.KidnapCost && Time.unscaledTime >= _nextAllowedClickTime;
-            for (int i = 0; i < 3; i++)
-            {
-                long id = _stateAuthority.GetMythicChoiceCandidate(local,i);
-                display.Choices[i] = id > 0 ? "신화 후보 " + (i+1) + "\n\nAlien " + id + "\n\n선택" : string.Empty;
-            }
+            display.SetKidnapAvailability(canAct, hasEmpty, hasCost, Time.unscaledTime < _nextAllowedClickTime);
             int free = _stateAuthority.GetMythicFreeRerolls(local), paid = _stateAuthority.GetMythicPaidRerolls(local);
             object session=(object)_runnerLifecycle.SessionContext ?? _runnerLifecycle.Runner;
             var policy=_rerollDisplay.Get(session,0,()=>
             {
-                BattleMergeResultResolver.TryGetMythicRerollPolicy(out int f,out int p,out int c,out _);
-                return (f,p,c);
+                BattleMergeResultResolver.TryGetMythicRerollPolicy(out int f,out int p,out int c,out int seconds);
+                return (f,p,c,seconds);
             });
-            int freeLimit=policy.free,paidLimit=policy.paid,paidCost=policy.cost;
-            bool hasRerollPool = _stateAuthority.HasMythicRerollPool(local);
-            display.Reroll = hasRerollPool
-                ? $"후보 리롤  ·  무료 {free}/{freeLimit}  ·  유료 {paid}/{paidLimit} ({paidCost:N0} G)"
-                : "후보 리롤 불가 · 신화 6종 해금 필요";
-            display.CanReroll = display.CanChoose && hasRerollPool && (free < freeLimit || (paid < paidLimit && display.Gold >= paidCost));
+            display.ChoiceDuration = policy.seconds;
+            if (display.ChoiceActive)
+                display.SetReroll(_stateAuthority.HasMythicRerollPool(local), policy.free - free, policy.paid - paid, policy.cost);
             FillResonance(display,local,CanonicalResonanceTrack.NORMAL,canAct && !display.ChoiceActive);
             FillResonance(display,local,CanonicalResonanceTrack.MYTHIC,canAct && !display.ChoiceActive);
             int selected = _boardView == null ? -1 : _boardView.EnsureSelectedLocalMythicSlot(local);

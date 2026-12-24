@@ -3,7 +3,7 @@ using UnityEngine.UI;
 
 namespace MyDefense.Battle.Presentation
 {
-    /// <summary>Battle-local metal chamfer frame. No dependency on lobby presentation or raster assets.</summary>
+    /// <summary>Battle HUD frames and command-bridge panels.</summary>
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class BattleHudGraphic : MaskableGraphic
     {
@@ -11,6 +11,8 @@ namespace MyDefense.Battle.Presentation
         public bool OutlineOnly;
         public bool UseDirectOutlineColor;
         public bool Flat;
+        internal enum AugmentSurface { None, Window, Bay }
+        internal AugmentSurface Augment;
         public float OutlineWidth=1.2f;
         public static readonly Color Ink = new(.018f, .044f, .073f, .98f);
         public static readonly Color Cyan = new(.30f, .82f, .86f, 1f);
@@ -20,6 +22,14 @@ namespace MyDefense.Battle.Presentation
             vh.Clear();
             Rect r = GetPixelAdjustedRect();
             if (r.width <= 0 || r.height <= 0) return;
+            if (Augment != AugmentSurface.None)
+            {
+                if (Augment == AugmentSurface.Window)
+                    new AugmentFrameMesh(vh, r, Mathf.Min(r.height/475f,r.width/366f)).Window();
+                else
+                    new AugmentFrameMesh(vh, r, Mathf.Min(r.height/285f,r.width/104f)).Bay();
+                return;
+            }
             if(Flat&&!OutlineOnly)
             {
                 Quad(vh,r,new Color(.018f,.044f,.073f,.92f)*color);

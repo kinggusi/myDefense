@@ -55,6 +55,7 @@ def main(args):
     run([sys.executable, "-B", TESTS / "TestReceipt.py", folder])
     run([sys.executable, "-B", TESTS / "TestFrames.py"])
     run([sys.executable, "-B", TESTS / "TestWindows.py"])
+    run([sys.executable, "-B", TESTS / "TestOpening.py"])
     run([sys.executable, "-B", TESTS / "TestWindowTiming.py"])
     run([sys.executable, "-B", TESTS / "TestFusionPlayer.py"])
     proof = {}

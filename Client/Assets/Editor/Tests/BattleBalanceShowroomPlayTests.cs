@@ -554,8 +554,12 @@ namespace MyDefenseGame.Editor.Tests
                         Assert.True(view.IsArtworkActive);
                         Assert.AreEqual(ids[slot], view.BoundSpecId);
                         Assert.AreSame(slot == 0 ? profile : null, view.Profile);
-                        Assert.AreEqual(slot != 0 && preview < 0 && BattleRosterArt.UsesFront(ids[slot]), view.IsFrontOnly);
+                        Assert.AreEqual(slot != 0 && preview < 0 && BattleRosterArt.UsesRoster(ids[slot]), view.IsRoster);
                         Assert.AreEqual(ids[slot], v.Authority.GetBoardAlienId(1, slot));
+                        var picture = unit.transform.Find("Battle unit artwork/Unit");
+                        float expectedAngle = slot == 0 || preview >= 0 ? 0f : 25f;
+                        Assert.That(Quaternion.Angle(picture.rotation, Camera.main.transform.rotation),
+                            Is.EqualTo(expectedAngle).Within(.1f), $"slot {slot}, preview {preview}");
                     }
                 }
             }
