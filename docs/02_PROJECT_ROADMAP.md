@@ -16,7 +16,7 @@
 - 순차 빈칸 배치
 - 누적 Kidnap 비용
 - Mutation Injector 모델
-- 전 등급의 즉시 변이 적용과 Merge 시 DNA 계승
+- Normal~Legendary와 해금 Mythic의 즉시 변이 적용 및 Merge 시 DNA 계승
 - 빈칸 이동
 
 ## Phase 2. Data Pipeline
@@ -29,7 +29,7 @@
 
 ## Phase 3. Mutation 전투 효과와 Mythic 재변이
 - 계승 DNA와 활성 변이의 Fusion 동기화
-- Mythic 승급 시 기존 효과 연속 적용
+- Mythic 승급 시 해금 종은 기존 효과를 유지하고 미해금 종은 DNA만 보존
 - MutationRerollCount
 - 확정/랜덤 Mutation
 - 재변이 비용 증가

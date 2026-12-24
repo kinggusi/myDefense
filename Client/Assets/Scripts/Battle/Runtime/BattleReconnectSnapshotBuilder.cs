@@ -124,7 +124,8 @@ namespace MyDefense.Battle.Runtime
         }
 
         public static string ResolvePendingMutationType(byte mutationState, string mutationType)
-            => mutationState == (byte)BattleMutationState.PENDING || mutationState == (byte)BattleMutationState.SEALED
+            => (mutationState == (byte)BattleMutationState.PENDING || mutationState == (byte)BattleMutationState.SEALED)
+                && !string.IsNullOrWhiteSpace(mutationType) && !string.Equals(mutationType, "NONE", StringComparison.OrdinalIgnoreCase)
                 ? mutationType
                 : null;
 

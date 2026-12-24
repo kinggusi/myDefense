@@ -46,15 +46,16 @@ namespace MyDefense.Battle
         private const byte MutationStateSealed = 4;
 
         /// <summary>
-        /// An Alien on the board expresses its inherited DNA at every grade.
+        /// A locked Mythic retains inherited DNA but cannot express or change it.
         /// </summary>
-        public static BattleMutationState ResolveAlienMutationState(string mutation)
-            => string.IsNullOrWhiteSpace(mutation) || string.Equals(mutation, "NONE", StringComparison.OrdinalIgnoreCase)
+        public static BattleMutationState ResolveAlienMutationState(string mutation, bool mutationLocked = false)
+            => mutationLocked ? BattleMutationState.SEALED
+                : string.IsNullOrWhiteSpace(mutation) || string.Equals(mutation, "NONE", StringComparison.OrdinalIgnoreCase)
                 ? BattleMutationState.NONE : BattleMutationState.ACTIVE;
 
         public static bool CanApplyInjectorToTarget(byte grade, BattleMutationState mutationState)
             => grade <= 4 && (mutationState == BattleMutationState.NONE || mutationState == BattleMutationState.ACTIVE
-                || mutationState == BattleMutationState.PENDING || mutationState == BattleMutationState.SEALED);
+                || mutationState == BattleMutationState.PENDING);
 
         public static bool AllowsKidnapInMatch(MyDefense.Shared.Contracts.MatchState state)
             => state == MyDefense.Shared.Contracts.MatchState.RUNNING;
@@ -67,8 +68,9 @@ namespace MyDefense.Battle
         private BattleSessionContext _boundSession;
         private readonly BattleKillDeduplicator _killDeduplicator = new();
         private bool _isDailyBattleSession;
-        // Entry snapshots are authority-local; only the resulting choice is replicated.
-        private readonly Dictionary<int, (BattleSessionContext session, string playerId, long[] pool, HashSet<long> owned)> _mythicPools = new();
+        // Entry snapshots stay on the authority. Only the three offers and their mutation locks replicate.
+        private readonly Dictionary<int, (BattleSessionContext session, string playerId, long[] pool)> _mythicPools = new();
+        private long[] _battleMythics;
         private float _mythicNoticeUntil;
         private string _mythicNotice;
         public string LocalMythicNotice => Time.unscaledTime < _mythicNoticeUntil ? _mythicNotice : null;
@@ -134,14 +136,13 @@ namespace MyDefense.Battle
         [Networked, Capacity(24)] private NetworkArray<byte> Player2BoardMutationRerollCounts => default;
         [Networked] private NetworkBool Player1MythicChoiceActive { get; set; }
         [Networked] private NetworkBool Player2MythicChoiceActive { get; set; }
-        [Networked] private NetworkBool Player1HasRerollPool { get; set; }
-        [Networked] private NetworkBool Player2HasRerollPool { get; set; }
-        // Only replicate the hint needed by the board. 0 = unknown, 1..4 = 0..3+ usable choices.
-        // Only permissions for visible board slots (0..23) and choice cards (24..26) are replicated.
-        [Networked] private uint Player1InjectorPermissions { get; set; }
-        [Networked] private uint Player2InjectorPermissions { get; set; }
+        // Board hint: 0 = awaiting entry data, 1..4 = 0..3+ battle candidates, regardless of ownership.
         [Networked] private byte Player1MythicReadiness { get; set; }
         [Networked] private byte Player2MythicReadiness { get; set; }
+        // Low three bits: mutation locked for offer 0..2. Bit 3: enough distinct battle candidates to reroll.
+        private const byte RerollAvailable = 1 << 3;
+        [Networked] private byte Player1ChoiceFlags { get; set; }
+        [Networked] private byte Player2ChoiceFlags { get; set; }
         [Networked] private int Player1MythicChoiceSlot { get; set; }
         [Networked] private int Player2MythicChoiceSlot { get; set; }
         [Networked] private int Player1MythicFreeRerolls { get; set; }
@@ -412,8 +413,8 @@ namespace MyDefense.Battle
             if (!IsValidBoardIndex(slotIndex)) return MutationStateNone;
             byte state = playerSlot == 1 ? Player1BoardMutationStates[slotIndex]
                 : playerSlot == 2 ? Player2BoardMutationStates[slotIndex] : MutationStateNone;
-            // A rejoined player can still carry DNA written with the previous lifecycle.
-            return state == MutationStatePending || state == MutationStateSealed
+            // Do not reactivate a locked Mythic on reconnect or after moving its tile.
+            return state == MutationStatePending
                 ? (byte)ResolveAlienMutationState(GetBoardMutationType(playerSlot, slotIndex))
                 : state;
         }
@@ -484,7 +485,10 @@ namespace MyDefense.Battle
         }
 
         public bool IsMythicChoiceActive(int playerSlot) => playerSlot == 1 ? Player1MythicChoiceActive : playerSlot == 2 && Player2MythicChoiceActive;
-        public bool HasMythicRerollPool(int playerSlot) => playerSlot == 1 ? Player1HasRerollPool : playerSlot == 2 && Player2HasRerollPool;
+        private byte ChoiceFlags(int playerSlot) => playerSlot == 1 ? Player1ChoiceFlags : playerSlot == 2 ? Player2ChoiceFlags : (byte)0;
+        public bool HasMythicRerollPool(int playerSlot) => (ChoiceFlags(playerSlot) & RerollAvailable) != 0;
+        public bool IsMythicCandidateLocked(int playerSlot, int index)
+            => index >= 0 && index < 3 && IsMythicChoiceActive(playerSlot) && (ChoiceFlags(playerSlot) & (1 << index)) != 0;
 
         public int MythicChoicesForHint(int playerSlot)
         {
@@ -498,10 +502,10 @@ namespace MyDefense.Battle
         private void ResetMythicPools()
         {
             _mythicPools.Clear();
-            Player1InjectorPermissions = Player2InjectorPermissions = 0;
             _mythicNoticeUntil = 0;
-            Player1HasRerollPool = Player2HasRerollPool = false;
             Player1MythicReadiness = Player2MythicReadiness = 0;
+            _battleMythics = null;
+            Player1ChoiceFlags = Player2ChoiceFlags = 0;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _showroomMythicPool = null;
 #endif
@@ -526,22 +530,24 @@ namespace MyDefense.Battle
                 && string.Equals(session.CanonicalContentHash, _executor.CanonicalContentHash, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal bool BindMythicUnlocks(BattleSessionContext session, int slot, string playerId, long[] unlockedIds)
+        internal bool BindMythicUnlocks(BattleSessionContext session, int slot, string playerId, long[] unlockedIds,
+            IReadOnlyCollection<long> validAttackIds)
         {
-            if (unlockedIds == null || !MatchesEntryPlayer(session, slot, playerId)) return false;
-            // Remounting the board must not change an already-open choice or its reroll eligibility.
+            if (!MatchesEntryPlayer(session, slot, playerId) || unlockedIds == null
+                || !BattleMergeResultResolver.TryGetBattleMythicPool(validAttackIds, out var canonical)) return false;
+            _battleMythics ??= canonical;
+            // A reconnect cannot change the mutation permissions captured on entry.
             if (_mythicPools.TryGetValue(slot, out var existing)
                 && existing.session == session && existing.playerId == playerId) return true;
-            if (!BattleMergeResultResolver.TryReadMythicPool(out long[] pool)) return false;
-            _mythicPools[slot] = (session, playerId, pool, new HashSet<long>(unlockedIds));
-            RefreshInjectorPermissions(slot);
-            byte readiness = (byte)(1 + Math.Min(3, pool.Length));
+            long[] pool = BattleMergeResultResolver.FilterOwnedMythics(_battleMythics, unlockedIds);
+            _mythicPools[slot] = (session, playerId, pool);
+            byte readiness = (byte)(1 + Math.Min(3, _battleMythics.Length));
             if (slot == 1) Player1MythicReadiness = readiness;
             else Player2MythicReadiness = readiness;
             return true;
         }
 
-        private long[] GetMythicPool(int slot)
+        private long[] GetOwnedMythics(int slot)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (_showroomMythicPool != null) return _showroomMythicPool;
@@ -550,38 +556,17 @@ namespace MyDefense.Battle
                 ? entry.pool : null;
         }
 
-        private bool OwnsMythic(int player, long id)
+        private bool IsOwnedMythic(int slot, long id)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Free placement can also exercise development-only Mythics excluded from choices.
             if (_showroomMythicPool != null) return true;
 #endif
-            return _mythicPools.TryGetValue(player, out var entry) && entry.owned.Contains(id)
-                && MatchesEntryPlayer(entry.session, player, entry.playerId);
+            long[] owned = GetOwnedMythics(slot);
+            return owned != null && Array.IndexOf(owned, id) >= 0;
         }
 
-        private void RefreshInjectorPermissions(int player)
-        {
-            uint permissions = 0;
-            for (int i = 0; i < 24; ++i)
-                if (IsBoardOccupied(player, i) && GetBoardGrade(player, i) == 4 && OwnsMythic(player, GetBoardAlienId(player, i)))
-                    permissions |= 1u << i;
-            if (IsMythicChoiceActive(player))
-                for (int i = 0; i < 3; ++i)
-                    if (OwnsMythic(player, GetMythicChoiceCandidate(player, i))) permissions |= 1u << (24 + i);
-            if (player == 1) Player1InjectorPermissions = permissions;
-            else Player2InjectorPermissions = permissions;
-        }
-
-        private uint InjectorPermissions(int player) => player == 1 ? Player1InjectorPermissions : Player2InjectorPermissions;
-
-        public bool IsChoiceInjectorLocked(int player, int index) => (uint)index < 3u && IsMythicChoiceActive(player)
-            && (InjectorPermissions(player) & (1u << (24 + index))) == 0;
-
-        public bool IsBoardInjectorLocked(int player, int slot) => IsValidBoardIndex(slot)
-            && IsBoardOccupied(player, slot) && GetBoardGrade(player, slot) == 4
-            && (InjectorPermissions(player) & (1u << slot)) == 0;
-
-        internal bool BothEntrySnapshotsReady => GetMythicPool(1) != null && GetMythicPool(2) != null;
+        internal bool BothEntrySnapshotsReady => GetOwnedMythics(1) != null && GetOwnedMythics(2) != null;
         internal AlphaBattleSession Alpha => _localLifecycle != null ? _localLifecycle.Alpha : null;
 
         public event Action<int, int, int> LocalMythicMergeRejected;
@@ -590,8 +575,8 @@ namespace MyDefense.Battle
         private void RPC_MythicMergeRejected(int playerSlot, int source, int target, int available)
         {
             if (GetNetworkedPlayerSlot(Runner.LocalPlayer) != playerSlot) return;
-            _mythicNotice = available < 0 ? "신화 후보 정보 미수신 · 합성 보류"
-                : $"신화 합성에 후보 3종 필요 · 현재 {available}종";
+            _mythicNotice = available < 0 ? "신화 해금 정보 미수신 · 합성 보류"
+                : "신화 후보 정보 오류 · 합성 보류";
             _mythicNoticeUntil = Time.unscaledTime + 4f;
             LocalMythicMergeRejected?.Invoke(playerSlot, source, target);
         }
@@ -893,7 +878,7 @@ namespace MyDefense.Battle
                 return;
             }
             int local = GetNetworkedPlayerSlot(Runner.LocalPlayer);
-            if (local > 0 && IsBoardInjectorLocked(local, targetSlotIndex))
+            if (local > 0 && IsValidBoardIndex(targetSlotIndex) && IsBoardMutationSealed(local, targetSlotIndex))
             {
                 NotifyInjectorLocked(local, sourceSlotIndex, targetSlotIndex);
                 return;
@@ -1001,14 +986,14 @@ namespace MyDefense.Battle
             var targetMutationState = (BattleMutationState)GetBoardMutationState(playerSlot, targetSlotIndex);
             if (!board[sourceSlotIndex] || mutationStates[sourceSlotIndex] != MutationStateInjector
                 || string.IsNullOrWhiteSpace(mutationType) || !board[targetSlotIndex]
-                || alienIds[targetSlotIndex] <= 0
-                || !CanApplyInjectorToTarget(grades[targetSlotIndex], targetMutationState)) return;
-            // Never authorize spending from the presentation mask. Check the acting player's entry snapshot.
-            if (grades[targetSlotIndex] == 4 && !OwnsMythic(playerSlot, alienIds[targetSlotIndex]))
+                || alienIds[targetSlotIndex] <= 0) return;
+            if (targetMutationState == BattleMutationState.SEALED
+                || (grades[targetSlotIndex] == 4 && !IsOwnedMythic(playerSlot, alienIds[targetSlotIndex])))
             {
                 RPC_InjectorLocked(playerSlot, sourceSlotIndex, targetSlotIndex);
                 return;
             }
+            if (!CanApplyInjectorToTarget(grades[targetSlotIndex], targetMutationState)) return;
             board.Set(sourceSlotIndex, false);
             alienIds.Set(sourceSlotIndex, 0);
             grades.Set(sourceSlotIndex, 0);
@@ -1050,7 +1035,8 @@ namespace MyDefense.Battle
         private void ApplyMutationRequest(int playerSlot, int slotIndex)
         {
             if (!CanProcessBoardCommand || IsMythicChoiceActive(playerSlot)
-                || !TryGetMutationAction(playerSlot, slotIndex, out bool initialActivation, out int cost))
+                || !TryGetMutationAction(playerSlot, slotIndex, out bool initialActivation, out int cost)
+                || !IsOwnedMythic(playerSlot, GetBoardAlienId(playerSlot, slotIndex)))
                 return;
 
             LaneType lane = playerSlot == 1 ? LaneType.Player1Lane : playerSlot == 2 ? LaneType.Player2Lane : (LaneType)(-1);
@@ -1119,7 +1105,6 @@ namespace MyDefense.Battle
             mutationStates.Set(fromSlotIndex, MutationStateNone);
             mutationRerolls.Set(toSlotIndex, mutationRerolls[fromSlotIndex]);
             mutationRerolls.Set(fromSlotIndex, 0);
-            if (grade == 4) RefreshInjectorPermissions(playerSlot);
             RPC_BoardChanged(playerSlot, fromSlotIndex, toSlotIndex, false, alienId, grade);
         }
 
@@ -1156,7 +1141,6 @@ namespace MyDefense.Battle
             byte sourceMutationRerolls = mutationRerolls[sourceSlotIndex];
             mutationRerolls.Set(sourceSlotIndex, mutationRerolls[targetSlotIndex]);
             mutationRerolls.Set(targetSlotIndex, sourceMutationRerolls);
-            if (sourceGrade == 4 || targetGrade == 4) RefreshInjectorPermissions(playerSlot);
             RPC_BoardSwapped(playerSlot, sourceSlotIndex, targetSlotIndex);
         }
 
@@ -1193,18 +1177,17 @@ namespace MyDefense.Battle
             byte inheritedState = (byte)ResolveAlienMutationState(inheritedMutation);
             if (grades[sourceSlotIndex] == 3)
             {
-                long[] pool = GetMythicPool(playerSlot);
-                if (!BattleMergeResultResolver.TryPickMythics(seed, pool, null, out long[] candidates))
+                long[] owned = GetOwnedMythics(playerSlot);
+                if (owned == null
+                    || (_battleMythics == null && !BattleMergeResultResolver.TryReadMythicPool(out _battleMythics))
+                    || !BattleMergeResultResolver.TryPickMythics(seed, _battleMythics, null, out long[] candidates))
                 {
-                    Debug.Log($"[Fusion] Mythic merge rejected: player={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, eligible={pool?.Length ?? -1}.");
-                    RPC_MythicMergeRejected(playerSlot, sourceSlotIndex, targetSlotIndex, pool?.Length ?? -1);
+                    int available = owned == null ? -1 : (_battleMythics?.Length ?? 0);
+                    Debug.Log($"[Fusion] Mythic merge rejected: player={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, eligible={available}.");
+                    RPC_MythicMergeRejected(playerSlot, sourceSlotIndex, targetSlotIndex, available);
                     return;
                 }
-                // The three current candidates must all be excluded on a reroll.
-                if (playerSlot == 1) Player1HasRerollPool = pool.Length >= 6;
-                else Player2HasRerollPool = pool.Length >= 6;
-                SetMythicChoice(playerSlot, targetSlotIndex, candidates);
-                RefreshInjectorPermissions(playerSlot);
+                SetMythicChoice(playerSlot, targetSlotIndex, candidates, owned);
                 mutations.Set(targetSlotIndex, inheritedMutation);
                 mutationStates.Set(targetSlotIndex, inheritedState);
                 mutationRerolls.Set(targetSlotIndex, 0);
@@ -1236,10 +1219,23 @@ namespace MyDefense.Battle
             Debug.Log($"[Fusion] Merge request authorized: slot={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, alienId={alienIds[targetSlotIndex]}, grade={grades[targetSlotIndex]}.");
         }
 
-        private void SetMythicChoice(int playerSlot, int targetSlotIndex, long[] candidates)
+        private void WriteMythicCandidates(int playerSlot, long[] candidates, long[] owned)
         {
             NetworkArray<long> target = playerSlot == 1 ? Player1MythicChoiceCandidates : Player2MythicChoiceCandidates;
-            for (int index = 0; index < 3; index++) target.Set(index, candidates[index]);
+            // Three different replacements must remain after excluding the current choices.
+            byte flags = _battleMythics.Length >= 6 ? RerollAvailable : (byte)0;
+            for (int index = 0; index < 3; index++)
+            {
+                target.Set(index, candidates[index]);
+                if (Array.IndexOf(owned, candidates[index]) < 0) flags |= (byte)(1 << index);
+            }
+            if (playerSlot == 1) Player1ChoiceFlags = flags;
+            else Player2ChoiceFlags = flags;
+        }
+
+        private void SetMythicChoice(int playerSlot, int targetSlotIndex, long[] candidates, long[] owned)
+        {
+            WriteMythicCandidates(playerSlot, candidates, owned);
             if (playerSlot == 1)
             {
                 Player1MythicChoiceSlot = targetSlotIndex;
@@ -1306,8 +1302,8 @@ namespace MyDefense.Battle
             bool active = playerSlot == 1 ? Player1MythicChoiceActive : Player2MythicChoiceActive;
             int targetSlot = playerSlot == 1 ? Player1MythicChoiceSlot : Player2MythicChoiceSlot;
             if (!active || !IsValidBoardIndex(targetSlot) || candidates[candidateIndex] <= 0) return;
-            long[] pool = GetMythicPool(playerSlot);
-            if (pool == null || Array.IndexOf(pool, candidates[candidateIndex]) < 0) return;
+            long[] owned = GetOwnedMythics(playerSlot);
+            if (owned == null || _battleMythics == null || Array.IndexOf(_battleMythics, candidates[candidateIndex]) < 0) return;
             NetworkArray<NetworkBool> board = playerSlot == 1 ? Player1BoardOccupied : Player2BoardOccupied;
             NetworkArray<long> alienIds = playerSlot == 1 ? Player1BoardAlienIds : Player2BoardAlienIds;
             NetworkArray<byte> grades = playerSlot == 1 ? Player1BoardGrades : Player2BoardGrades;
@@ -1318,7 +1314,8 @@ namespace MyDefense.Battle
             alienIds.Set(targetSlot, candidates[candidateIndex]);
             grades.Set(targetSlot, 4);
             string inheritedMutation = mutations[targetSlot].ToString();
-            mutationStates.Set(targetSlot, (byte)ResolveAlienMutationState(inheritedMutation));
+            bool mutationLocked = Array.IndexOf(owned, candidates[candidateIndex]) < 0;
+            mutationStates.Set(targetSlot, (byte)ResolveAlienMutationState(inheritedMutation, mutationLocked));
             mutationRerolls.Set(targetSlot, 0);
             if (playerSlot == 1)
             {
@@ -1330,7 +1327,6 @@ namespace MyDefense.Battle
                 Player2MythicChoiceActive = false;
                 Player2MythicChoiceTimer = default;
             }
-            RefreshInjectorPermissions(playerSlot);
             RPC_BoardChanged(playerSlot, targetSlot, targetSlot, true, candidates[candidateIndex], 4);
             Debug.Log($"[Fusion] Mythic choice selected: slot={playerSlot}, target={targetSlot}, alienId={candidates[candidateIndex]}.");
         }
@@ -1347,11 +1343,10 @@ namespace MyDefense.Battle
             long[] previous = new long[3];
             for (int index = 0; index < 3; index++) previous[index] = GetMythicChoiceCandidate(playerSlot, index);
             ulong seed = (ulong)Runner.Tick.Raw ^ (ulong)(playerSlot * 997 + freeUsed * 31 + paidUsed * 131);
-            if (!BattleMergeResultResolver.TryPickMythics(seed, GetMythicPool(playerSlot), previous, out long[] next)) return;
+            long[] owned = GetOwnedMythics(playerSlot);
+            if (owned == null || !BattleMergeResultResolver.TryPickMythics(seed, _battleMythics, previous, out long[] next)) return;
             if (freeUsed >= freeLimit && !TrySpendGold(playerSlot == 1 ? LaneType.Player1Lane : LaneType.Player2Lane, paidCost, out _)) return;
-            NetworkArray<long> target = playerSlot == 1 ? Player1MythicChoiceCandidates : Player2MythicChoiceCandidates;
-            for (int index = 0; index < 3; index++) target.Set(index, next[index]);
-            RefreshInjectorPermissions(playerSlot);
+            WriteMythicCandidates(playerSlot, next, owned);
             if (playerSlot == 1)
             {
                 if (freeUsed < freeLimit) Player1MythicFreeRerolls++;
@@ -1603,7 +1598,6 @@ namespace MyDefense.Battle
             byte gradeCode = kidnapResult.IsInjector ? byte.MaxValue : kidnapResult.GradeCode;
             if (identity.PlayerSlot == 1) Player1BoardGrades.Set(slotIndex, gradeCode);
             else Player2BoardGrades.Set(slotIndex, gradeCode);
-            if (gradeCode == 4) RefreshInjectorPermissions(identity.PlayerSlot);
             if (kidnapResult.IsInjector) RPC_InjectorApplied(identity.PlayerSlot, slotIndex, kidnapResult.MutationType);
             else RPC_KidnapApplied(identity.PlayerSlot, slotIndex, kidnapResult.AlienId);
             Debug.Log($"[Fusion] Kidnap request authorized: slot={identity.PlayerSlot}, result={(kidnapResult.IsInjector ? kidnapResult.MutationType : kidnapResult.AlienId.ToString())}, cost={cost}, remaining={remainingGold}.");

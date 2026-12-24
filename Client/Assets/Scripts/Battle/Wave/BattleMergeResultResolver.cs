@@ -54,7 +54,20 @@ namespace MyDefense.Battle
         {
             pool = null;
             if (unlockedMythicIds == null || !TryReadMythicPool(out long[] canonical)) return false;
-            pool = canonical.Where(id => unlockedMythicIds.Contains(id)).ToArray();
+            pool = FilterOwnedMythics(canonical, unlockedMythicIds);
+            return true;
+        }
+
+        internal static long[] FilterOwnedMythics(long[] canonical, IReadOnlyCollection<long> unlockedMythicIds)
+            => canonical.Where(id => unlockedMythicIds.Contains(id)).ToArray();
+
+        // Only IDs with valid damage, attack rate and range are supplied by the entry catalog.
+        public static bool TryGetBattleMythicPool(IReadOnlyCollection<long> validAttackIds, out long[] pool)
+        {
+            pool = null;
+            if (validAttackIds == null || !TryReadMythicPool(out long[] canonical)
+                || !canonical.All(id => validAttackIds.Contains(id))) return false;
+            pool = canonical;
             return true;
         }
 
@@ -74,10 +87,6 @@ namespace MyDefense.Battle
             catch (Exception) { return false; }
             if (choice?.excludedAlienIds == null || choice.mythicChoices?.FirstOrDefault()?.enabled != true) return false;
             var excluded = new HashSet<long>(choice.excludedAlienIds);
-            // Roster 07 has two unassigned Mythic records. Unlike account locks, these
-            // are unreleased slots. Keep the separate canonical exclusions (breeding) intact.
-            excluded.Add(45);
-            excluded.Add(46);
             pool = (document?.items ?? Array.Empty<AlienSpec>())
                 .Where(item => item != null && item.alienId > 0 && string.Equals(item.grade, "MYTHIC", StringComparison.Ordinal) && !excluded.Contains(item.alienId))
                 .Select(item => item.alienId)

@@ -111,9 +111,9 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(unit.transform.position, Is.EqualTo(origin));
         }
 
-        [TestCase(3, 2, -1, "신화 후보 정보 미수신")]
-        [TestCase(3, 1, 0, "신화 후보 부족  0/3")]
-        [TestCase(3, 1, 2, "신화 후보 부족  2/3")]
+        [TestCase(3, 2, -1, "신화 정보 수신 중")]
+        [TestCase(3, 1, 0, "전투 후보 부족  0/3")]
+        [TestCase(3, 1, 2, "전투 후보 부족  2/3")]
         [TestCase(3, 2, 3, "합성 가능  2")]
         [TestCase(0, 2, -1, "합성 가능  2")]
         [TestCase(4, 0, 3, "최고 등급")]

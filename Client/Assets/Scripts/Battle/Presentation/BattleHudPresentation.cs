@@ -27,9 +27,11 @@ namespace MyDefense.Battle.Presentation
             public int ChoiceSeconds, ChoiceDuration, ChoiceSlot;
             public int RerollPrice { get; private set; }
             public string RerollDetail { get; private set; } = "";
-            public readonly bool[] ChoiceInjectorLocked = new bool[3];
             public long SelectionAlienId;
             public readonly long[] ChoiceIds = new long[3];
+            public readonly bool[] ChoiceMutationLocked = new bool[3];
+            public string ChoiceMutationHint(int i) => ChoiceIds[i] <= 0 ? ""
+                : ChoiceMutationLocked[i] ? "변이 미해금" : "변이 가능";
 
             public bool HasThreeChoices => ChoiceIds[0] > 0 && ChoiceIds[1] > 0 && ChoiceIds[2] > 0
                 && ChoiceIds[0] != ChoiceIds[1] && ChoiceIds[0] != ChoiceIds[2] && ChoiceIds[1] != ChoiceIds[2];
@@ -47,7 +49,7 @@ namespace MyDefense.Battle.Presentation
             {
                 RerollPrice = freeLeft > 0 ? 0 : cost;
                 CanReroll = CanChoose && sufficientPool && (freeLeft > 0 || paidLeft > 0 && Gold >= cost);
-                RerollDetail = !sufficientPool ? "리롤 후보 부족"
+                RerollDetail = !sufficientPool ? "후보 부족"
                     : freeLeft > 0 ? $"무료 {freeLeft}회 남음"
                     : paidLeft <= 0 ? "횟수 소진"
                     : Gold < cost ? $"골드 부족 · {GoldAmount(cost)} G"
@@ -818,6 +820,7 @@ namespace MyDefense.Battle.Presentation
             public Image Portrait;
             public Text Name, Emblem, Number, Concept, Action;
             public long Id;
+            public bool MutationLocked;
         }
 
         private Button AugmentButton(string key, int index)
@@ -948,10 +951,13 @@ namespace MyDefense.Battle.Presentation
             for (int i = 0; i < 3; i++)
             {
                 var card = _choices[i];
+                if (open && (card.Id != _state.ChoiceIds[i] || card.MutationLocked != _state.ChoiceMutationLocked[i]))
+                {
+                    card.MutationLocked = _state.ChoiceMutationLocked[i];
+                    card.Number.text = _state.ChoiceIds[i] > 0 ? $"0{i+1} · {_state.ChoiceMutationHint(i)}" : $"0{i+1}";
+                    card.Number.color = card.MutationLocked ? new Color32(255,220,143,255) : new Color32(151,231,255,255);
+                }
                 BindChoice(card, open ? _state.ChoiceIds[i] : 0);
-                bool locked = open && _state.ChoiceInjectorLocked[i];
-                card.Number.text = locked ? "인젝터 잠김" : $"0{i+1}";
-                card.Number.color = locked ? new Color32(255, 205, 120, 255) : new Color32(151, 231, 255, 255);
                 PaintChoiceButton(card.Button, card.Action, available);
             }
             if (!open)
@@ -994,7 +1000,7 @@ namespace MyDefense.Battle.Presentation
                 Place((RectTransform)card.Button.transform,area);
                 void InCard(RectTransform rect, float y, float height, float margin)
                     => Local(rect,margin*s,y*cardHeight,cardWidth-2*margin*s,height*cardHeight);
-                InCard(card.Number.rectTransform,.91f,.075f,5);
+                InCard(card.Number.rectTransform,.889f,.083f,11);
                 float side = Mathf.Min(cardWidth - 10*s, .437f*cardHeight);
                 float portraitY = .492f * cardHeight;
                 Local(card.Portrait.rectTransform, (cardWidth-side)*.5f, portraitY, side, side);

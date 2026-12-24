@@ -246,7 +246,7 @@ namespace MyDefenseGame.Editor.Tests
             }
         }
 
-        [UnityTest] public IEnumerator MythicChoiceIncludesLockedUnitsButInjectorRequiresOwnership()
+        [UnityTest] public IEnumerator EntryOwnershipGuardsLegendaryMaterialsAndRerollCosts()
         {
             var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
             Assert.NotNull(v);
@@ -254,14 +254,16 @@ namespace MyDefenseGame.Editor.Tests
             while (!v.Ready && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
             Assert.True(v.Ready, v.Status);
             var a = v.Authority;
+            Assert.True(a.InitializeInGameGold(500, 500));
             Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
             Assert.True(a.SetPlayerConnectionState(2, "balance-lab-p2", default, false));
             var session = a.Executor.RuntimeSession;
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
             // Disable the isolated showroom's full-pool override to exercise the real authority.
             void ResetPools() => typeof(BattleWaveStateAuthority).GetMethod("ResetMythicPools", flags).Invoke(a, null);
+            long[] validAttacks = Enumerable.Range(29, 18).Select(id => (long)id).ToArray();
             bool Bind(BattleSessionContext entry, int slot, string player, params long[] ids) =>
-                (bool)typeof(BattleWaveStateAuthority).GetMethod("BindMythicUnlocks", flags).Invoke(a, new object[] { entry, slot, player, ids });
+                (bool)typeof(BattleWaveStateAuthority).GetMethod("BindMythicUnlocks", flags).Invoke(a, new object[] { entry, slot, player, ids, validAttacks });
             ResetPools();
             Assert.False(Bind(new BattleSessionContext("stale", session.CanonicalBalanceVersion, session.CanonicalContentHash,
                 session.BattleContentVersion, session.BattleContentHash, 0), 1, "balance-lab-p1", 29, 30, 31));
@@ -269,8 +271,6 @@ namespace MyDefenseGame.Editor.Tests
             Assert.True(Bind(session, 2, "balance-lab-p2", 32, 33, 34, 35, 36, 37));
             Assert.True(a.TryBalanceShowroomSpawn(1, 0, 1, "SWIFT"));
             Assert.True(a.TryBalanceShowroomSpawn(1, 1, 1, "TOXIC"));
-            // Test budget covers the 100 G reroll and a separate 300 G Mutation.
-            Assert.True(a.InitializeInGameGold(500, 500));
             int gold = a.GetInGameGoldForPlayerSlot(1);
             void AssertRejected()
             {
@@ -285,16 +285,21 @@ namespace MyDefenseGame.Editor.Tests
             }
             AssertRejected();
             Assert.False(Bind(session, 1, "balance-lab-p1", null));
-            Assert.True(Bind(session, 1, "balance-lab-p1"));
+            Assert.True(Bind(session, 1, "balance-lab-p1", 29, 30, 47, 48));
             Assert.AreEqual(3, a.MythicChoicesForHint(1));
             a.RequestMergeOrSwap(0, 1);
             Assert.True(a.IsMythicChoiceActive(1));
             Assert.True(a.HasMythicRerollPool(1));
-            long[] Choices() => Enumerable.Range(0, 3).Select(i => a.GetMythicChoiceCandidate(1, i)).ToArray();
+            long[] Choices()
+            {
+                var ids = Enumerable.Range(0, 3).Select(i => a.GetMythicChoiceCandidate(1, i)).ToArray();
+                Assert.AreEqual(3, ids.Distinct().Count());
+                Assert.True(ids.All(id => id >= 29 && id <= 46));
+                for (int i = 0; i < ids.Length; i++)
+                    Assert.AreEqual(ids[i] > 30, a.IsMythicCandidateLocked(1, i));
+                return ids;
+            }
             var initial = Choices();
-            Assert.That(initial.Distinct().Count(), Is.EqualTo(3));
-            Assert.True(initial.All(id => id >= 29 && id <= 44));
-            Assert.True(Enumerable.Range(0,3).All(i => a.IsChoiceInjectorLocked(1,i)));
             var replacement = new BattleSessionContext("replacement", session.CanonicalBalanceVersion, session.CanonicalContentHash,
                 session.BattleContentVersion, session.BattleContentHash, 0, session.MapId);
             Assert.False(a.InitializeSession(replacement, new BattlePlayerIdentityMap("balance-lab-p1", "balance-lab-p2")));
@@ -303,50 +308,98 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(Choices(), Is.EqualTo(initial));
             a.RequestMythicReroll();
             var free = Choices();
-            Assert.False(free.Intersect(initial).Any());
+            Assert.False(initial.Intersect(free).Any());
             Assert.AreEqual(1, a.GetMythicFreeRerolls(1));
-            Assert.AreEqual(gold, a.GetInGameGoldForPlayerSlot(1));
+            Assert.That(a.GetMythicPaidRerolls(1), Is.Zero);
+            Assert.That(a.GetInGameGoldForPlayerSlot(1), Is.EqualTo(gold));
             a.RequestMythicReroll();
             var paid = Choices();
-            Assert.False(paid.Intersect(free).Any());
-            Assert.AreEqual(3, paid.Distinct().Count());
+            Assert.False(free.Intersect(paid).Any());
             Assert.AreEqual(1, a.GetMythicPaidRerolls(1));
             Assert.AreEqual(gold - 100, a.GetInGameGoldForPlayerSlot(1));
-            a.RequestMythicChoice(0);
-            Assert.AreEqual(paid[0], a.GetBoardAlienId(1, 1));
-            Assert.True(a.IsBoardInjectorLocked(1,1));
-            string dna = a.GetBoardMutationType(1,1);
-            Assert.True(dna == "SWIFT" || dna == "TOXIC");
-            Assert.AreEqual(BattleMutationState.ACTIVE, (BattleMutationState)a.GetBoardMutationState(1,1));
-            Assert.True(a.TryBalanceShowroomSpawn(1,2,0,"GIANT",true));
-            bool rejected = false;
-            a.LocalMythicMergeRejected += (p, from, to) => rejected = p == 1 && from == 2 && to == 1;
-            a.RequestUseInjector(2,1);
-            Assert.True(rejected);
-            Assert.True(a.IsBoardInjector(1,2));
-            Assert.AreEqual("GIANT", a.GetBoardMutationType(1,2));
-            Assert.AreEqual(dna, a.GetBoardMutationType(1,1));
+            a.RequestMythicReroll();
+            CollectionAssert.AreEqual(paid, Choices());
             Assert.AreEqual(gold - 100, a.GetInGameGoldForPlayerSlot(1));
-            Assert.True(a.TryBalanceShowroomSpawn(1,3,32,"NONE"));
-            Assert.True(a.TryBalanceShowroomSpawn(2,3,32,"NONE"));
-            Assert.True(a.IsBoardInjectorLocked(1,3));
-            Assert.False(a.IsBoardInjectorLocked(2,3));
+            // Reconnecting with more unlocks must not change this match's permissions.
+            Assert.True(Bind(session, 1, "balance-lab-p1", paid));
+            var choice = BattleReconnectSnapshotBuilder.Capture(session, a, a.Executor).mythicChoices.Single();
+            CollectionAssert.AreEqual(paid, choice.candidateAlienIds);
+            int locked = System.Array.FindIndex(paid, id => id > 30);
+            string inherited = a.GetBoardMutationType(1, 1);
+            Assert.True(inherited == "SWIFT" || inherited == "TOXIC");
+            a.RequestMythicChoice(locked);
+            Assert.AreEqual(paid[locked], a.GetBoardAlienId(1, 1));
+            Assert.True(a.IsBoardMutationSealed(1, 1));
+            yield return null;
+            var attack = v.Board.UnitAt(1, 1).GetComponent<UnitAttack>();
+            Assert.True(attack.enabled);
+            Assert.AreEqual("NONE", Snapshot(attack).ActiveMutationType);
+            Assert.Positive(Snapshot(attack).Damage);
+            a.RequestMove(1, 3);
+            Assert.True(a.IsBoardMutationSealed(1, 3));
+            var unit = BattleReconnectSnapshotBuilder.Capture(session, a, a.Executor).boardObjects.Single();
+            Assert.AreEqual(BattleMutationState.SEALED, unit.mutationState);
+            Assert.AreEqual(inherited, unit.pendingMutationType);
+            Assert.IsNull(unit.activeMutationType);
+            Assert.True(a.TryBalanceShowroomSpawn(1, 2, 0, "FROZEN", injector: true));
+            Assert.False(a.TryGetMutationAction(1, 3, out _, out _));
+            bool rejected = false;
+            a.LocalMythicMergeRejected += (p, from, to) => rejected = p == 1 && from == 2 && to == 3;
+            a.RequestUseInjector(2, 3);
+            Assert.True(rejected, "A rejected drop must release the pending drag.");
+            Assert.AreEqual("FROZEN", a.GetBoardMutationType(1, 2));
             a.RequestMutation(3);
-            Assert.AreEqual(gold - 400, a.GetInGameGoldForPlayerSlot(1));
-            Assert.AreEqual(BattleMutationState.ACTIVE, (BattleMutationState)a.GetBoardMutationState(1,3));
+            Assert.True(a.IsBoardInjector(1, 2));
+            Assert.AreEqual(inherited, a.GetBoardMutationType(1, 3));
+            Assert.True(a.IsBoardMutationSealed(1, 3));
+            Assert.Zero(a.GetBoardMutationRerollCount(1, 3));
+            Assert.AreEqual(gold - 100, a.GetInGameGoldForPlayerSlot(1));
+
+            // A received empty list is valid. Auto-selection must also lock a pure Mythic.
+            ResetPools();
+            Assert.True(Bind(session, 1, "balance-lab-p1"));
+            Assert.AreEqual(3, a.MythicChoicesForHint(1));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 0, 1, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 1, 1, "NONE"));
+            a.RequestMergeOrSwap(0, 1);
+            Assert.True(a.IsMythicChoiceActive(1));
+            a.RequestMythicReroll();
+            Assert.AreEqual(1, a.GetMythicFreeRerolls(1));
+            for (int i = 0; i < 3; i++) Assert.True(a.IsMythicCandidateLocked(1, i));
+            long first = a.GetMythicChoiceCandidate(1, 0);
+            deadline = Time.realtimeSinceStartupAsDouble + a.GetMythicChoiceRemainingSeconds(1) + 5;
+            while (a.IsMythicChoiceActive(1) && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.False(a.IsMythicChoiceActive(1));
+            Assert.AreEqual(first, a.GetBoardAlienId(1, 1));
+            Assert.True(a.IsBoardMutationSealed(1, 1));
+            Assert.False(a.TryGetMutationAction(1, 1, out _, out _));
+            Assert.GreaterOrEqual(a.GetInGameGoldForPlayerSlot(1), 300);
+            a.RequestUseInjector(2, 1);
+            a.RequestMutation(1);
+            Assert.True(a.IsBoardInjector(1, 2));
+            Assert.AreEqual(gold - 100, a.GetInGameGoldForPlayerSlot(1));
+            var pure = BattleReconnectSnapshotBuilder.Capture(session, a, a.Executor).boardObjects.Single(x => x.gridX * 6 + x.gridY == 1);
+            Assert.AreEqual(BattleMutationState.SEALED, pure.mutationState);
+            Assert.IsNull(pure.pendingMutationType);
+            Assert.IsNull(pure.activeMutationType);
+
+            // The same species can be sealed for one player and available to the other.
             ResetPools();
             Assert.True(Bind(session, 1, "balance-lab-p1", 32));
-            Assert.False(a.IsBoardInjectorLocked(1,3));
+            Assert.True(Bind(session, 2, "balance-lab-p2"));
+            Assert.True(a.TryBalanceShowroomSpawn(1,4,32,"NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(2,4,32,"NONE"));
+            Assert.False(a.IsBoardMutationSealed(1,4));
+            Assert.True(a.IsBoardMutationSealed(2,4));
             Assert.True(a.TryBalanceShowroomSpawn(1,5,34,"NONE"));
-            a.RequestMergeOrSwap(3,5);
-            Assert.True(a.IsBoardInjectorLocked(1,3));
-            Assert.False(a.IsBoardInjectorLocked(1,5));
+            a.RequestMergeOrSwap(4,5);
+            Assert.True(a.IsBoardMutationSealed(1,4));
+            Assert.False(a.IsBoardMutationSealed(1,5));
             Assert.AreEqual(32, a.GetBoardAlienId(1,5));
-            a.RequestMove(5,4);
-            Assert.False(a.IsBoardInjectorLocked(1,4));
-            a.RequestUseInjector(2,4);
+            a.RequestMove(5,6);
+            a.RequestUseInjector(2,6);
             Assert.False(a.IsBoardOccupied(1,2));
-            Assert.AreEqual("GIANT", a.GetBoardMutationType(1,4));
+            Assert.AreEqual("FROZEN", a.GetBoardMutationType(1,6));
         }
 
         [UnityTest] public IEnumerator MythicChoiceKeepsInjectedDnaInReconnectAndFirstBasicHit()
@@ -388,6 +441,7 @@ namespace MyDefenseGame.Editor.Tests
 
             a.RequestMergeOrSwap(0, 1);
             var choice = Capture(1, "LEGEND").mythicChoices.Single();
+            for (int i = 0; i < 3; i++) Assert.False(a.IsMythicCandidateLocked(1, i));
             Assert.AreEqual(1, choice.playerSlot);
             Assert.AreEqual(1, choice.targetBoardSlot);
             CollectionAssert.AreEqual(Enumerable.Range(0, 3).Select(i => a.GetMythicChoiceCandidate(1, i)), choice.candidateAlienIds);

@@ -372,6 +372,19 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
+        public void EntryNeedsAttackStatsForEvenLockedCandidatesButNotExcludedMythics()
+        {
+            var available = Enumerable.Range(29, 18).Select(id => (long)id).ToArray();
+            Assert.False(BattleMergeResultResolver.TryGetBattleMythicPool(null, out _));
+            Assert.False(BattleMergeResultResolver.TryGetBattleMythicPool(new long[] { 29, 30 }, out _));
+            Assert.False(BattleMergeResultResolver.TryGetBattleMythicPool(
+                available.Where(id => id != 46).Concat(new long[] { 47, 48 }).ToArray(), out var missing));
+            Assert.IsNull(missing);
+            Assert.True(BattleMergeResultResolver.TryGetBattleMythicPool(available, out var candidates));
+            CollectionAssert.AreEqual(available, candidates);
+        }
+
+        [Test]
         public void StandardGoldAndDailyWalletUseTheSamePlayerOneDefault()
         {
             Assert.That(BattleWaveStateAuthority.DefaultInitialInGameGold, Is.EqualTo(500));
@@ -382,7 +395,7 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
-        public void AugmentOffersEveryReleasedMythicAndNoReserveSlots()
+        public void AugmentCanDrawAllBattleMythicsExceptBreedingExclusives()
         {
             var pool = new HashSet<long>();
             for (ulong seed = 0; seed < 80; seed++)
@@ -391,7 +404,7 @@ namespace MyDefense.Battle.Tests
                 Assert.AreEqual(3, drawn.Distinct().Count());
                 pool.UnionWith(drawn);
             }
-            Assert.That(pool, Is.EquivalentTo(Enumerable.Range(29, 16).Select(i => (long)i)));
+            Assert.That(pool, Is.EquivalentTo(Enumerable.Range(29, 18).Select(i => (long)i)));
         }
 
         [Test]
@@ -509,7 +522,7 @@ namespace MyDefense.Battle.Tests
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.NONE), Is.True);
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.ACTIVE), Is.True);
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.PENDING), Is.True);
-            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.SEALED), Is.True);
+            Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.SEALED), Is.False);
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(grade, BattleMutationState.INJECTOR), Is.False);
             Assert.That(BattleWaveStateAuthority.CanApplyInjectorToTarget(5, BattleMutationState.NONE), Is.False);
         }
@@ -521,6 +534,10 @@ namespace MyDefense.Battle.Tests
         [Test]
         public void ReconnectSnapshotPreservesPendingAndSealedMutationDna()
         {
+            Assert.That(BattleWaveStateAuthority.ResolveAlienMutationState("FROZEN", true), Is.EqualTo(BattleMutationState.SEALED));
+            Assert.That(BattleWaveStateAuthority.ResolveAlienMutationState(null, true), Is.EqualTo(BattleMutationState.SEALED));
+            foreach (string absent in new[] { null, "", "NONE" })
+                Assert.IsNull(BattleReconnectSnapshotBuilder.ResolvePendingMutationType((byte)BattleMutationState.SEALED, absent));
             Assert.That(BattleReconnectSnapshotBuilder.ResolvePendingMutationType(
                 (byte)BattleMutationState.PENDING, "TOXIC"), Is.EqualTo("TOXIC"));
             Assert.That(BattleReconnectSnapshotBuilder.ResolvePendingMutationType(

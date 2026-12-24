@@ -47,6 +47,11 @@ public class GameSession {
      * 왹져 소환 (Spawn)
      */
     public synchronized InGameAlien spawnAlien(AlienSpec spec, MutationType pendingMutation, MutationType activeMutation, int rerollCount, int x, int y) {
+        return spawnAlien(spec, pendingMutation, activeMutation, rerollCount, x, y, false);
+    }
+
+    public synchronized InGameAlien spawnAlien(AlienSpec spec, MutationType pendingMutation, MutationType activeMutation,
+                                                int rerollCount, int x, int y, boolean mythicOwned) {
         if (x < 0 || x >= 4 || y < 0 || y >= 6) {
             throw new IllegalArgumentException("유효하지 않은 좌표입니다. (x: " + x + ", y: " + y + ")");
         }
@@ -55,7 +60,7 @@ public class GameSession {
         }
 
         Long newId = idCounter.incrementAndGet();
-        InGameAlien newAlien = new InGameAlien(newId, spec, pendingMutation, activeMutation, rerollCount, x, y);
+        InGameAlien newAlien = new InGameAlien(newId, spec, pendingMutation, activeMutation, rerollCount, x, y, mythicOwned);
 
         boardObjects.put(newId, newAlien);
         grid[x][y] = newAlien;
@@ -453,7 +458,9 @@ public class GameSession {
             throw new BusinessException(ErrorCode.INVALID_INJECTOR, "사용 불가능한 인젝터입니다.");
         }
 
-        // 전 등급 즉시 활성화. 기존 DNA도 인젝터 DNA로 교체하며 Gold는 소비하지 않는다.
+        if (!alien.canUseMutation()) {
+            throw new BusinessException(ErrorCode.INVALID_INJECTOR, "미해금 신화에는 인젝터를 사용할 수 없습니다.");
+        }
         alien.setActiveMutationType(mutationType);
 
         // 8. boardObjects와 grid에서 Injector 제거 (공통 removeBoardObject 재사용)
