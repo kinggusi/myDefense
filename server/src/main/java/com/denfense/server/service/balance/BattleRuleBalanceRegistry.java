@@ -16,7 +16,7 @@ public class BattleRuleBalanceRegistry {
             List<FieldLimitBalance> fieldLimits,
             List<SummonBalance> summons,
             List<MergeRuleBalance> mergeRules,
-            List<MythicChoiceBalance> mythicChoices,
+            MythicChoiceBalanceDocument mythicChoices,
             List<SummonPoolBalance> summonPools,
             List<AlienSpecBalance> alienSpecs
     ) {
@@ -27,7 +27,7 @@ public class BattleRuleBalanceRegistry {
                 .collect(Collectors.toUnmodifiableMap(s -> new SummonKey(s.modeId(), s.summonType()), Function.identity()));
         Map<String, MergeRuleBalance> mergeMap = mergeRules.stream()
                 .collect(Collectors.toUnmodifiableMap(MergeRuleBalance::sourceGrade, Function.identity()));
-        Map<String, MythicChoiceBalance> choiceMap = mythicChoices.stream()
+        Map<String, MythicChoiceBalance> choiceMap = mythicChoices.mythicChoices().stream()
                 .collect(Collectors.toUnmodifiableMap(MythicChoiceBalance::modeId, Function.identity()));
         Map<String, SummonPoolBalance> summonPoolMap = summonPools.stream()
                 .collect(Collectors.toUnmodifiableMap(SummonPoolBalance::poolId, Function.identity()));
@@ -36,7 +36,8 @@ public class BattleRuleBalanceRegistry {
                 .map(AlienSpecBalance::alienId)
                 .sorted()
                 .toList();
-        state = new State(fieldMap, summonMap, mergeMap, choiceMap, summonPoolMap, mythicIds);
+        List<Long> choiceIds = mythicIds.stream().filter(id -> !mythicChoices.excludedAlienIds().contains(id)).toList();
+        state = new State(fieldMap, summonMap, mergeMap, choiceMap, summonPoolMap, mythicIds, choiceIds);
     }
 
     public FieldLimitBalance getFieldLimit(String modeId) {
@@ -73,6 +74,10 @@ public class BattleRuleBalanceRegistry {
         return List.copyOf(requireState().mythicAlienIds());
     }
 
+    public List<Long> getMythicChoiceAlienIds() {
+        return requireState().mythicChoiceAlienIds();
+    }
+
     private State requireState() {
         State current = state;
         if (current == null) throw new IllegalStateException("Battle rule balance is not initialized.");
@@ -88,7 +93,8 @@ public class BattleRuleBalanceRegistry {
             Map<String, MergeRuleBalance> mergeRules,
             Map<String, MythicChoiceBalance> mythicChoices,
             Map<String, SummonPoolBalance> summonPools,
-            List<Long> mythicAlienIds
+            List<Long> mythicAlienIds,
+            List<Long> mythicChoiceAlienIds
     ) {
     }
 }

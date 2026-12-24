@@ -263,7 +263,7 @@ public class BalanceDataLoader implements ApplicationRunner {
             waveBalanceRegistry.init(waveDoc.waves(), spawnDoc.spawns());
             planetBattleBalanceRegistry.init(planetBattleDoc.planets());
             battleRuleBalanceRegistry.init(fieldLimitDoc.fieldLimits(), summonDoc.summons(),
-                    mergeRuleDoc.mergeRules(), mythicChoiceDoc.mythicChoices(), summonPoolDoc.pools(), specs);
+                    mergeRuleDoc.mergeRules(), mythicChoiceDoc, summonPoolDoc.pools(), specs);
             mythicBreedingBalanceRegistry.init(breedingConfig, breedingResults.results(), breedingResults.recipes());
             resonanceBalanceRegistry.init(resonanceBalances);
             dailyContentBalanceRegistry.init(dailyContentDoc.contents());

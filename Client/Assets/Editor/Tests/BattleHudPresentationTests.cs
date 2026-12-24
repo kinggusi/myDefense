@@ -69,7 +69,7 @@ namespace MyDefenseGame.Editor.Tests
             {
                 SelectionDetail = "캐논 · 레전더리", SelectionDna = "비만 DNA",
                 SelectionSpec = new CanonicalMutationSpec("OBESE",true,true,true,1,1,1,.83f,1.12f,1),
-                SelectionAction = "신화 해금 필요  2/3"
+                SelectionAction = BattleBoardInteractionPresentation.MergeHint(3, 1, 2)
             };
             hud.Render(state);
             var card = CanvasRoot().Find("TacticalFrame/SelectedUnit");
@@ -96,7 +96,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(arrow.enabled, Is.True);
             Assert.That(arrow.texture.name, Is.EqualTo("HudMerge"));
             Assert.That(arrow.rectTransform.anchoredPosition.x, Is.GreaterThan(detail.anchoredPosition.x + detail.rect.width));
-            var notice = new BattleHudPresentation.DisplayState { SelectionAction = "신화 합성에 해금 3종 필요 · 현재 2종" };
+            var notice = new BattleHudPresentation.DisplayState { SelectionAction = "신화 정보 수신 중" };
             hud.Render(notice);
             Assert.That(arrow.enabled, Is.False);
             Assert.That(hint.anchoredPosition.x, Is.EqualTo(detail.anchoredPosition.x));
@@ -176,11 +176,12 @@ namespace MyDefenseGame.Editor.Tests
         [TestCase(320,640)]
         [TestCase(390,844)]
         [TestCase(844,390)]
-        public void AugmentShowsOwnedChoicesAndDiscardsHeldTapsAndPortraitsOnReroll(int width,int height)
+        public void AugmentShowsMutationLocksAndDiscardsHeldTapsAndPortraitsOnReroll(int width,int height)
         {
             var hud = CreateHud();
             hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
             var first = Reveal(38,31,32);
+            first.ChoiceMutationLocked[0] = true;
             hud.Render(first);
             var modal = CanvasRoot().Find("MythicChoiceModal");
             Text Read(string path) => modal.Find(path).GetComponent<Text>();
@@ -207,6 +208,8 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(Read("Countdown").text, Is.EqualTo("7초"));
             Assert.That(modal.Find("CountdownTrack").GetComponent<BattleHudMeter>().Fraction, Is.EqualTo(.7f));
             Assert.That(Read("Choice0/Name").text, Is.EqualTo("봄비"));
+            Assert.That(Read("Choice0/Order").text, Does.Contain("변이 미해금"));
+            Assert.True(modal.Find("Choice0").GetComponent<Button>().interactable);
             Assert.That(Read("Choice1/Concept").text, Is.EqualTo("군단 조종"));
             Assert.That(Read("Choice2/Concept").text, Is.EqualTo("귀환 조종"));
             var face = modal.Find("Choice0/Portrait").GetComponent<Image>();
@@ -218,12 +221,15 @@ namespace MyDefenseGame.Editor.Tests
             var touch = new PointerEventData(_testEvents) { pointerId=5 };
             card.OnPointerDown(touch);
             var next = Reveal(39,40,46);
+            next.ChoiceMutationLocked[2] = true;
             next.SetReroll(true,0,1,100);
             hud.Render(next);
             card.OnPointerUp(touch);
             Assert.That(card.AcceptRelease, Is.False);
             Assert.That(original == null, Is.True, "The current reveal owns the sprite, not its atlas");
             Assert.That(Read("Choice0/Name").text, Is.EqualTo("프로스"));
+            Assert.That(Read("Choice0/Order").text, Does.Contain("변이 가능"));
+            Assert.That(Read("Choice2/Order").text, Does.Contain("변이 미해금"));
             Assert.That(Read("Choice2/Name").text, Is.EqualTo("미스틱 46"));
             Assert.That(Read("Choice2/Emblem").text, Is.EqualTo("46"));
             Assert.That(Read("Reroll/Label").text, Does.Contain("100 G"));
@@ -335,7 +341,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(detail.text,Does.Contain("소진"));
             state.SetReroll(false,1,1,100);
             hud.Render(state);
-            Assert.That(detail.text,Does.Contain("6종"));
+            Assert.That(detail.text,Does.Contain("후보 부족"));
             Check("Reroll",false);
             Check("Choice0",true);
             state.ChoiceSeconds = 0;
@@ -415,7 +421,7 @@ namespace MyDefenseGame.Editor.Tests
             }
         }
 
-        [TestCase(false,1,1,300,false,"6종")]
+        [TestCase(false,1,1,300,false,"후보 부족")]
         [TestCase(true,1,1,0,true,"무료 1회")]
         [TestCase(true,0,1,99,false,"부족")]
         [TestCase(true,0,1,100,true,"100 G")]

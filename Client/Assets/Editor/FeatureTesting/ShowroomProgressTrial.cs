@@ -19,7 +19,9 @@ namespace MyDefenseGame.Editor
         const string Deferred = "MyDefense/Balance Lab/태양 Lv.50 (단축안 1~80 납치 우선)";
         const string Late = "MyDefense/Balance Lab/후반 3행성 (단축안 1~80 납치 우선)/";
         const string Budget = "MyDefense/Balance Lab/자동 성장 (전원 처치 가정 후 W80 전투)";
+        const string Investment = "MyDefense/Balance Lab/태양 W1~80 투자 비교 (공명 5 vs 4)";
 
+        [MenuItem(Investment, true)]
         [MenuItem(Full, true)]
         [MenuItem(Deferred30, true)]
         [MenuItem(Deferred40, true)]
@@ -50,6 +52,14 @@ namespace MyDefenseGame.Editor
 
         [MenuItem(Late + "태양")]
         static void LateSunMenu() => ConfirmLatePlanet("SUN", "태양");
+
+        [MenuItem(Investment)]
+        static void InvestmentMenu()
+        {
+            if (EditorUtility.DisplayDialog("태양 Lv.40 · 단축안 연속 성장 2전",
+                "임시 보드와 측정을 초기화합니다. 첫 신화는 공명 2, 두 번째부터 공명 5 또는 4까지 올린 뒤 납치합니다. 각 판은 독립 추첨이며 1배속으로 패배 또는 W80까지 진행합니다. Console [Progress]·[ProgressBoard], 중단은 Play 종료입니다.",
+                "비교 시작", "취소")) RunSunInvestmentComparison(Current.Settings.serverPort);
+        }
 
         static void ConfirmLatePlanet(string map, string name)
         {
@@ -97,14 +107,49 @@ namespace MyDefenseGame.Editor
         public static void RunLatePlanet(int port, string map)
             => StartProgress(port, map, LatePlanetCase(map).Level, budget: false, defer: true);
 
-        static void StartProgress(int port, string map, int level, bool budget, bool defer)
+        public static void RunSunInvestmentComparison(int port)
+            => StartProgress(port, "SUN", LatePlanetCase("SUN").Level, budget: false, defer: true, compare: true);
+
+        static void StartProgress(int port, string map, int level, bool budget, bool defer, bool compare = false)
         {
             Check(Available() && port > 0 && port <= 65535 && level >= 1 && level <= 50
                 && PlanetContentCatalog.CanonicalMapIds.Contains(map), "실전형 쇼룸 자유 실험, 서버와 행성·레벨을 확인하세요.");
             owner = Current;
             owner.GrowthTrialActive = true;
             Results = "";
-            owner.StartCoroutine(Guard(Progress(owner,port,map,level,budget,defer), owner.Settings.Copy()));
+            var trial = compare ? CompareInvestments(owner, port, map, level) : Progress(owner,port,map,level,budget,defer);
+            owner.StartCoroutine(Guard(trial, owner.Settings.Copy()));
+        }
+
+        public static int[] InvestmentCaps => new[] { 5, 4 };
+
+        static IEnumerator CompareInvestments(BattleBalanceShowroom v, int port, string map, int level)
+        {
+            foreach (int cap in InvestmentCaps)
+            {
+                var trial = Progress(v, port, map, level, budget: false, defer: true, investmentCap: cap);
+                while (trial.MoveNext()) yield return trial.Current;
+            }
+            var reset = v.RebuildSession();
+            while (!reset.IsCompleted) yield return null;
+            Check(reset.IsCompletedSuccessfully && v.Free && !v.CanonicalWavesStarted, "투자 비교 후 초기화 실패");
+        }
+
+        // Snapshot by slot, not by the pilot's preferred attack order. Preserve empty tiles and injectors.
+        public static string InvestmentBoard(ShowroomBoardExport[] board)
+        {
+            var slots = new string[48];
+            foreach (var unit in board)
+            {
+                Check(unit.player >= 1 && unit.player <= 2 && unit.slot >= 0 && unit.slot < 24, "보드 위치 오류");
+                int index = (unit.player - 1) * 24 + unit.slot;
+                Check(slots[index] == null && (unit.injector ? unit.alienId == 0 && !string.IsNullOrEmpty(unit.dna)
+                    : unit.alienId > 0), "중복 슬롯 또는 유닛 오류");
+                slots[index] = (unit.injector ? "I" : unit.alienId.ToString())
+                    + (string.IsNullOrEmpty(unit.dna) ? "" : ":" + unit.dna);
+            }
+            string Row(int start) => string.Join(",", slots.Skip(start).Take(24).Select(s => s ?? "0"));
+            return $"P1={Row(0)} P2={Row(24)}";
         }
 
         public static int ResonanceGoal(int mythics, int cap, bool defer)
@@ -215,9 +260,10 @@ namespace MyDefenseGame.Editor
             }
         }
 
-        static IEnumerator Progress(BattleBalanceShowroom v, int port, string map, int level, bool budget, bool defer)
+        static IEnumerator Progress(BattleBalanceShowroom v, int port, string map, int level, bool budget, bool defer,
+            int? investmentCap = null)
         {
-            string mode = budget ? "PROJECTED" : defer ? "LIVE_B" : "LIVE";
+            string mode = investmentCap.HasValue ? $"INVEST_R{investmentCap}" : budget ? "PROJECTED" : defer ? "LIVE_B" : "LIVE";
             var loaded = CanonicalBalanceLoader.Load(new StreamingAssetsCanonicalBalanceFileSource(),
                 new ExistingMonsterPrefabRuntimeMapping());
             Check(loaded.IsValid, "밸런스 데이터 불일치");
@@ -226,7 +272,14 @@ namespace MyDefenseGame.Editor
             while (setup.MoveNext()) yield return setup.Current;
             var a = v.Authority;
             var pilots = new[] {new Pilot(v,1,loaded.Bundle),new Pilot(v,2,loaded.Bundle)};
-            int target = RouteCases.Single(c => c.Map == map).Resonance;
+            int target = investmentCap ?? RouteCases.Single(c => c.Map == map).Resonance;
+            if (investmentCap.HasValue)
+            {
+                var initial = v.ExportSnapshot();
+                Check(initial.board.Length == 0 && initial.kills == 0 && initial.damage == 0
+                    && initial.player1MythicResonance == 0 && initial.player2MythicResonance == 0
+                    && a.GetKidnapCount(1) == 0 && a.GetKidnapCount(2) == 0, "투자 비교 초기화 오류");
+            }
             void Log(int wave, string phase)
             {
                 var line = $"{mode} {map} Lv{level} W{wave} {phase} sec={v.Elapsed:F1} kills={v.Metrics.Kills} " +
@@ -272,6 +325,15 @@ namespace MyDefenseGame.Editor
                     lastWave = wave;
                     lastProgress = v.Elapsed;
                     if (wave % 10 == 0 || wave % 10 == 1) Log(wave, "ENTRY");
+                    if (investmentCap.HasValue && wave == 60)
+                    {
+                        var snapshot = v.ExportSnapshot();
+                        Check(snapshot.board.Where(b => !b.injector).All(b => !b.manual
+                            && b.statsSource == ShowroomUnitTuning.Server && b.level == level), "W60 서버 수치 오류");
+                        string line = $"{mode} {map} Lv{level} W60 BOARD " + InvestmentBoard(snapshot.board);
+                        Results += line + "\n";
+                        Debug.Log("[ProgressBoard] " + line);
+                    }
                 }
                 if (metrics.Damage != damage)
                 {

@@ -633,7 +633,7 @@ namespace MyDefense.Battle.Presentation
         {
             if (data == null)
                 throw new ArgumentNullException(nameof(data));
-            data.pendingMutationType = state == 2 || state == 4 ? mutationType : null;
+            data.pendingMutationType = BattleReconnectSnapshotBuilder.ResolvePendingMutationType(state, mutationType);
             data.activeMutationType = state == 3 ? mutationType : null;
         }
 
@@ -977,13 +977,14 @@ namespace MyDefense.Battle.Presentation
                 yield break;
             }
 
-            _attackCatalogs[playerSlot] = catalog;
             if (response.unlockedMythicIds == null || !Array.TrueForAll(response.unlockedMythicIds, catalog.ContainsKey)
-                || !_authority.BindMythicUnlocks(pending.Session, playerSlot, playerId, response.unlockedMythicIds))
+                || !_authority.BindMythicUnlocks(pending.Session, playerSlot, playerId, response.unlockedMythicIds, catalog.Keys))
             {
                 pending.ScheduleRetry(0);
-                Debug.LogWarning($"[FusionKidnapBoardView] Mythic ownership unavailable for player {playerSlot}.");
+                Debug.LogWarning($"[FusionKidnapBoardView] Missing Mythic ownership or attack snapshots for player {playerSlot}.");
+                yield break;
             }
+            _attackCatalogs[playerSlot] = catalog;
             ApplyCatalogToExistingUnits(playerSlot);
             Debug.Log($"[FusionKidnapBoardView] Applied {catalog.Count} server-calculated attack snapshots for player {playerSlot}.");
         }

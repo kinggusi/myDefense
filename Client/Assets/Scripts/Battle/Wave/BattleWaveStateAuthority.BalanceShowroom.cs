@@ -35,7 +35,7 @@ namespace MyDefense.Battle
             (player == 1 ? Player1BoardGrades : Player2BoardGrades).Set(slot, grade);
             (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, hasDna ? mutation : default);
             (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot,
-                injector ? MutationStateInjector : hasDna ? MutationStateActive : MutationStateNone);
+                injector ? MutationStateInjector : (byte)ResolveAlienMutationState(mutation, grade == 4 && !IsOwnedMythic(player, alienId)));
             (player == 1 ? Player1BoardMutationRerollCounts : Player2BoardMutationRerollCounts).Set(slot, 0);
             if (injector) RPC_InjectorApplied(player, slot, mutation); else RPC_KidnapApplied(player, slot, alienId);
             return true;
@@ -54,7 +54,8 @@ namespace MyDefense.Battle
         public bool TryBalanceShowroomDna(int player, int slot, string mutation)
         {
             if (!IsBalanceShowroomFreeSession || player < 1 || player > 2 || !IsValidBoardIndex(slot)
-                || !IsBoardOccupied(player, slot) || IsBoardInjector(player, slot) || IsMythicChoiceActive(player)) return false;
+                || !IsBoardOccupied(player, slot) || IsBoardInjector(player, slot) || IsBoardMutationSealed(player, slot)
+                || IsMythicChoiceActive(player)) return false;
             bool active = mutation != "NONE" && !string.IsNullOrEmpty(mutation);
             if (active && !_executor.TryGetCanonicalMutationSpec(mutation, out _)) return false;
             (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, active ? mutation : default);
@@ -98,7 +99,7 @@ namespace MyDefense.Battle
                 || !CanMerge(source, target, IsBoardOccupied(player, source), IsBoardOccupied(player, target),
                     GetBoardAlienId(player, source), GetBoardAlienId(player, target), GetBoardGrade(player, source), GetBoardGrade(player, target))) return false;
             byte grade = GetBoardGrade(player, source);
-            if (grade == 3 && (GetMythicPool(player)?.Distinct().Count() ?? 0) < 3) return false;
+            if (grade == 3 && GetOwnedMythics(player) == null) return false;
             ApplyMerge(player, source, target);
             return !IsBoardOccupied(player, source) && IsBoardOccupied(player, target)
                 && (grade == 3 ? IsMythicChoiceActive(player) : GetBoardGrade(player, target) == grade + 1);

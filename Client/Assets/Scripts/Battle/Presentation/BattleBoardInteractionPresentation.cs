@@ -224,8 +224,8 @@ namespace MyDefense.Battle.Presentation
         {
             if (grade == 4) return "최고 등급";
             if (partners == 0) return "합성 짝 없음";
-            if (grade == 3 && mythicCount < 0) return "신화 해금 정보 미수신";
-            if (grade == 3 && mythicCount < 3) return $"신화 해금 필요  {mythicCount}/3";
+            if (grade == 3 && mythicCount < 0) return "신화 정보 수신 중";
+            if (grade == 3 && mythicCount < 3) return $"전투 후보 부족  {mythicCount}/3";
             return $"합성 가능  {partners}";
         }
 
@@ -279,7 +279,8 @@ namespace MyDefense.Battle.Presentation
                     ? dna : null;
                 SelectionAction = HasPending ? "요청 처리 중" :
                     _timedOutUntil > Time.unscaledTime ? "응답 지연 · 결과 확인 필요" :
-                    injector ? "유닛에 끌어 사용" : MergeHint(grade, partners, mythics);
+                    injector ? "유닛에 끌어 사용" :
+                    _authority.IsBoardMutationSealed(local, _selectedSlot) ? "미해금 · 변이 잠금" : MergeHint(grade, partners, mythics);
             }
             else
             {

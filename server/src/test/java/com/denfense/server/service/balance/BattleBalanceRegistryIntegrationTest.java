@@ -48,6 +48,8 @@ class BattleBalanceRegistryIntegrationTest {
         assertThat(rules.getMythicChoiceBalance("COOP_STANDARD").candidateCount()).isEqualTo(3);
         assertThat(rules.getEnabledMythicAlienIds()).containsExactlyElementsOf(
                 java.util.stream.LongStream.rangeClosed(29, 48).boxed().toList());
+        assertThat(rules.getMythicChoiceAlienIds()).containsExactlyElementsOf(
+                java.util.stream.LongStream.rangeClosed(29, 46).boxed().toList());
 
         List<Long> mythics = rules.getEnabledMythicAlienIds();
         assertThatThrownBy(() -> mythics.add(49L)).isInstanceOf(UnsupportedOperationException.class);

@@ -201,7 +201,7 @@ namespace MyDefense.Battle.Presentation
             GUI.enabled = enabled && state.CanChoose;
             for (int i = 0; i < 3; i++)
                 if (GUI.Button(new Rect(panel.x + 12, panel.y + 72 + row * i, width - 24, row - 4),
-                        $"{i+1}    {state.ChoiceName(i)}", _augmentButton))
+                        $"{i+1}    {state.ChoiceName(i)}    ·    {state.ChoiceMutationHint(i)}", _augmentButton))
                     SubmitAugment(i, state);
             GUI.enabled = enabled && state.CanReroll;
             if (GUI.Button(new Rect(panel.x + 12, panel.y + 72 + row * 3, width - 24, row - 4), state.Reroll, _augmentButton))
@@ -282,7 +282,8 @@ namespace MyDefense.Battle.Presentation
             GUI.Label(new Rect(panel.x + 15f, panel.y + 85f, width - 30f, 26f),
                 $"State: {stateLabel}   Type: {(string.IsNullOrWhiteSpace(mutationType) ? "NONE" : mutationType)}   Rerolls: {rerollCount}");
 
-            string actionLabel = initialActivation ? $"Activate Mutation ({cost:N0} G)" : $"Reroll Mutation ({cost:N0} G)";
+            string actionLabel = mutationState == 4 ? "미해금 · 인젝터/변이 잠금"
+                : initialActivation ? $"Activate Mutation ({cost:N0} G)" : $"Reroll Mutation ({cost:N0} G)";
             bool previousEnabled = GUI.enabled;
             GUI.enabled = canAct && gold >= cost && Time.unscaledTime >= _nextAllowedMutationClickTime;
             if (GUI.Button(new Rect(panel.x + 15f, panel.y + 125f, width - 30f, 48f), actionLabel, _choiceButtonStyle))
@@ -409,7 +410,10 @@ namespace MyDefense.Battle.Presentation
                 display.ChoiceSlot = _stateAuthority.GetMythicChoiceSlot(local);
                 display.ChoiceSeconds = _stateAuthority.GetMythicChoiceRemainingSeconds(local);
                 for (int i = 0; i < 3; i++)
+                {
                     display.ChoiceIds[i] = _stateAuthority.GetMythicChoiceCandidate(local, i);
+                    display.ChoiceMutationLocked[i] = _stateAuthority.IsMythicCandidateLocked(local, i);
+                }
                 if (!display.AwaitingChoice(_pendingAugment, _pendingReroll)) _pendingAugment = null;
                 display.CanChoose = display.ChoiceSeconds > 0 && display.HasThreeChoices && _pendingAugment == null;
                 if (_pendingAugment != null) display.ChoiceHint = "선택 요청을 처리하고 있어요";
@@ -447,7 +451,8 @@ namespace MyDefense.Battle.Presentation
                 });
                 bool action=mutationAction.available,initial=mutationAction.initial;int cost=mutationAction.cost;
                 display.MutationDetail = $"슬롯 {selected+1} · Alien {_stateAuthority.GetBoardAlienId(local,selected)}\n{label} · {(string.IsNullOrWhiteSpace(mutation)?"NONE":mutation)}\n재변이 {_stateAuthority.GetBoardMutationRerollCount(local,selected)}회";
-                display.MutationAction = $"{(initial?"생체변이 활성화":"생체변이 재설정")}  ·  {cost:N0} G";
+                display.MutationAction = mutationState == 4 ? "미해금 · 인젝터/변이 잠금"
+                    : $"{(initial?"생체변이 활성화":"생체변이 재설정")}  ·  {cost:N0} G";
                 display.CanMutate = canAct && !display.ChoiceActive && action && display.Gold >= cost && Time.unscaledTime >= _nextAllowedMutationClickTime;
             }
             return display;
