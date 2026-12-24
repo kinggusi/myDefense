@@ -116,7 +116,8 @@ class AlphaMatchIntegrationTest {
         assertThat(hearts(two)).isEqualTo(99);
         mvc.perform(get(RECEIPT).param("battleSessionId", host.battleSessionId())).andExpect(status().isUnauthorized());
         receipt(other, host).andExpect(status().isNotFound());
-        receipt(one, host).andExpect(jsonPath("$.status").value("PENDING"));
+        receipt(one, host).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.unlockedMapId").doesNotExist());
         var summary = victory(roster);
         mvc.perform(post(legacy + "/" + host.battleSessionId() + "/refund").contentType("application/json")
                 .content("{\"reason\":\"SESSION_FAILED\"}")).andExpect(status().isForbidden());
@@ -141,6 +142,8 @@ class AlphaMatchIntegrationTest {
                     .andExpect(jsonPath("$.finalWave").value(80)).andReturn().getResponse();
             var ledger = json.readValue(result.getContentAsByteArray(), BattleSettlementDtos.Receipt.class);
             assertThat(ledger.userId()).isEqualTo(account.user().userId());
+            assertThat(ledger.unlockedMapId()).isEqualTo("URANUS");
+            receipt(account, host).andExpect(jsonPath("$.unlockedMapId").value("URANUS"));
             assertThat(ledger.rewards()).hasSize(10).allMatch(r -> r.userId() == ledger.userId());
             assertThat(users.findById(ledger.userId()).orElseThrow().getGold()).isEqualTo(25_250);
             mvc.perform(get("/api/planet-progressions").param("username", account.user().username())
@@ -155,6 +158,18 @@ class AlphaMatchIntegrationTest {
         send(one, path(host) + "/leave", Map.of()).andExpect(status().isOk());
         send(one, ROOT, request(Mode.CREATE, "")).andExpect(status().isConflict());
         send(one, path(next) + "/leave", Map.of()).andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        // The same victory can be a replay for one player and a first clear for the other.
+        var repeat = start(one, request(Mode.CREATE, ""));
+        var newcomer = start(other, request(Mode.JOIN, repeat.code()));
+        var secondRoster = roster(newcomer);
+        send(one, path(repeat) + "/ready", secondRoster).andExpect(status().isOk());
+        send(other, path(newcomer) + "/ready", secondRoster).andExpect(status().isOk());
+        send(one, path(repeat) + "/settlement", victory(secondRoster)).andExpect(status().isOk());
+        receipt(one, repeat).andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.unlockedMapId").doesNotExist());
+        receipt(other, newcomer).andExpect(jsonPath("$.unlockedMapId").value("URANUS"));
+        receipt(one, host).andExpect(jsonPath("$.unlockedMapId").value("URANUS"));
     }
 
     @Test
@@ -222,8 +237,10 @@ class AlphaMatchIntegrationTest {
         matches.purge(System.currentTimeMillis() + 121_000);
         send(host, path(first) + "/settlement", summary).andExpect(jsonPath("$.alreadyProcessed").value(true));
         mvc.perform(get(path(first)).header("Authorization", bearer(host))).andExpect(jsonPath("$.settled").value(true));
-        receipt(client, second).andExpect(jsonPath("$.rewards").isEmpty());
-        receipt(host, first).andExpect(jsonPath("$.rewards.length()").value(10));
+        receipt(client, second).andExpect(jsonPath("$.rewards").isEmpty())
+                .andExpect(jsonPath("$.unlockedMapId").doesNotExist());
+        receipt(host, first).andExpect(jsonPath("$.rewards.length()").value(10))
+                .andExpect(jsonPath("$.unlockedMapId").value("URANUS"));
         assertThat(hearts(client)).isEqualTo(99);
         assertThat(users.findById(client.user().userId()).orElseThrow().getGold()).isZero();
         assertThat(users.findById(host.user().userId()).orElseThrow().getGold()).isEqualTo(25_250);

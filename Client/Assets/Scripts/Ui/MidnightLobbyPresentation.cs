@@ -14,7 +14,7 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
     private RectTransform mainBody;
     private RectTransform contentBody;
     private float previousBottom=-1;
-    private float previousBodyHeight=-1;
+    private Vector2 previousBodySize;
     private RectTransform headerBar,navigation;
     private Vector2 headerMin,headerMax;
     private float navigationLeft,navigationRight;
@@ -44,8 +44,8 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
         float bottom=safe.Bottom;
         if(mainBody!=null&&Mathf.Abs(previousBottom-bottom)>.1f)
         {previousBottom=bottom;mainBody.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,bottom));if(contentBody!=null)contentBody.offsetMin=new Vector2(0,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,bottom));}
-        if(mainBody!=null&&Mathf.Abs(previousBodyHeight-mainBody.rect.height)>.1f)
-        {previousBodyHeight=mainBody.rect.height;LayoutMainControls(mainBody);}
+        if(mainBody!=null&&previousBodySize!=mainBody.rect.size)
+        {previousBodySize=mainBody.rect.size;LayoutMainControls(mainBody);}
     }
     private void FitShell(MidnightSafeInsets safe)
     {
@@ -163,19 +163,23 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
         art.transform.SetAsFirstSibling();
         var planet=ShopCatalogView.Label(mainBody,"MidnightPlanetName","해왕성",64,.25f,.65f,.75f,.73f);
         planet.fontStyle=FontStyle.Bold;
-        var previous=ShopCatalogView.Button(mainBody,"AlphaPreviousPlanet","‹",.10f,.655f,.235f,.735f);
-        var next=ShopCatalogView.Button(mainBody,"AlphaNextPlanet","›",.765f,.655f,.90f,.735f);
+        var previous=ShopCatalogView.Button(mainBody,"AlphaPreviousPlanet","‹",.19f,.655f,.325f,.735f);
+        var next=ShopCatalogView.Button(mainBody,"AlphaNextPlanet","›",.675f,.655f,.81f,.735f);
         foreach(var arrow in new[]{previous,next})
         {
             arrow.interactable=false;
-            MidnightLobbyTheme.Typography(arrow.GetComponentInChildren<Text>(),56);
+            arrow.targetGraphic.color=Color.clear;
+            var glyph=arrow.GetComponentInChildren<Text>();
+            arrow.targetGraphic=glyph;
+            MidnightLobbyTheme.Typography(glyph,76);
         }
         var progressPlate=ShopCatalogView.Rect("MidnightProgressPlate",mainBody);
-        ShopCatalogView.Stretch(progressPlate,.12f,.595f,.88f,.65f);
+        ShopCatalogView.Stretch(progressPlate,.26f,.595f,.74f,.643f);
         var progressBackground=progressPlate.gameObject.AddComponent<Image>();
         progressBackground.color=new Color(.025f,.045f,.085f,.88f);progressBackground.raycastTarget=false;
         var progress=ShopCatalogView.Label(progressPlate,"MidnightProgress","협동 전투 준비 중",32,.025f,0,.975f,1);
         progress.color=MidnightLobbyTheme.Ink;
+        art.gameObject.AddComponent<MyDefense.Lobby.LobbyPlanetArt>().Initialize(mainBody,progressPlate);
         ShopCatalogView.Label(mainBody,"MidnightMode","2인 협동 디펜스",44,.15f,.29f,.85f,.35f);
         var friend=ShopCatalogView.Button(mainBody,"AlphaFriendMatch","친구와 플레이",.58f,.29f,.92f,.35f);
         friend.interactable=false;
@@ -202,6 +206,7 @@ public sealed class MidnightLobbyPresentation : MonoBehaviour
     }
     public static void LayoutMainControls(RectTransform body)
     {
+        body.Find("MidnightPlanet")?.GetComponent<MyDefense.Lobby.LobbyPlanetArt>()?.Fit(body.rect.size);
         float height=Mathf.Max(500,body.rect.height),ctaHeight=Mathf.Min(200,height*.16f),subHeight=Mathf.Min(100,height*.085f);
         float bottom=Mathf.Clamp(height*.14f,120,260);
         BottomBox(body.Find("MidnightBattleUnavailable") as RectTransform,.08f,.92f,bottom,ctaHeight);
