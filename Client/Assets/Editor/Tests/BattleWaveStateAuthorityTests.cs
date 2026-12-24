@@ -395,7 +395,20 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
-        public void OwnedMythicsCanFormAllTriplesWithoutRepeatsOrChangingThePool()
+        public void AugmentCanDrawAllBattleMythicsExceptBreedingExclusives()
+        {
+            var pool = new HashSet<long>();
+            for (ulong seed = 0; seed < 80; seed++)
+            {
+                Assert.True(BattleMergeResultResolver.TryResolveMythicCandidates(seed, out var drawn));
+                Assert.AreEqual(3, drawn.Distinct().Count());
+                pool.UnionWith(drawn);
+            }
+            Assert.That(pool, Is.EquivalentTo(Enumerable.Range(29, 18).Select(i => (long)i)));
+        }
+
+        [Test]
+        public void MythicPoolCanFormAllTriplesWithoutRepeatsOrChangingThePool()
         {
             var method = typeof(BattleMergeResultResolver).GetMethod("TryPickMythics", BindingFlags.Static | BindingFlags.NonPublic);
             Assert.That(method, Is.Not.Null);

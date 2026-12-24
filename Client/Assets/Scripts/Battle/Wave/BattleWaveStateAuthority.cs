@@ -877,6 +877,12 @@ namespace MyDefense.Battle
                 if (TryResolvePlayerSlot(Runner.LocalPlayer, out int playerSlot)) ApplyUseInjector(playerSlot, sourceSlotIndex, targetSlotIndex);
                 return;
             }
+            int local = GetNetworkedPlayerSlot(Runner.LocalPlayer);
+            if (local > 0 && IsValidBoardIndex(targetSlotIndex) && IsBoardMutationSealed(local, targetSlotIndex))
+            {
+                NotifyInjectorLocked(local, sourceSlotIndex, targetSlotIndex);
+                return;
+            }
             RPC_RequestUseInjector(sourceSlotIndex, targetSlotIndex);
         }
 
@@ -951,6 +957,19 @@ namespace MyDefense.Battle
             if (TryResolvePlayerSlot(info.Source, out int playerSlot)) ApplyUseInjector(playerSlot, sourceSlotIndex, targetSlotIndex);
         }
 
+        [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+        private void RPC_InjectorLocked(int player, int source, int target)
+        {
+            if (GetNetworkedPlayerSlot(Runner.LocalPlayer) == player) NotifyInjectorLocked(player, source, target);
+        }
+
+        private void NotifyInjectorLocked(int player, int source, int target)
+        {
+            _mythicNotice = "미해금 미스틱 · 인젝터 잠김";
+            _mythicNoticeUntil = Time.unscaledTime + 2.5f;
+            LocalMythicMergeRejected?.Invoke(player, source, target);
+        }
+
         private void ApplyUseInjector(int playerSlot, int sourceSlotIndex, int targetSlotIndex)
         {
             if (!CanProcessBoardCommand || !IsValidBoardIndex(sourceSlotIndex)
@@ -967,9 +986,14 @@ namespace MyDefense.Battle
             var targetMutationState = (BattleMutationState)GetBoardMutationState(playerSlot, targetSlotIndex);
             if (!board[sourceSlotIndex] || mutationStates[sourceSlotIndex] != MutationStateInjector
                 || string.IsNullOrWhiteSpace(mutationType) || !board[targetSlotIndex]
-                || alienIds[targetSlotIndex] <= 0
-                || (grades[targetSlotIndex] == 4 && !IsOwnedMythic(playerSlot, alienIds[targetSlotIndex]))
-                || !CanApplyInjectorToTarget(grades[targetSlotIndex], targetMutationState)) return;
+                || alienIds[targetSlotIndex] <= 0) return;
+            if (targetMutationState == BattleMutationState.SEALED
+                || (grades[targetSlotIndex] == 4 && !IsOwnedMythic(playerSlot, alienIds[targetSlotIndex])))
+            {
+                RPC_InjectorLocked(playerSlot, sourceSlotIndex, targetSlotIndex);
+                return;
+            }
+            if (!CanApplyInjectorToTarget(grades[targetSlotIndex], targetMutationState)) return;
             board.Set(sourceSlotIndex, false);
             alienIds.Set(sourceSlotIndex, 0);
             grades.Set(sourceSlotIndex, 0);

@@ -378,6 +378,7 @@ namespace MyDefense.Battle.Presentation
             display.Wave = _stateAuthority.CurrentWave;
             display.Gold = _stateAuthority.GetInGameGoldForPlayerSlot(local);
             var interaction = _boardView?.Interaction;
+            display.SelectionAlienId = interaction?.SelectionAlienId ?? 0;
             display.SelectionDetail = interaction?.SelectionDetail ?? string.Empty;
             display.SelectionDna = interaction?.SelectionDna ?? string.Empty;
             if (executor != null && !string.IsNullOrEmpty(interaction?.ActiveDnaType)
@@ -403,7 +404,7 @@ namespace MyDefense.Battle.Presentation
             bool canAct = TryGetActivePlayer(out _);
             display.ChoiceActive = canAct && _stateAuthority.IsMythicChoiceActive(local);
             if (canAct && !display.ChoiceActive && !string.IsNullOrEmpty(_stateAuthority.LocalMythicNotice)
-                && string.IsNullOrEmpty(display.SelectionDetail))
+                && (string.IsNullOrEmpty(display.SelectionDetail) || display.SelectionAlienId == 0))
                 display.SelectionAction = _stateAuthority.LocalMythicNotice;
             if (display.ChoiceActive)
             {

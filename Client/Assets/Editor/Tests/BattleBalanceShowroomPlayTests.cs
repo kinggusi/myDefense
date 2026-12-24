@@ -284,6 +284,7 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.IsNotEmpty(a.LocalMythicNotice);
             }
             AssertRejected();
+            Assert.False(Bind(session, 1, "balance-lab-p1", null));
             Assert.True(Bind(session, 1, "balance-lab-p1", 29, 30, 47, 48));
             Assert.AreEqual(3, a.MythicChoicesForHint(1));
             a.RequestMergeOrSwap(0, 1);
@@ -342,7 +343,11 @@ namespace MyDefenseGame.Editor.Tests
             Assert.IsNull(unit.activeMutationType);
             Assert.True(a.TryBalanceShowroomSpawn(1, 2, 0, "FROZEN", injector: true));
             Assert.False(a.TryGetMutationAction(1, 3, out _, out _));
+            bool rejected = false;
+            a.LocalMythicMergeRejected += (p, from, to) => rejected = p == 1 && from == 2 && to == 3;
             a.RequestUseInjector(2, 3);
+            Assert.True(rejected, "A rejected drop must release the pending drag.");
+            Assert.AreEqual("FROZEN", a.GetBoardMutationType(1, 2));
             a.RequestMutation(3);
             Assert.True(a.IsBoardInjector(1, 2));
             Assert.AreEqual(inherited, a.GetBoardMutationType(1, 3));
@@ -377,6 +382,24 @@ namespace MyDefenseGame.Editor.Tests
             Assert.AreEqual(BattleMutationState.SEALED, pure.mutationState);
             Assert.IsNull(pure.pendingMutationType);
             Assert.IsNull(pure.activeMutationType);
+
+            // The same species can be sealed for one player and available to the other.
+            ResetPools();
+            Assert.True(Bind(session, 1, "balance-lab-p1", 32));
+            Assert.True(Bind(session, 2, "balance-lab-p2"));
+            Assert.True(a.TryBalanceShowroomSpawn(1,4,32,"NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(2,4,32,"NONE"));
+            Assert.False(a.IsBoardMutationSealed(1,4));
+            Assert.True(a.IsBoardMutationSealed(2,4));
+            Assert.True(a.TryBalanceShowroomSpawn(1,5,34,"NONE"));
+            a.RequestMergeOrSwap(4,5);
+            Assert.True(a.IsBoardMutationSealed(1,4));
+            Assert.False(a.IsBoardMutationSealed(1,5));
+            Assert.AreEqual(32, a.GetBoardAlienId(1,5));
+            a.RequestMove(5,6);
+            a.RequestUseInjector(2,6);
+            Assert.False(a.IsBoardOccupied(1,2));
+            Assert.AreEqual("FROZEN", a.GetBoardMutationType(1,6));
         }
 
         [UnityTest] public IEnumerator MythicChoiceKeepsInjectedDnaInReconnectAndFirstBasicHit()

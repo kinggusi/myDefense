@@ -34,27 +34,47 @@ namespace MyDefense.Battle.Presentation
             // Width and bend are in world units. Spin and pulse run over the observed flight.
             return species switch
             {
-                8  => new(Frame.Star,   Frame.Silk,   Frame.Bloom,   0xe29bff, .43f,  .13f, 115, 2), // Alchemy
-                9  => new(Frame.Lance,  Frame.Star,   Frame.Shatter, 0x83efff, .65f,  .00f,   0, 1), // Crystal
-                10 => new(Frame.Claw,   Frame.Stream, Frame.Sparks,  0xc878ff, .59f, -.13f, -34, 2), // Shadow
-                11 => new(Frame.Crest,  Frame.Flame,  Frame.Blast,   0xffb543, .66f,  .12f,  42, 3), // Phoenix
-                12 => new(Frame.Crest,  Frame.Lance,  Frame.Shatter, 0x65ffef, .54f, -.09f,  34, 1), // Triton
-                13 => new(Frame.Moon,   Frame.Claw,   Frame.Bloom,   0xff8dc6, .50f,  .14f, -52, 2), // Orchid
-                14 => new(Frame.Star,   Frame.Flash,  Frame.Blast,   0xffed8e, .48f,  .00f, 180, 3), // Solar
-                15 => new(Frame.Fissure,Frame.Flame,  Frame.Blast,   0xff573c, .56f, -.08f, -74, 2), // Magmon
-                16 => new(Frame.Moon,   Frame.Halo,   Frame.Glint,   0x66ffbb, .41f,  .00f,   0, 3), // Echo
-                17 => new(Frame.Halo,   Frame.Star,   Frame.Sparks,  0xffd5ab, .48f,  .09f, 155, 1), // Chroni
-                18 => new(Frame.Shell,  Frame.Lance,  Frame.Flash,   0xa7eaff, .48f,  .00f,   0, 1), // UFO
-                19 => new(Frame.Moon,   Frame.Glint,  Frame.Star,    0xffdc99, .51f, -.14f,  61, 1), // Luna
-                20 => new(Frame.Silk,   Frame.Glint,  Frame.Bloom,   0xff96eb, .60f,  .13f,   0, 2), // Jelly
-                21 => new(Frame.Missile,Frame.Silk,   Frame.Sparks,  0xffe878, .50f, -.05f,   0, 3), // Honey
-                22 => new(Frame.Halo,   Frame.Glint,  Frame.Halo,    0x7aefff, .42f,  .10f, -25, 1), // Bubbly
-                23 => new(Frame.Flash,  Frame.Stream, Frame.Sparks,  0xfff366, .43f,  .00f,   0, 3), // Sparky
-                24 => new(Frame.Claw,   Frame.Silk,   Frame.Glint,   0xbcff74, .45f, -.11f, -58, 1), // Leafry
-                25 => new(Frame.Star,   Frame.Sparks, Frame.Shatter, 0xc3a3ff, .36f,  .09f, 130, 1), // Rocky
-                26 => new(Frame.Flame,  Frame.Glint,  Frame.Blast,   0xffab68, .48f,  .02f,   0, 2), // Flare
-                27 => new(Frame.Glint,  Frame.Silk,   Frame.Halo,    0x8bffcd, .45f, -.09f,  45, 2), // Silly
-                28 => new(Frame.Stream, Frame.Moon,   Frame.Glint,   0xbce7ff, .52f,  .11f, -18, 1), // Windy
+                // Each family keeps a core across four ranks. Wake, tint and reach grow per rank.
+                22 => new(Frame.Halo,   Frame.Glint,   Frame.Halo,    0x7aefff, .42f, .10f,-25, 1),
+                15 => new(Frame.Halo,   Frame.Silk,    Frame.Halo,    0x60e3ff, .47f, .11f,-30, 1),
+                8  => new(Frame.Halo,   Frame.Crest,   Frame.Stream,  0x49dfff, .51f, .12f,-42, 2),
+                1  => new(Frame.Halo,   Frame.Stream,  Frame.Stream,  0x90faff, .57f, .14f,-50, 2),
+                23 => new(Frame.Moon,   Frame.Glint,   Frame.Claw,    0xff91b5, .46f,-.06f, 58, 1),
+                16 => new(Frame.Moon,   Frame.Silk,    Frame.Claw,    0xff79ac, .50f,-.07f, 74, 1),
+                9  => new(Frame.Moon,   Frame.Lance,   Frame.Claw,    0xff64a3, .55f,-.08f, 82, 2),
+                2  => new(Frame.Moon,   Frame.Claw,    Frame.Bloom,   0xffb38a, .60f,-.09f, 94, 2),
+                24 => new(Frame.Claw,   Frame.Glint,   Frame.Sparks,  0xb394ff, .45f,-.09f,-25, 1),
+                17 => new(Frame.Claw,   Frame.Silk,    Frame.Sparks,  0xba80ff, .52f,-.11f,-30, 1),
+                10 => new(Frame.Claw,   Frame.Stream,  Frame.Sparks,  0xc878ff, .59f,-.13f,-34, 2),
+                3  => new(Frame.Claw,   Frame.Fissure, Frame.Shatter, 0xde83ff, .65f,-.15f,-38, 2),
+                25 => new(Frame.Flash,  Frame.Sparks,  Frame.Glint,   0xfff366, .42f, .00f,  0, 3),
+                18 => new(Frame.Flash,  Frame.Stream,  Frame.Sparks,  0xffea45, .45f, .00f,  0, 3),
+                11 => new(Frame.Flash,  Frame.Lance,   Frame.Sparks,  0xffdc55, .50f, .00f,  0, 3),
+                4  => new(Frame.Flash,  Frame.Fissure, Frame.Flash,   0xffec99, .56f, .00f,  0, 3),
+                26 => new(Frame.Shell,  Frame.Glint,   Frame.Blast,   0xff8292, .39f, .10f, 48, 1),
+                19 => new(Frame.Shell,  Frame.Sparks,  Frame.Blast,   0xff7388, .44f, .12f, 52, 2),
+                12 => new(Frame.Shell,  Frame.Star,    Frame.Blast,   0xff5972, .50f, .14f, 56, 2),
+                5  => new(Frame.Shell,  Frame.Flame,   Frame.Blast,   0xff9565, .55f, .15f, 60, 2),
+                27 => new(Frame.Lance,  Frame.Glint,   Frame.Shatter, 0xb2f6ff, .48f, .00f,  0, 1),
+                20 => new(Frame.Lance,  Frame.Silk,    Frame.Shatter, 0x95ebff, .52f, .00f,  0, 1),
+                13 => new(Frame.Lance,  Frame.Star,    Frame.Shatter, 0x83deff, .58f, .00f,  0, 2),
+                6  => new(Frame.Lance,  Frame.Shatter, Frame.Shatter, 0xd2fbff, .66f, .00f,  0, 2),
+                28 => new(Frame.Stream, Frame.Moon,    Frame.Glint,   0xbce7ff, .47f, .11f,-18, 1),
+                21 => new(Frame.Stream, Frame.Glint,   Frame.Glint,   0xa2ffec, .50f, .12f,-25, 1),
+                14 => new(Frame.Stream, Frame.Silk,    Frame.Halo,    0x79ffea, .55f, .13f,-32, 2),
+                7  => new(Frame.Stream, Frame.Crest,   Frame.Halo,    0xa1fff9, .62f, .14f,-43, 2),
+                33 => new(Frame.Star,   Frame.Glint,   Frame.Flash,   0x69f8eb, .47f, .06f, 35, 2),
+                34 => new(Frame.Moon,   Frame.Star,    Frame.Star,    0xffdc99, .51f,-.14f, 61, 1),
+                35 => new(Frame.Bloom,  Frame.Silk,    Frame.Bloom,   0xacff44, .55f, .11f,-49, 2),
+                36 => new(Frame.Crest,  Frame.Lance,   Frame.Shatter, 0x65ffef, .54f,-.09f, 34, 1),
+                37 => new(Frame.Fissure,Frame.Stream,  Frame.Blast,   0x86adff, .66f, .00f,  0, 1),
+                38 => new(Frame.Fissure,Frame.Sparks,  Frame.Flash,   0xff667f, .58f,-.08f,-74, 2),
+                39 => new(Frame.Silk,   Frame.Glint,   Frame.Bloom,   0xff96eb, .60f, .13f,  0, 2),
+                40 => new(Frame.Star,   Frame.Halo,    Frame.Fissure, 0xbe95ff, .66f,-.13f,144, 3),
+                41 => new(Frame.Crest,  Frame.Flame,   Frame.Blast,   0x87eaff, .66f, .12f, 42, 3),
+                42 => new(Frame.Star,   Frame.Flash,   Frame.Blast,   0xffed8e, .56f, .00f,180, 3),
+                43 => new(Frame.Halo,   Frame.Moon,    Frame.Bloom,   0xff8dc6, .53f, .14f,-52, 2),
+                44 => new(Frame.Missile,Frame.Flame,   Frame.Blast,   0xffc14d, .65f, .00f,  0, 1),
                 _ => default
             };
         }

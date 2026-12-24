@@ -147,7 +147,7 @@ namespace MyDefense.Battle.Presentation
             _sprite = _style.Active ? _style.CreateSprite(_shot.Catalog, false) : _shot.CreateProjectileSprite();
             if (_sprite == null) return false;
             Vector3 emission = _style.Active
-                ? _shot.LaunchFoot + BattleSpriteGeometry.ViewRotation * Vector3.up * .56f
+                ? _shot.LaunchFoot + BattleSpriteGeometry.ViewRotation * Vector3.up * (.56f * Mathf.Min(1.05f, BattleRosterArt.TileRatio(_shot.AlienSpecId)))
                 : _shot.ResolveEmissionPoint(target);
             if (_style.Active) emission += (target - emission).normalized * .18f;
             _initialDistance = Mathf.Max(.001f, Vector3.Distance(_shot.SimulationOrigin, target));

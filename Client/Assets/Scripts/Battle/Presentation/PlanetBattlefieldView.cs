@@ -78,6 +78,9 @@ namespace MyDefense.Battle.Presentation
             {
                 Material terrain = CreateMaterial(profile.EnvironmentMaterial, profile.BattlefieldTerrain);
                 Material atlas = CreateMaterial(profile.EnvironmentMaterial, profile.BattlefieldSurfaces);
+                Texture sky = terrain.HasProperty("_OrbitalSky") ? terrain.GetTexture("_OrbitalSky") : null;
+                Shader deck = sky != null ? Resources.Load<Shader>("Battle/Presentation/Orbit/OrbitalDeck") : null;
+                bool orbital = deck != null && deck.isSupported;
                 var ground = new MeshData(_root.transform);
                 Bounds play = new(layout.Player1Slots[0], Vector3.zero);
                 foreach (Vector3 point in layout.Player1Slots) play.Encapsulate(point);
@@ -86,7 +89,7 @@ namespace MyDefense.Battle.Presentation
                 Vector3 center = play.center; center.y = 0f;
                 // Wide-screen quiet fill contains no source-rim structures.
                 ground.Rect(center.x - 20f, center.x + 20f, center.z - 30f, center.z + 30f,
-                    -.02f, new Rect(.35f, .35f, .30f, .30f));
+                    orbital ? .002f : -.02f, new Rect(.35f, .35f, .30f, .30f));
                 // Piecewise UVs bring the authored 10-12% rim next to the actual
                 // play union. The quiet center absorbs resizing, not the camera.
                 float left = play.min.x - .15f, right = play.max.x + .15f;
@@ -95,7 +98,23 @@ namespace MyDefense.Battle.Presentation
                 float[] zs = { bottom - 1.1f, bottom, top, top + 1.1f };
                 FocusBounds = new Bounds(new Vector3((left + right) * .5f, .85f, (bottom + top) * .5f),
                     new Vector3(right - left + 2.2f, 1.7f, top - bottom + 2.2f));
-                if (terrain.HasProperty("_OrbitalSky") && terrain.GetTexture("_OrbitalSky") != null)
+                if (orbital)
+                {
+                    // The rim surrounds the authored lane endpoints. Both decks use the same world origin.
+                    float a = (layout.Player1Slots[0].z + layout.Player1Slots[23].z) * .5f;
+                    float b = (layout.Player2Slots[0].z + layout.Player2Slots[23].z) * .5f;
+                    var area = new Vector4(center.x, center.z, play.extents.x + .61f, play.extents.z + .68f);
+                    FocusBounds = new Bounds(FocusBounds.center, new Vector3(2 * (area.z + .15f), 1.7f, 2 * (area.w + .23f)));
+                    foreach (Material material in _materials)
+                    {
+                        material.shader = deck;
+                        material.SetTexture("_OrbitalSky", sky);
+                        material.SetVector("_Area", area);
+                        material.SetVector("_Pads", new Vector4(Mathf.Max(a,b), Mathf.Min(a,b), 0, 0));
+                        material.SetFloat("_Layer", material == atlas ? 1f : 0f);
+                    }
+                }
+                else if (sky != null)
                 {
                     terrain.SetVector("_ArenaXZ", new Vector4(FocusBounds.center.x, FocusBounds.center.z,
                         FocusBounds.extents.x, FocusBounds.extents.z));
@@ -132,7 +151,7 @@ namespace MyDefense.Battle.Presentation
             {
                 Vector3 point = slots[i]; bounds.Encapsulate(point);
                 mesh.Rect(point.x - .53f, point.x + .53f, point.z - .53f, point.z + .53f,
-                    point.y + .060f, Cell(profile, (i / 6 + i % 6) & 1, 1));
+                    point.y + .060f, Cell(profile, (i / 6 + i % 6) & 1, 1), true);
                 TileCount++;
             }
             float l = bounds.min.x - .575f, r = bounds.max.x + .575f;
@@ -205,12 +224,18 @@ namespace MyDefense.Battle.Presentation
             private readonly Transform _parent;
             private readonly List<Vector3> _vertices = new();
             private readonly List<Vector2> _uv = new();
+            private readonly List<Vector2> _pad = new();
             private readonly List<int> _indices = new();
             public MeshData(Transform parent) => _parent = parent;
-            public void Rect(float left, float right, float bottom, float top, float y, Rect uv)
-                => Quad(new Vector3(left, y, bottom), new Vector3(left, y, top), new Vector3(right, y, top), new Vector3(right, y, bottom), uv);
-            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Rect uv)
+            public void Rect(float left, float right, float bottom, float top, float y, Rect uv, bool tile = false)
+                => Quad(new Vector3(left, y, bottom), new Vector3(left, y, top), new Vector3(right, y, top), new Vector3(right, y, bottom), uv, tile);
+            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Rect uv, bool tile = false)
             {
+                // Negative coordinates distinguish path strips from the 48 playable tile quads.
+                _pad.Add(tile ? Vector2.zero : Vector2.left);
+                _pad.Add(tile ? Vector2.up : Vector2.left);
+                _pad.Add(tile ? Vector2.one : Vector2.left);
+                _pad.Add(tile ? Vector2.right : Vector2.left);
                 int start = _vertices.Count;
                 foreach (Vector3 p in new[] { a, b, c, d }) _vertices.Add(_parent.InverseTransformPoint(p));
                 _uv.AddRange(new[] { new Vector2(uv.xMin, uv.yMin), new Vector2(uv.xMin, uv.yMax),
@@ -219,7 +244,7 @@ namespace MyDefense.Battle.Presentation
             }
             public Mesh Create(string name)
             {
-                var mesh = new Mesh { name = name }; mesh.SetVertices(_vertices); mesh.SetUVs(0, _uv); mesh.SetTriangles(_indices, 0);
+                var mesh = new Mesh { name = name }; mesh.SetVertices(_vertices); mesh.SetUVs(0, _uv); mesh.SetUVs(1, _pad); mesh.SetTriangles(_indices, 0);
                 mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
             }
         }

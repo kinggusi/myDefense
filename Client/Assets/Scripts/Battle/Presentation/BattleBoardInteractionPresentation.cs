@@ -5,7 +5,6 @@ using MyDefense.Shared.Contracts;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
 
 namespace MyDefense.Battle.Presentation
 {
@@ -17,9 +16,11 @@ namespace MyDefense.Battle.Presentation
         private BattleWaveStateAuthority _authority;
         private readonly Dictionary<GameObject,Badge> _badges=new();
         private readonly List<GameObject> _stale=new();
+        private uint _drawPass;
         private Canvas _canvas;
-        private Font _font;
-        private Font _hintFont;
+        private const float TileWidth = 1.02f;
+        private const float RootHeight = .735f;
+        private SelectionLight _light;
         private int _pickFrame=-1;
         private Vector2 _pickPosition;
         private FusionKidnapUnitDrag _picked;
@@ -30,6 +31,7 @@ namespace MyDefense.Battle.Presentation
         private static readonly ProfilerMarker PickMarker=new("Battle.Board.Pick");
         public int PhysicsPickCount {get;private set;}
         public int SelectedSlot=>_selectedSlot;
+        public long SelectionAlienId {get;private set;}
         public string SelectionDetail {get;private set;}="";
         public string SelectionDna {get;private set;}="";
         public string ActiveDnaType { get; private set; }
@@ -49,10 +51,6 @@ namespace MyDefense.Battle.Presentation
             {
                 var go=new GameObject("Battle grade and merge hints",typeof(RectTransform),typeof(Canvas));
                 go.transform.SetParent(transform,false);_canvas=go.GetComponent<Canvas>();_canvas.renderMode=RenderMode.ScreenSpaceOverlay;_canvas.sortingOrder=55;
-                _font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                var style=Resources.Load<BattleHudStyleCatalog>(BattleHudStyleCatalog.ResourcePath);
-                _hintFont=style!=null&&style.Korean!=null?style.Korean:_font;
-                if(style!=null&&style.Numbers!=null)_font=style.Numbers;
                 _canvas.gameObject.SetActive(false);
             }
         }
@@ -70,7 +68,13 @@ namespace MyDefense.Battle.Presentation
             CancelAll();
             if (_canvas != null) _canvas.gameObject.SetActive(false);
         }
-        private void OnDestroy(){CancelAll();BattleSpriteGeometry.Release(_canvas==null?null:_canvas.gameObject);}
+        private void OnDestroy()
+        {
+            CancelAll();
+            _light?.Dispose();
+            _light = null;
+            BattleSpriteGeometry.Release(_canvas == null ? null : _canvas.gameObject);
+        }
         private void SessionReset(BattleProjectileSpawner sender){if(sender!=null&&sender.gameObject.scene==gameObject.scene)CancelAll();}
 
         private bool LocalActive(out int player)
@@ -147,7 +151,8 @@ namespace MyDefense.Battle.Presentation
                 if(Physics.Raycast(camera.ScreenPointToRay(position),out RaycastHit hit))
                 {
                     var drag=hit.collider.GetComponentInParent<FusionKidnapUnitDrag>();
-                    if(drag!=null&&drag.PlayerSlot==player&&drag.gameObject.scene==gameObject.scene)_picked=drag;
+                    if (drag != null && drag.PlayerSlot == player && drag.gameObject.scene == gameObject.scene
+                        && TileRect(camera, drag.transform.position).Contains(position)) _picked = drag;
                 }
                 if(_picked==null)
                 {
@@ -162,7 +167,9 @@ namespace MyDefense.Battle.Presentation
                             var sprite = unit.GetComponent<BattleBoardDnaSprite>();
                             if (sprite == null || !sprite.TryGetBodyBounds(out body)) continue;
                         }
-                        Rect bounds=ScreenRect(camera,body);if(!bounds.Contains(position))continue;
+                        // A wide wing or a tall helmet may overhang an empty neighbouring tile.
+                        if (!ScreenRect(camera, body).Contains(position)
+                            || !TileRect(camera, unit.transform.position).Contains(position)) continue;
                         float distance=((Vector2)camera.WorldToScreenPoint(unit.transform.position)-position).sqrMagnitude;
                         if(distance<best){best=distance;_picked=drag;}
                     }
@@ -200,9 +207,12 @@ namespace MyDefense.Battle.Presentation
         private void CancelActivePreview(){FusionKidnapUnitDrag drag=_preview?.Drag;EndPreview();if(drag!=null)drag.CancelPresentationInput();}
         public void CancelAll()
         {
+            _light?.Hide();
+            foreach (Badge badge in _badges.Values) badge.HideFocus();
             _generation++; CancelActivePreview();
             if (_picked != null) _picked.CancelPresentationInput();
             _picked = null; _selectedSlot = -1; _selectedPlayer = 0; _timedOutUntil = 0;
+            SelectionAlienId = 0;
             SelectionDetail = SelectionAction = SelectionDna = ""; ActiveDnaType = null; _pickFrame = -1;
         }
 
@@ -232,26 +242,39 @@ namespace MyDefense.Battle.Presentation
         public static bool IsMergePartner(int source,int target,bool sourceOccupied,bool targetOccupied,long sourceId,long targetId,byte sourceGrade,byte targetGrade,
             bool localActive,bool choiceActive,bool sourceInjector,bool targetInjector)
             =>localActive&&!choiceActive&&!sourceInjector&&!targetInjector&&BattleWaveStateAuthority.CanMerge(source,target,sourceOccupied,targetOccupied,sourceId,targetId,sourceGrade,targetGrade);
-        public static string GradeLabel(byte grade)=>grade switch{0=>"N",1=>"E",2=>"U",3=>"L",4=>"M",_=>"DNA"};
-        public static Color GradeColor(byte grade)=>grade switch{1=>new Color(.74f,.40f,.95f),2=>new Color(.96f,.77f,.32f),3=>new Color(.26f,.91f,.53f),4=>new Color(1f,.31f,.51f),_=>new Color(.78f,.85f,.89f)};
+        public static Color32 GradeColor(byte grade) => grade switch
+        {
+            0 => new Color32(220,229,232,255),
+            1 => new Color32(189,101,242,255),
+            2 => new Color32(245,196,81,255),
+            3 => new Color32(66,232,135,255),
+            4 => new Color32(255,79,131,255),
+            _ => default
+        };
 
         private void LateUpdate()
         {
             if(_canvas==null)return;
-            if(!isActiveAndEnabled||_view==null||_authority==null||!_authority.IsSpawnedForAccess){_canvas.gameObject.SetActive(false);return;}
+            Camera camera = Camera.main;
+            if (!isActiveAndEnabled || _view == null || _authority == null || !_authority.IsSpawnedForAccess || camera == null)
+            {
+                _light?.Hide();
+                _canvas.gameObject.SetActive(false);
+                return;
+            }
             _canvas.gameObject.SetActive(true);
-            Camera camera=Camera.main;if(camera==null)return;
+            bool lit = false;
             bool canAct=LocalActive(out int local);int partners=0;
             int mythics = canAct ? _authority.MythicChoicesForHint(local) : -1;
-            _stale.Clear();foreach(var pair in _badges)if(pair.Key==null)_stale.Add(pair.Key);
-            foreach(GameObject key in _stale){_badges[key].Dispose();_badges.Remove(key);}
+            _drawPass++;
             foreach(GameObject unit in _view.VisibleUnits)
             {
-                if(unit==null)continue;
+                if(unit==null || !unit.activeInHierarchy)continue;
                 var drag=unit.GetComponent<FusionKidnapUnitDrag>();if(drag==null)continue;
-                if(!_badges.TryGetValue(unit,out Badge badge)){badge=new Badge(_canvas.transform,_font,_hintFont);_badges.Add(unit,badge);}
+                if(!_badges.TryGetValue(unit,out Badge badge)){badge=new Badge(_canvas.transform,unit.GetComponent<UnitData>());_badges.Add(unit,badge);}
+                badge.LastDrawPass = _drawPass;
                 int p=drag.PlayerSlot,slot=drag.SlotIndex;byte grade=_authority.GetBoardGrade(p,slot);
-                bool selected=p==_selectedPlayer&&slot==_selectedSlot;
+                bool selected=canAct&&p==local&&p==_selectedPlayer&&slot==_selectedSlot;
                 bool partner=false;
                 if(p==local&&_selectedPlayer==local&&_selectedSlot>=0)
                     partner=IsMergePartner(_selectedSlot,slot,_authority.IsBoardOccupied(p,_selectedSlot),_authority.IsBoardOccupied(p,slot),
@@ -263,8 +286,26 @@ namespace MyDefense.Battle.Presentation
                     if (grade == 3 && mythics < 3) partner = false;
                 }
                 Vector3 root=_preview!=null&&_preview.Drag==drag?_preview.Position:unit.transform.position;
-                badge.Draw(camera,root,grade,selected,partner);
+                var mutation = (BattleMutationState)_authority.GetBoardMutationState(p,slot);
+                if (mutation == BattleMutationState.INJECTOR) grade = byte.MaxValue;
+                bool activeDna = mutation == BattleMutationState.ACTIVE;
+                if (badge.Draw(camera, root, grade, selected, partner, activeDna))
+                {
+                    _light ??= new SelectionLight(transform);
+                    _light.Show(root - Vector3.up * RootHeight, activeDna);
+                    lit = true;
+                }
             }
+            // The board can clear its list on reset before Unity actually destroys the units.
+            _stale.Clear();
+            foreach (var pair in _badges)
+                if (pair.Value.LastDrawPass != _drawPass) _stale.Add(pair.Key);
+            foreach (GameObject key in _stale)
+            {
+                _badges[key].Dispose();
+                _badges.Remove(key);
+            }
+            if (!lit) _light?.Hide();
             if (canAct && _selectedSlot >= 0 && _selectedPlayer == local && _authority.IsBoardOccupied(local, _selectedSlot))
             {
                 bool injector = _authority.IsBoardInjector(local, _selectedSlot);
@@ -272,6 +313,7 @@ namespace MyDefense.Battle.Presentation
                 byte grade = _authority.GetBoardGrade(local, _selectedSlot);
                 string name = BattleRosterArt.Label(id) ?? $"왹져 #{id}";
                 string rank = grade switch { 0 => "노말", 1 => "에픽", 2 => "유니크", 3 => "레전더리", 4 => "신화", _ => "" };
+                SelectionAlienId = injector ? 0 : id;
                 SelectionDetail = injector ? "변이 인젝터" : $"{name} · {rank}";
                 string dna = _authority.GetBoardMutationType(local, _selectedSlot);
                 SelectionDna = DnaCaption(dna);
@@ -284,10 +326,14 @@ namespace MyDefense.Battle.Presentation
             }
             else
             {
+                SelectionAlienId = 0;
                 SelectionDetail = SelectionAction = SelectionDna = "";
                 ActiveDnaType = null;
             }
         }
+
+        private static Rect TileRect(Camera camera, Vector3 root) =>
+            ScreenRect(camera, new Bounds(root - Vector3.up * RootHeight, new Vector3(TileWidth, .01f, TileWidth)));
 
         private static Rect ScreenRect(Camera camera,Bounds bounds)
         {
@@ -297,62 +343,155 @@ namespace MyDefense.Battle.Presentation
             return Rect.MinMaxRect(min.x,min.y,max.x,max.y);
         }
 
+        // One light per local board, independent of unit lifetime and render-only drag ghosts.
+        // The floor is below the relief sprites, so the rear arc never crosses a unit's body.
+        private sealed class SelectionLight : IDisposable
+        {
+            private readonly MeshRenderer _renderer;
+            private readonly Mesh _plane;
+            private readonly Material _material;
+            private bool _hasDna;
+
+            public SelectionLight(Transform parent)
+            {
+                const string resource = "Battle/Presentation/TileFocus";
+                Shader shader = Resources.Load<Shader>(resource);
+                if (shader == null || !shader.isSupported)
+                {
+                    Debug.LogWarning("Unavailable Battle selection shader at " + resource, parent);
+                    return;
+                }
+
+                const float r = TileWidth * .5f;
+                _plane = new Mesh
+                {
+                    name = "Tile focus floor",
+                    vertices = new[] { new Vector3(-r,0,-r), new Vector3(r,0,-r), new Vector3(-r,0,r), new Vector3(r,0,r) },
+                    uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one },
+                    triangles = new[] { 0,2,1, 2,3,1 }
+                };
+                _material = new Material(shader);
+                var go = new GameObject("Selected tile light", typeof(MeshFilter), typeof(MeshRenderer));
+                go.transform.SetParent(parent, true);
+                go.GetComponent<MeshFilter>().sharedMesh = _plane;
+                _renderer = go.GetComponent<MeshRenderer>();
+                _renderer.sharedMaterial = _material;
+                _renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _renderer.receiveShadows = false;
+                _renderer.enabled = false;
+            }
+
+            public void Show(Vector3 center, bool hasDna)
+            {
+                if (_renderer == null) return;
+                _renderer.transform.position = center + Vector3.up * .01f;
+                if (_hasDna != hasDna)
+                {
+                    _hasDna = hasDna;
+                    _material.SetFloat("_AuraStrength", hasDna ? .28f : .8f);
+                }
+                _renderer.enabled = true;
+            }
+
+            public void Hide()
+            {
+                if (_renderer != null) _renderer.enabled = false;
+            }
+
+            public void Dispose()
+            {
+                if (_renderer != null) BattleSpriteGeometry.Release(_renderer.gameObject);
+                BattleSpriteGeometry.Release(_plane);
+                BattleSpriteGeometry.Release(_material);
+            }
+        }
+
         private sealed class Badge
         {
-            private readonly RectTransform _root,_outline,_underlay,_inner,_pill;
-            private readonly Text _label,_hint;
-            private readonly BattleHudGraphic _frame,_ring,_innerRing;
-            public Badge(Transform parent,Font font,Font hintFont)
+            private readonly RectTransform _root;
+            public uint LastDrawPass;
+            private readonly UnitData _data;
+            private readonly BattleHudGraphic _aura, _icon;
+            private BattleHudGraphic _focus;
+
+            public Badge(Transform parent, UnitData data)
             {
-                var go=new GameObject("Grade badge",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));go.transform.SetParent(parent,false);
-                _root=(RectTransform)go.transform;_frame=go.GetComponent<BattleHudGraphic>();_frame.raycastTarget=false;
-                var text=new GameObject("Grade",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));text.transform.SetParent(go.transform,false);
-                _label=text.GetComponent<Text>();_label.font=font;_label.fontSize=12;_label.fontStyle=FontStyle.Bold;_label.alignment=TextAnchor.MiddleCenter;_label.raycastTarget=false;
-                _label.horizontalOverflow=HorizontalWrapMode.Overflow;
-                _label.verticalOverflow=VerticalWrapMode.Overflow;
-                var tr=(RectTransform)text.transform;tr.anchorMin=Vector2.zero;tr.anchorMax=Vector2.one;tr.offsetMin=tr.offsetMax=Vector2.zero;
-                var ring=new GameObject("Selected or merge tile",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));ring.transform.SetParent(parent,false);
-                _outline=(RectTransform)ring.transform;_ring=ring.GetComponent<BattleHudGraphic>();_ring.OutlineOnly=true;_ring.raycastTarget=false;
-                _ring.OutlineWidth=2.5f;_ring.UseDirectOutlineColor=true;
-                _outline.SetAsFirstSibling();
-                var inner=new GameObject("Merge inner edge",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));inner.transform.SetParent(_outline,false);
-                _inner=(RectTransform)inner.transform;_inner.anchorMin=Vector2.zero;_inner.anchorMax=Vector2.one;_inner.offsetMin=new Vector2(4,4);_inner.offsetMax=new Vector2(-4,-4);
-                _innerRing=inner.GetComponent<BattleHudGraphic>();_innerRing.OutlineOnly=true;_innerRing.OutlineWidth=1.4f;_innerRing.UseDirectOutlineColor=true;_innerRing.color=new Color(.72f,1f,.79f);_innerRing.raycastTarget=false;
-                var under=new GameObject("Merge tile contrast",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));under.transform.SetParent(parent,false);
-                _underlay=(RectTransform)under.transform;var underGraphic=under.GetComponent<BattleHudGraphic>();underGraphic.OutlineOnly=true;underGraphic.OutlineWidth=7.5f;underGraphic.UseDirectOutlineColor=true;underGraphic.color=new Color(.008f,.015f,.022f);underGraphic.raycastTarget=false;_underlay.SetAsFirstSibling();
-                var pill=new GameObject("Merge available pill",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic));pill.transform.SetParent(_outline,false);
-                _pill=(RectTransform)pill.transform;_pill.anchorMin=_pill.anchorMax=new Vector2(.5f,0);_pill.pivot=new Vector2(.5f,1);_pill.sizeDelta=new Vector2(38,24);_pill.anchoredPosition=new Vector2(0,-4);
-                var pillGraphic=pill.GetComponent<BattleHudGraphic>();pillGraphic.Flat=true;pillGraphic.color=new Color(.55f,.60f,.65f);pillGraphic.raycastTarget=false;
-                var hint=new GameObject("Merge available",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));hint.transform.SetParent(_pill,false);
-                _hint=hint.GetComponent<Text>();_hint.font=hintFont;_hint.fontSize=13;_hint.color=new Color(.80f,1f,.86f);_hint.alignment=TextAnchor.MiddleCenter;_hint.text="합성";_hint.raycastTarget=false;
-                _hint.verticalOverflow=VerticalWrapMode.Overflow;_hint.horizontalOverflow=HorizontalWrapMode.Overflow;
-                var hintRect=(RectTransform)hint.transform;hintRect.anchorMin=Vector2.zero;hintRect.anchorMax=Vector2.one;hintRect.offsetMin=new Vector2(3,0);hintRect.offsetMax=new Vector2(-3,0);
+                _data = data;
+                _aura = Indicator(parent, "Grade aura");
+                _root = _aura.rectTransform;
+                // Keep the legacy badge object for showroom consumers. No letter or DNA label.
+                _icon = Indicator(parent, "Grade badge");
+                _icon.enabled = false;
             }
-            public void Draw(Camera camera,Vector3 root,byte grade,bool selected,bool partner)
+
+            private static BattleHudGraphic Indicator(Transform parent, string name)
             {
-                Vector3 foot=root-Vector3.up*.735f;Vector3 screen=camera.WorldToScreenPoint(foot);
-                _root.gameObject.SetActive(screen.z>0&&camera.pixelRect.Contains(screen));
-                Rect tile=ScreenRect(camera,new Bounds(foot,new Vector3(1.02f,.01f,1.02f)));
-                // The bottom edge carries the painted feet, DNA orbit and resting dolls.
-                // Keep unit grades in a uniform upper corner. Injector tags stay below.
+                var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(BattleHudGraphic));
+                go.transform.SetParent(parent, false);
+                var graphic = go.GetComponent<BattleHudGraphic>();
+                graphic.raycastTarget = false;
+                return graphic;
+            }
+
+            public void HideFocus()
+            {
+                if (_focus != null && _focus.gameObject.activeSelf) _focus.gameObject.SetActive(false);
+            }
+
+            public bool Draw(Camera camera, Vector3 root, byte grade, bool selected, bool partner, bool activeDna)
+            {
+                Vector3 foot = root - Vector3.up * RootHeight;
+                Vector3 screen = camera.WorldToScreenPoint(foot);
+                bool visible = screen.z > 0 && camera.pixelRect.Contains(screen);
                 bool injector = grade > 4;
-                float width = injector ? Mathf.Min(34f, tile.width * .56f)
-                    : Mathf.Clamp(tile.width * .275f, 13f, 19f);
-                float height=Mathf.Clamp(tile.height*(injector ? .30f : .25f),12f,16f);
-                _label.fontSize=Mathf.Clamp(Mathf.FloorToInt(height)-1,10,12);
-                float bottom = injector ? tile.yMin + 1 : tile.yMax - height;
-                Place(_root,new Rect(tile.xMin,bottom,width,height));
-                _label.text=GradeLabel(grade);_label.color=GradeColor(grade);_frame.color=GradeColor(grade);
-                _outline.gameObject.SetActive((selected||partner)&&screen.z>0);
-                _underlay.gameObject.SetActive((selected||partner)&&screen.z>0);_pill.gameObject.SetActive(partner);_inner.gameObject.SetActive(partner);
-                if(selected||partner)
+                _root.gameObject.SetActive(visible && !injector);
+                if (!visible)
                 {
-                    Place(_outline,tile);
-                    Place(_underlay,tile);
-                    _ring.color=selected?new Color(.38f,.94f,1f):new Color(.42f,1f,.56f);
+                    _icon.enabled = false;
+                    HideFocus();
+                    return false;
                 }
+
+                Rect tile = TileRect(camera, root);
+                if (!injector)
+                {
+                    Place(_root, tile);
+                    _aura.SetGradeAura(GradeColor(grade));
+                }
+                // The board already normalizes the networked DNA into UnitData during reconciliation.
+                // Never allocate a NetworkString copy per unit per frame.
+                string dna = activeDna && !injector && _data != null ? _data.activeMutationType : null;
+                _icon.enabled = _icon.SetMutationIcon(dna);
+                if (_icon.enabled)
+                {
+                    float side = Mathf.Min(Mathf.Clamp(tile.width * .31f, 12f, 25f), tile.width * .36f);
+                    Place(_icon.rectTransform, new Rect(tile.xMin, tile.yMax-side, side, side));
+                }
+
+                if (!selected && !partner)
+                {
+                    HideFocus();
+                    return false;
+                }
+                if (_focus == null)
+                {
+                    _focus = Indicator(_root.parent, "Tile focus");
+                    _focus.transform.SetAsFirstSibling();
+                }
+                Place(_focus.rectTransform, tile);
+                _focus.SetTileFocus(partner, Time.unscaledTime);
+                _focus.gameObject.SetActive(true);
+                return selected && !injector;
             }
-            public void Dispose(){BattleSpriteGeometry.Release(_root.gameObject);BattleSpriteGeometry.Release(_outline.gameObject);BattleSpriteGeometry.Release(_underlay.gameObject);}
+
+            public void Dispose()
+            {
+                _icon.enabled = _aura.enabled = false;
+                HideFocus();
+                BattleSpriteGeometry.Release(_icon.gameObject);
+                BattleSpriteGeometry.Release(_root.gameObject);
+                if (_focus != null) BattleSpriteGeometry.Release(_focus.gameObject);
+            }
             private static void Place(RectTransform rect,Rect value)
             {
                 if(rect.anchorMin!=Vector2.zero||rect.anchorMax!=Vector2.zero||rect.pivot!=Vector2.zero)rect.anchorMin=rect.anchorMax=rect.pivot=Vector2.zero;
