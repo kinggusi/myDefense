@@ -54,7 +54,20 @@ namespace MyDefense.Battle
         {
             pool = null;
             if (unlockedMythicIds == null || !TryReadMythicPool(out long[] canonical)) return false;
-            pool = canonical.Where(id => unlockedMythicIds.Contains(id)).ToArray();
+            pool = FilterOwnedMythics(canonical, unlockedMythicIds);
+            return true;
+        }
+
+        internal static long[] FilterOwnedMythics(long[] canonical, IReadOnlyCollection<long> unlockedMythicIds)
+            => canonical.Where(id => unlockedMythicIds.Contains(id)).ToArray();
+
+        // Only IDs with valid damage, attack rate and range are supplied by the entry catalog.
+        public static bool TryGetBattleMythicPool(IReadOnlyCollection<long> validAttackIds, out long[] pool)
+        {
+            pool = null;
+            if (validAttackIds == null || !TryReadMythicPool(out long[] canonical)
+                || !canonical.All(id => validAttackIds.Contains(id))) return false;
+            pool = canonical;
             return true;
         }
 

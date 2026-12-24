@@ -18,11 +18,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class GameSessionTest {
 
     @Test
-    void everyGradeInjectorActivatesImmediatelyAndReplacesDnaWithoutGoldCost() {
+    void everyUnlockedGradeInjectorActivatesImmediatelyAndReplacesDnaWithoutGoldCost() {
         for (AlienSpec.Grade grade : AlienSpec.Grade.values()) {
             GameSession game = new GameSession(123L);
             AlienSpec spec = new AlienSpec(); spec.setId(1L); spec.setGrade(grade);
-            InGameAlien alien = game.spawnAlien(spec, MutationType.NONE, MutationType.SWIFT, 4, 0, 0);
+            InGameAlien alien = game.spawnAlien(spec, MutationType.NONE, MutationType.SWIFT, 4, 0, 0, true);
             InGameInjector injector = game.spawnInjector(MutationType.TOXIC, 1, 0);
             int before = game.getInGameGold();
             game.applyInjector(injector.getId(), alien.getId());
@@ -59,11 +59,11 @@ class GameSessionTest {
 
     @ParameterizedTest
     @EnumSource(AlienSpec.Grade.class)
-    @DisplayName("전 등급에서 인젝터가 즉시 활성화되고 보드 스냅샷에 한 번 반영된다")
+    @DisplayName("해금한 전 등급에서 인젝터가 즉시 활성화되고 보드 스냅샷에 한 번 반영된다")
     void applyInjector_success(AlienSpec.Grade grade) {
         // Given
         dummySpec.setGrade(grade);
-        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.NONE, MutationType.NONE, 0, 1, 1);
+        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.NONE, MutationType.NONE, 0, 1, 1, true);
         InGameInjector injector = session.spawnInjector(MutationType.BERSERK, 2, 2);
 
         Long alienId = alien.getId();
@@ -97,7 +97,7 @@ class GameSessionTest {
     void applyInjector_overwrite() {
         // Given
         dummySpec.setGrade(AlienSpec.Grade.MYTHIC);
-        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.SWIFT, MutationType.NONE, 2, 1, 1);
+        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.SWIFT, MutationType.NONE, 2, 1, 1, true);
         assertEquals(MutationType.SWIFT, alien.getActiveMutationType());
         int gold = session.getInGameGold();
         InGameInjector injector = session.spawnInjector(MutationType.TOXIC, 2, 2);
@@ -110,6 +110,17 @@ class GameSessionTest {
         assertEquals(MutationType.NONE, result.getPendingMutationType());
         assertEquals(2, result.getMutationRerollCount());
         assertEquals(gold, session.getInGameGold());
+    }
+
+    @Test
+    void lockedMythicWithNoDnaRejectsInjectorEvenWhenSpawnedDirectly() {
+        dummySpec.setGrade(AlienSpec.Grade.MYTHIC);
+        InGameAlien alien = session.spawnAlien(dummySpec, MutationType.NONE, MutationType.NONE, 0, 1, 1);
+        InGameInjector injector = session.spawnInjector(MutationType.TOXIC, 2, 2);
+        assertThrows(BusinessException.class, () -> session.applyInjector(injector.getId(), alien.getId()));
+        assertSame(injector, session.getGrid()[2][2]);
+        assertEquals(MutationType.NONE, alien.getPendingMutationType());
+        assertEquals(MutationType.NONE, alien.getActiveMutationType());
     }
 
     @Test

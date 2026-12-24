@@ -24,6 +24,14 @@
 
 > 2026-12-21 Battle에서 ID 1~28과 33~40의 방향별 대기·공격을 전투와 캐릭터 쇼룸에 연결했다. 기존 전용 4종을 포함한 40종의 방향별 원화는 [도감](test-reports/BATTLE-ROSTER-40.html)에서 비교할 수 있다. 실기 성능과 사람의 외형 검수, 신화 33~40의 공식 명칭·스킬·해금은 남아 있다. [검증 기록과 후속 작업](test-reports/BATTLE-ROSTER-DIRECTIONS.md)
 
+> 2026-12-23 · 신화 정책 검증: 서버 전체 621/621, Unity 선정 379건 최종 통과(최초 확대 378건 통과, 시작 골드를 500으로 명시한 뒤 관련 92/92 통과). 유료 리롤 후 400골드 상태에서 미해금 신화 변이 거절·미차감 확인. 독립 코드 리뷰 통과. 같은 빌드의 Host·Client 두 창에서 서로 다른 해금 목록, 실제 공격·스킬, 재접속 및 화면 인수는 대기 중이다.
+
+> 2026-12-23 · P0-5-7 / P0-7-2·4·6 / P1-1-5 **부분 완료·검증 대기 유지**. 신화 합성 후보와 후보 리롤은 영구 해금 수와 분리했다. 전투용 18종에서 3종을 제시하며, 미해금 신화도 전투에 참여한다. 미해금 신화의 계승 DNA는 보존하되 봉인하고 인젝터·골드 변이·재변이를 거부한다. 레거시 Java는 단일 추첨 방식을 유지한다. [정책](99_MASTER.md#63-legendary-merge--확정) · [합성 검증](P0_INTEGRATION_TEST_SCENARIO.md) · [변이 검증](P1_INTEGRATION_TEST_SCENARIO.md)
+
+> 2026-12-23 · P0-11-SHOWROOM-BALANCE-V2 **부분 완료 유지**. 태양 Lv.40 단축안 W1~80 공명 5·4 투자 비교 메뉴와 W60 슬롯·DNA 기록 추가. 전략별 2전씩 각 W80 완주 1회·W70 시간 초과 1회. 장부 128건 대조. 두 전략의 우열 및 권장 레벨 확정 보류. W70 고정 보드 대조·실기기·사람 인수 대기. [전투 기록](test-reports/SHOWROOM-INVESTMENT-2026-12-23.md)
+
+> 2026-12-23 · P0-11-SHOWROOM-BALANCE-V2 **부분 완료 유지**. 9행성 W60 원본·단축안 비교 메뉴 및 태양 조합·공명 대조 추가. 고정 보드 22전 중 21회 처치, 태양 단축안 신화 4기에서만 시간 초과(4.91% 남음). 원본·서버 수치 유지. W1부터 투자 순서별 반복, 실기기·사람 인수 대기. [실측과 조정 판단](test-reports/SHOWROOM-W60-2026-12-23.md)
+
 > 2026-12-22 · P0-5-7 / P0-7-6 **부분 완료 유지**. Fusion 단독 쇼룸에서 레전더리 인젝터 사용 후 신화 선택 전후의 복구 스냅샷에 활성 독성 DNA가 유지되고, 추가 골드 차감 없이 신화 첫 기본탄부터 독 피해가 적용됨을 확인했다. Unity 선정 76/76 통과, 독립 리뷰 PASS. 실제 네트워크 재접속과 양 담당자 인수 대기. [검증 기록](test-reports/P0-DNA-FIRST-HIT-2026-12-22.md)
 
 > 2026-12-21 · P0-11-SHOWROOM-BALANCE-LAB / 직접 제작 특수기 연출 **구현·자동 검증, 사람 인수 대기**. Unity 에디터 자유 실험에서만 직격·광역·실제 연쇄 경로, 중독·감속 표시 및 토글 연결. Unity 6000.3.4f1 검증 사본 355/355 통과(Play 포함), 연출 OFF/ON 각각 300 피해, 상태 종료·세션 정리 확인. 별도 확대 캡처 2장 확인, 독립 리뷰 PASS. 고밀도 성능·가독성 및 양 담당자 인수는 별도. 정식 전투 판정·네트워크·서버 데이터 불변. [사용법](BALANCE_LAB_GUIDE.md)
@@ -398,7 +406,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P0-5-4 | jjangash | 검증 대기 | 기존 24칸·첫 빈칸·누적 비용 규칙을 Fusion 검증으로 이전 | P0-5-3 |
 | P0-5-5 | jjangash | 검증 대기 | State Authority 일반 Merge 요청·검증 RPC 및 동일 종·등급 권한 검증 구현 | P0-5-1 |
 | P0-5-6 | jjangash | 검증 대기 | 동일 종·등급 머지는 다음 등급 풀로 승급하고, 머지 불가 점유 슬롯은 서버 권위로 교환 | P0-5-5 |
-| P0-5-7 | jjangash | 부분 완료 | 모든 등급에서 Injector 사용·DNA 계승 직후 변이 능력치와 효과를 Fusion 상태에 반영 | P0-5-6 |
+| P0-5-7 | jjangash | 부분 완료 | Injector·계승 DNA 즉시 적용. 미해금 Mythic은 Injector 거부·DNA 봉인 | P0-5-6 |
 | P0-5-8 | kinggusi | 검증 대기 | authoritative Monster 사망 이벤트를 개인/팀 Gold 장부와 Kill 통계에 전달 | P0-3-4, P0-5-2 |
 
 ### P0-6 Boss Timer·공용 Lane
@@ -417,11 +425,11 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | Task ID | 담당 | 상태 | Codex 작업 | 선행 |
 |---|---|---|---|---|
 | P0-7-1 | jjangash | 검증 대기 | Legendary Merge 재료 잠금 상태 구현 | P0-5-7 |
-| P0-7-2 | jjangash | 검증 대기 | 기존 Mythic Choice Balance를 사용해 후보 3종 생성 | P0-7-1 |
+| P0-7-2 | jjangash | 검증 대기 | 개인 해금 수와 무관하게 전투용 풀에서 후보 3종 생성 | P0-7-1 |
 | P0-7-3 | jjangash | 검증 대기 | Networked 후보 3종과 남은 리롤 횟수 저장 | P0-7-2 |
 | P0-7-4 | jjangash | 검증 대기 | 후보 전체 리롤 RPC 구현 | P0-7-3 |
 | P0-7-5 | jjangash | 검증 대기 | 최종 Mythic 선택 RPC 구현 | P0-7-3 |
-| P0-7-6 | jjangash | 부분 완료 | 선택된 Mythic에 계승 변이를 비용·활성화 입력 없이 즉시 이어 적용. 보드 위 유닛은 계정 해금 여부와 무관 | P0-7-5 |
+| P0-7-6 | jjangash | 부분 완료 | 해금 Mythic의 계승 효과 무료 즉시 적용, 미해금은 DNA 보존·효과 봉인 | P0-7-5 |
 | P0-7-7 | jjangash | 검증 대기 | Legendary 후보 선택 Unity UI 구현 | P0-7-3 |
 | P0-7-8 | kinggusi | 실제 2창 잠금·해제 통과, 사람 인수 대기 | 선택 대기 중 잠긴 재료 Alien의 공격·이동 중단 | P0-7-1 |
 
@@ -520,7 +528,7 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 
 ### P1-1 Mutation
 
-2026-11-25 전 등급 즉시 적용 정책을 확정했다. User/System의 Fusion·StatCalculator 반영과 Battle의 전 등급 전투 효과 검증이 남아 있다. 이전 Mythic 전용 검증 결과는 변경된 정책의 통과 근거에서 제외한다. 기준은 [마스터 정책](99_MASTER.md), 절차는 [P0](P0_INTEGRATION_TEST_SCENARIO.md)·[P1 통합 시나리오](P1_INTEGRATION_TEST_SCENARIO.md)를 따른다.
+2026-12-23 미해금 Mythic은 계승 DNA만 보존한다. 입장 시 해금한 Mythic과 Normal~Legendary는 즉시 효과를 적용한다. 기준은 [마스터 정책](99_MASTER.md), 절차는 [P0](P0_INTEGRATION_TEST_SCENARIO.md)·[P1 통합 시나리오](P1_INTEGRATION_TEST_SCENARIO.md)를 따른다.
 
 | Task ID | 담당 | 상태 | Codex 작업 |
 |---|---|---|---|
@@ -528,8 +536,8 @@ P0-1-1~4 → P0-1-5 → P0-1-6
 | P1-1-2 | jjangash | 검증 대기 | 최초 Mutation 300골드 차감·랜덤 추첨 |
 | P1-1-3 | jjangash | 검증 대기 | 재변이 비용 `600→1,200→2,400→4,800` 구현 |
 | P1-1-4 | jjangash | 검증 대기 | 현재 Mutation을 재추첨 후보에서 제외 |
-| P1-1-5 | jjangash | 부분 완료 | 보드 위 모든 Mythic에서 Injector 무료 즉시 적용·기존 변이 교체 |
-| P1-1-6 | kinggusi | 부분 완료 | 전 등급에서 사용·계승 즉시 Mutation별 외형·Animation·Effect 연결 및 확인 |
+| P1-1-5 | jjangash | 부분 완료 | 해금 Mythic의 Injector 무료 적용·기존 변이 교체, 미해금 사용 거부 |
+| P1-1-6 | kinggusi | 부분 완료 | 활성 변이만 외형·Animation·Effect 연결 및 확인 |
 
 ### P1-2 Mutation StatCalculator
 
@@ -975,7 +983,7 @@ Task 상태만 바꾸는 커밋은 구현 커밋에 함께 포함할 수 있다.
 
 ### P0-7 Mythic 후보와 봉인 DNA 정책 (2026-07-27 당시 기록)
 
-아래는 당시 구현 기록이다. 보드 위 유닛의 변이에는 2026-11-25에 확정한 마스터 정책 6~7절을 적용한다. 아래의 `PENDING`·`SEALED` 분기와 잠금 Mythic의 Injector 거부는 교체 대상이다.
+아래는 당시 구현 기록이다. 현행 판정은 [마스터 정책](99_MASTER.md) 6~7절을 따른다. 하위 등급은 즉시 적용하고, 미해금 Mythic의 봉인 판정은 전역 isLocked가 아니라 플레이어별 입장 스냅샷을 사용한다.
 
 - Legendary Merge의 Mythic 후보 풀은 현재 해금 여부와 무관하게 canonical Mythic 후보를 사용한다. 후보 확률의 공정성을 위해 미해금 Mythic도 후보로 제시할 수 있다.
 - Mutation Injector는 미해금/잠금 Mythic에 직접 사용할 수 없다. State Authority가 canonical `AlienSpec.isLocked`를 현재 해금 프록시로 확인하고 요청을 거부한다.

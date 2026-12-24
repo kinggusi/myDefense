@@ -12,11 +12,11 @@ import com.denfense.server.game.object.BoardObject;
 import com.denfense.server.game.object.InGameAlien;
 import com.denfense.server.game.session.GameSession;
 import com.denfense.server.domain.User;
-import com.denfense.server.domain.UserAlien;
 import com.denfense.server.repository.AlienSpecRepository;
 import com.denfense.server.repository.MonsterSpecRepository;
 import com.denfense.server.repository.UserRepository;
 import com.denfense.server.service.InGameService;
+import com.denfense.server.service.balance.BattleRuleBalanceRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +33,7 @@ public class InGameServiceImpl implements InGameService {
     private final AlienSpecRepository alienSpecRepository;
     private final MonsterSpecRepository monsterSpecRepository;
     private final UserRepository userRepository;
+    private final BattleRuleBalanceRegistry battleRules;
     private final Random random = new Random();
 
     private static final int MAX_MONSTER_LIMIT = 80;
@@ -67,7 +68,6 @@ public class InGameServiceImpl implements InGameService {
         }
 
         // [A] 결과물 스펙 결정
-        AlienSpec resultSpec = null;
         AlienSpec.Grade currentGrade = source.getAlienSpec().getGrade();
 
         // 1. 같은 종인지 검사
@@ -75,32 +75,23 @@ public class InGameServiceImpl implements InGameService {
             throw new BusinessException(ErrorCode.INVALID_MERGE, "같은 종끼리만 합칠 수 있습니다.");
         }
 
-        if (currentGrade == AlienSpec.Grade.LEGEND) {
-            // 전설 -> 신화: 해당 플레이어가 해금한 신화 풀만 사용
+        // Legacy immediate merge draws from the full next-grade pool, including Mythics.
+        AlienSpec.Grade nextGrade = currentGrade.getNext();
+        List<AlienSpec> pool = alienSpecRepository.findAllByGrade(nextGrade);
+        if (nextGrade == AlienSpec.Grade.MYTHIC) {
+            List<Long> eligible = battleRules.getMythicChoiceAlienIds();
+            pool = pool.stream().filter(spec -> eligible.contains(spec.getId())).toList();
+        }
+        if (pool.isEmpty()) {
+            throw new IllegalStateException(nextGrade.name() + " 등급의 왹져 데이터가 존재하지 않습니다.");
+        }
+        AlienSpec resultSpec = pool.get(random.nextInt(pool.size()));
+        boolean mythicOwned = false;
+        if (nextGrade == AlienSpec.Grade.MYTHIC) {
             User user = userRepository.findById(userId)
                     .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 유저입니다."));
-            
-            List<AlienSpec> unlockedMythics = new ArrayList<>();
-            for (UserAlien ua : user.getUserAliens()) {
-                AlienSpec spec = ua.getAlienSpec();
-                if (spec.getGrade() == AlienSpec.Grade.MYTHIC) {
-                    unlockedMythics.add(spec);
-                }
-            }
-
-            if (unlockedMythics.isEmpty()) {
-                throw new IllegalStateException("해금된 신화 등급 왹져가 없습니다.");
-            }
-
-            resultSpec = unlockedMythics.get(random.nextInt(unlockedMythics.size()));
-        } else {
-            // 일반 등급: 다음 등급 전체 풀에서 랜덤
-            AlienSpec.Grade nextGrade = currentGrade.getNext();
-            List<AlienSpec> pool = alienSpecRepository.findAllByGrade(nextGrade);
-            if (pool.isEmpty()) {
-                throw new IllegalStateException(nextGrade.name() + " 등급의 왹져 데이터가 존재하지 않습니다.");
-            }
-            resultSpec = pool.get(random.nextInt(pool.size()));
+            mythicOwned = user.getUserAliens().stream()
+                    .anyMatch(owned -> resultSpec.getId().equals(owned.getAlienSpec().getId()));
         }
 
         // Concurrent Injector and Merge commands must see a single order of DNA changes.
@@ -111,7 +102,7 @@ public class InGameServiceImpl implements InGameService {
             MutationType inherited = inheritMutation(source.getActiveMutationType(), target.getActiveMutationType());
             session.removeAlien(sourceId);
             session.removeAlien(targetId);
-            return session.spawnAlien(resultSpec, MutationType.NONE, inherited, 0, target.getGridX(), target.getGridY());
+            return session.spawnAlien(resultSpec, MutationType.NONE, inherited, 0, target.getGridX(), target.getGridY(), mythicOwned);
         }
     }
 
@@ -179,7 +170,7 @@ public class InGameServiceImpl implements InGameService {
         GameSession session = sessionManager.getSession(userId);
         checkGameOver(session);
 
-        // synchronized 세션 원자 처리 메서드 호출 (전 등급 즉시 활성/교체)
+        // 세션에서 미해금 신화 여부 확인과 인젝터 소비를 원자적으로 처리한다.
         InGameAlien alien = session.applyInjector(injectorId, alienId);
 
         return new UseInjectorResponseDto(

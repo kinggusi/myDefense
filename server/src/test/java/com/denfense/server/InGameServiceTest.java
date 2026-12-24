@@ -35,6 +35,36 @@ class InGameServiceTest {
         assertEquals(MutationType.SWIFT, result.getActiveMutationType());
         assertEquals(MutationType.NONE, result.getPendingMutationType());
         assertEquals(before, session.getInGameGold());
+        var injector = session.spawnInjector(MutationType.GIANT, 0, 0);
+        inGameService.useInjector(testUser.getId(), injector.getId(), result.getId());
+        assertEquals(MutationType.GIANT, result.getActiveMutationType());
+        assertEquals(before, session.getInGameGold());
+    }
+
+    @Test
+    void playerWithNoMythicsCanMergeButInheritedDnaStaysSealed() {
+        User guest = new User();
+        guest.setUsername("NoMythics");
+        Long userId = userRepository.save(guest).getId();
+        sessionManager.createSession(userId);
+        GameSession session = sessionManager.getSession(userId);
+        var from = session.spawnAlien(legendAlienSpec, MutationType.NONE, MutationType.SWIFT, 0, 0, 0);
+        var to = session.spawnAlien(legendAlienSpec, MutationType.NONE, MutationType.NONE, 0, 1, 0);
+        int before = session.getInGameGold();
+        var result = inGameService.processMerge(userId, from.getId(), to.getId());
+        assertEquals(mythicAlienSpec.getId(), result.getAlienSpec().getId());
+        assertEquals(MutationType.NONE, result.getActiveMutationType());
+        assertEquals(MutationType.SWIFT, result.getPendingMutationType());
+        var injector = session.spawnInjector(MutationType.GIANT, 0, 0);
+        assertThrows(com.denfense.server.exception.BusinessException.class,
+                () -> inGameService.useInjector(userId, injector.getId(), result.getId()));
+        assertSame(injector, session.getGrid()[0][0]);
+        assertSame(result, session.getGrid()[1][0]);
+        assertEquals(before, session.getInGameGold());
+        var snapshot = session.createBoardStateSnapshot().stream()
+                .filter(row -> row.getId().equals(result.getId())).findFirst().orElseThrow();
+        assertEquals(MutationType.SWIFT, snapshot.getPendingMutationType());
+        assertEquals(MutationType.NONE, snapshot.getActiveMutationType());
     }
 
     @Autowired
@@ -83,7 +113,7 @@ class InGameServiceTest {
         alienSpecRepository.save(legendAlienSpec);
 
         mythicAlienSpec = new AlienSpec();
-        mythicAlienSpec.setId(103L);
+        mythicAlienSpec.setId(29L);
         mythicAlienSpec.setName("신화왹져");
         mythicAlienSpec.setGrade(AlienSpec.Grade.MYTHIC);
         mythicAlienSpec.setLocked(false);
