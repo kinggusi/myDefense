@@ -99,6 +99,24 @@ namespace MyDefense.Battle.Presentation
                 Width * (atHit ? 1.28f : .78f), atHit ? .18f : .105f, direction, Tint);
         }
 
+        // Keep the hit point fixed. Give the wake its own rhythm instead of another projectile.
+        internal Vector3 WakeShape(float progress)
+        {
+            float curl = Mathf.Sin(progress * Mathf.PI * 2f);
+            float arc = 4f * progress * (1f - progress);
+            return _core switch
+            {
+                Frame.Halo => new(.84f, 1f + .56f * arc, 36f * curl),
+                Frame.Moon or Frame.Claw => new(.89f, 1.33f, -42f + 84f * progress),
+                Frame.Sparks or Frame.Flash => new(1.1f + .3f * curl, .55f, 18f * Mathf.Sign(curl)),
+                Frame.Lance or Frame.Missile or Frame.Shell => new(1.44f, .65f, 0f),
+                Frame.Stream or Frame.Silk => new(1.12f, .84f, 22f * curl),
+                Frame.Fissure or Frame.Blast => new(.72f, 1f + .85f * arc, 0f),
+                Frame.Bloom or Frame.Flame => new(.87f, 1.4f - .34f * curl, 30f * curl),
+                _ => new(1f, .94f, _spin * arc * .38f)
+            };
+        }
+
         internal void Sample(float progress, out float bend, out float spin, out float width)
         {
             float envelope = 4f * progress * (1f - progress);

@@ -309,14 +309,19 @@ namespace MyDefense.Battle.Presentation
         // Presentation adapters: every command still uses the original State Authority request.
         public void SelectMythic(int direction)
         {
-            if (TryGetActivePlayer(out int slot)) _boardView?.SelectNextLocalMythicSlot(slot, direction);
+            if (!TryGetActivePlayer(out int slot)) return;
+            _boardView?.SelectNextLocalMythicSlot(slot, direction);
+            _nextDisplayRefresh = 0;
         }
 
         public void OnClickMutation()
         {
-            if (!TryGetActivePlayer(out int player) || _boardView == null) return;
-            int slot = _boardView.EnsureSelectedLocalMythicSlot(player);
-            if (slot < 0 || !CaptureDisplayState().CanMutate) return;
+            if (!TryGetActivePlayer(out _) || _boardView == null) return;
+            var shown = _presentation?.VisibleDrawer(true);
+            var current = CaptureDisplayState();
+            _nextDisplayRefresh = 0;
+            if (!current.MatchesMutation(shown)) return;
+            int slot = current.MutationSlot;
             _nextAllowedMutationClickTime = Time.unscaledTime + .25f;
             _stateAuthority.RequestMutation(slot);
         }
@@ -325,7 +330,8 @@ namespace MyDefense.Battle.Presentation
         {
             if (!TryGetActivePlayer(out _)) return;
             BattleHudPresentation.DisplayState state = CaptureDisplayState();
-            if (!(track == CanonicalResonanceTrack.NORMAL ? state.CanNormalResonance : state.CanMythicResonance)) return;
+            _nextDisplayRefresh = 0;
+            if (!state.MatchesUpgrade(_presentation?.VisibleDrawer(false), track)) return;
             _nextAllowedResonanceClickTime = Time.unscaledTime + .25f;
             _stateAuthority.RequestResonanceUpgrade(track);
         }
@@ -385,6 +391,15 @@ namespace MyDefense.Battle.Presentation
                 && executor.TryGetCanonicalMutationSpec(interaction.ActiveDnaType, out var selectedSpec))
                 display.SelectionSpec = selectedSpec;
             display.SelectionAction = interaction?.SelectionAction ?? string.Empty;
+            display.BossActive = _stateAuthority.BossTimer.IsRunning;
+            display.Match = _stateAuthority.MatchState;
+            display.SessionId = _runnerLifecycle.SessionContext?.BattleSessionId;
+            if (display.SelectionAlienId > 0)
+            {
+                display.SelectionLocked = interaction.SelectedSlot >= 0 && _stateAuthority.IsBoardMutationSealed(local, interaction.SelectedSlot);
+                display.Foundation = Foundation(display.SelectionAlienId);
+                display.Skill = SkillCaption(executor, display.SelectionAlienId);
+            }
             // Reached flags are sticky audit facts. Recover the current warning display
             // from replicated counts and the same canonical thresholds on either peer.
             int warningThreshold=_stateAuthority.Executor == null ? int.MaxValue : _stateAuthority.Executor.MonsterWarningThreshold;
@@ -443,7 +458,10 @@ namespace MyDefense.Battle.Presentation
                 display.CanSelectMythic = canAct && !display.ChoiceActive;
                 string mutation = _stateAuthority.GetBoardMutationType(local,selected);
                 byte mutationState = _stateAuthority.GetBoardMutationState(local,selected);
-                string label = mutationState == 4 ? "봉인" : mutationState == 3 ? "활성" : "순수";
+                display.MutationAlienId = _stateAuthority.GetBoardAlienId(local, selected);
+                display.MutationLocked = mutationState == 4;
+                string name = BattleRosterArt.Label(display.MutationAlienId) ?? $"미스틱 {display.MutationAlienId}";
+                string dna = BattleBoardInteractionPresentation.DnaCaption(mutation);
                 var mutationKey=(local,selected,_stateAuthority.GetBoardAlienId(local,selected),_stateAuthority.GetBoardGrade(local,selected),mutationState,_stateAuthority.GetBoardMutationRerollCount(local,selected),mutation);
                 var mutationAction=_mutationDisplay.Get(session,mutationKey,()=>
                 {
@@ -451,12 +469,78 @@ namespace MyDefense.Battle.Presentation
                     return (available,activate,value);
                 });
                 bool action=mutationAction.available,initial=mutationAction.initial;int cost=mutationAction.cost;
-                display.MutationDetail = $"슬롯 {selected+1} · Alien {_stateAuthority.GetBoardAlienId(local,selected)}\n{label} · {(string.IsNullOrWhiteSpace(mutation)?"NONE":mutation)}\n재변이 {_stateAuthority.GetBoardMutationRerollCount(local,selected)}회";
-                display.MutationAction = mutationState == 4 ? "미해금 · 인젝터/변이 잠금"
-                    : $"{(initial?"생체변이 활성화":"생체변이 재설정")}  ·  {cost:N0} G";
+                display.MutationSlot = selected;
+                display.MutationType = mutation;
+                display.MutationRolls = _stateAuthority.GetBoardMutationRerollCount(local, selected);
+                display.MutationPrice = cost;
+                display.MutationDetail = $"{name}  ·  {selected+1}번 칸\n{dna}";
+                if (display.MutationLocked)
+                {
+                    display.MutationEffect = string.IsNullOrEmpty(mutation) || mutation == "NONE"
+                        ? "미해금  ·  변이 불가" : "계승 DNA 봉인  ·  효과 미적용";
+                    display.MutationAction = "인젝터 · 골드 변이 잠김";
+                }
+                else
+                {
+                    if (mutationState == 3 && executor != null && executor.TryGetCanonicalMutationSpec(mutation, out var spec))
+                        display.MutationEffect = BattleHudPresentation.MutationHighlights(spec);
+                    else display.MutationEffect = "무작위 DNA  ·  꽝 포함";
+                    display.MutationAction = !action ? "현재 변이 불가" :
+                        $"{(initial ? "무작위 변이" : "재변이")}   {cost:N0} G";
+                }
                 display.CanMutate = canAct && !display.ChoiceActive && action && display.Gold >= cost && Time.unscaledTime >= _nextAllowedMutationClickTime;
             }
             return display;
+        }
+
+        // Both peers can read the same catalogue. Authority-only attack snapshots must never
+        // be approximated from legacy UnitAttack defaults or a second damage formula.
+        [Serializable] private sealed class AlienBases { public AlienBase[] items = null; }
+        [Serializable] private sealed class AlienBase
+        {
+            public long alienId = 0;
+            public float baseAttack = 0, attackSpeed = 0, attackRange = 0;
+        }
+        private Dictionary<long,string> _foundations;
+        private string Foundation(long id)
+        {
+            if (_foundations == null)
+            {
+                _foundations = new Dictionary<long,string>();
+                try
+                {
+                    var source = new StreamingAssetsCanonicalBalanceFileSource();
+                    if (source.TryReadAllBytes("alien-spec.json", out var json))
+                    {
+                        var rows = JsonUtility.FromJson<AlienBases>("{\"items\":" + System.Text.Encoding.UTF8.GetString(json) + "}");
+                        foreach (var row in rows?.items ?? Array.Empty<AlienBase>())
+                            if (row != null && row.baseAttack > 0 && row.attackSpeed > 0 && row.attackRange > 0)
+                                _foundations[row.alienId] = $"공격력 {row.baseAttack:0.##}   공속 {row.attackSpeed:0.##}   사거리 {row.attackRange:0.##}";
+                    }
+                }
+                catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is ArgumentException)
+                {
+                    Debug.LogWarning("[BattleHud] Unit catalogue unavailable: " + e.Message);
+                }
+            }
+            return _foundations.TryGetValue(id, out var text) ? text : "";
+        }
+
+        private static string SkillCaption(BattleWaveExecutor executor, long id)
+        {
+            if (executor == null) return "";
+            if (executor.TryGetCanonicalUnitSkill(id, 1, out var special) && special?.Skill != null)
+            {
+                string name = special.Skill.SkillId switch
+                {
+                    "DIAD_SEVER" => "의식의 절단", "MECHARON_MISSILES" => "확산 미사일",
+                    "PUPPETEER_DETONATE" => "연계 폭발", "PUPPETEER_AIRBURST" => "공중 폭발",
+                    _ => "특수 공격"
+                };
+                return $"{name}   ·   재사용 {special.Skill.CooldownSeconds:0.#}초";
+            }
+            if (!executor.TryGetCanonicalUnitSkill(id, 0, out var basic) || basic?.Skill == null) return "";
+            return basic.Skill.MaxTargetCount > 1 ? $"기본 공격   ·   최대 {basic.Skill.MaxTargetCount}대상" : "기본 공격   ·   단일 대상";
         }
 
         private void FillResonance(BattleHudPresentation.DisplayState display, int player, CanonicalResonanceTrack track, bool canAct)
@@ -465,7 +549,23 @@ namespace MyDefense.Battle.Presentation
             bool nextExists = false; CanonicalResonanceLevel next = default;
             if (_stateAuthority.Executor != null) nextExists = _stateAuthority.Executor.TryGetCanonicalResonanceLevel(track,level+1,out next);
             string name = track == CanonicalResonanceTrack.NORMAL ? "일반 강화" : "신화 강화";
-            string text = nextExists ? $"{name} Lv.{level} → {level+1}\n{next.RequiredGold:N0} G" : $"{name} Lv.{level} · MAX";
+            string text = nextExists ? $"{next.RequiredGold:N0} G" : "MAX";
+            string title = nextExists ? $"{name}   Lv.{level} → {level+1}" : $"{name}   Lv.{level}";
+            string preview = nextExists
+                ? $"공격 {next.AttackMultiplier:0.##}배   공속 {next.AttackSpeedMultiplier:0.##}배   사거리 {next.RangeMultiplier:0.##}배"
+                : "최대 단계";
+            if (track == CanonicalResonanceTrack.NORMAL)
+            {
+                display.NormalPreview = title + "\n" + preview;
+                display.NormalLevel = level;
+                display.NormalPrice = next?.RequiredGold ?? 0;
+            }
+            else
+            {
+                display.MythicPreview = title + "\n" + preview;
+                display.MythicLevel = level;
+                display.MythicPrice = next?.RequiredGold ?? 0;
+            }
             bool enabled = canAct && nextExists && display.Gold >= next.RequiredGold && Time.unscaledTime >= _nextAllowedResonanceClickTime;
             if (track == CanonicalResonanceTrack.NORMAL) { display.NormalResonance = text; display.CanNormalResonance = enabled; }
             else { display.MythicResonance = text; display.CanMythicResonance = enabled; }

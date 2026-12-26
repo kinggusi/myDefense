@@ -9,6 +9,29 @@ namespace MyDefenseGame.Editor.Tests
     public sealed class BattleAttackSoundTests
     {
         [Test]
+        public void FamiliesKeepARecognisableSoundWhilePromoting()
+        {
+            var voices = new HashSet<BattleAttackCue.Timbre>();
+            for (int family=1; family<=7; family++)
+            {
+                BattleAttackCue.TryResolve(family,false,0,out var legendary);
+                Assert.True(voices.Add(legendary.Voice));
+                for(int step = 1; step < 4; step++)
+                {
+                    BattleAttackCue.TryResolve(family + 7 * step,false,0,out var cue);
+                    Assert.That(cue.Voice,Is.EqualTo(legendary.Voice));
+                    Assert.Greater(cue.Pitch,legendary.Pitch);
+                }
+            }
+            const string path = "Battle/Presentation/Audio/";
+            var music = Resources.Load<AudioClip>(path + "BossLoop");
+            Assert.That(music.loadType,Is.EqualTo(AudioClipLoadType.Streaming));
+            Assert.That(music.length,Is.InRange(23f,25f));
+            foreach(string bed in new[]{"SkyStatic","SkyDrift","SkyRumble"})
+                Assert.That(Resources.Load<AudioClip>(path+bed).length,Is.GreaterThan(6f));
+        }
+
+        [Test]
         public void EveryCurrentSpeciesHasAnIdentifiableBasicAttack()
         {
             var heard = new HashSet<(BattleAttackCue.Timbre, float)>();

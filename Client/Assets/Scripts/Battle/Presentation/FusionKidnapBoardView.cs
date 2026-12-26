@@ -59,6 +59,7 @@ namespace MyDefense.Battle.Presentation
         public IReadOnlyList<GameObject> VisibleUnits=>_visibleUnits;
         public BattleWaveStateAuthority Authority=>_authority;
         public event Action<GameObject> UnitViewChanged;
+        internal event Action<int,int> MythicRevealed;
         public BattleBoardInteractionPresentation Interaction {get;private set;}
         private static readonly ProfilerMarker ReconcileMarker=new("Battle.Board.Reconcile");
 
@@ -710,6 +711,8 @@ namespace MyDefense.Battle.Presentation
                     ApplyGradeVisual(targetUnit, resultGrade, resultAlienId);
                     ApplyInitialActiveMutationVisual(targetUnit.gameObject);
                     UnitViewChanged?.Invoke(targetUnit.gameObject);
+                    if (fromSlotIndex == toSlotIndex && resultGrade == 4)
+                        MythicRevealed?.Invoke(playerSlot, toSlotIndex);
                 }
                 Debug.Log($"[FusionKidnapBoardView] merge slot={playerSlot} source={fromSlotIndex} target={toSlotIndex} resultAlienId={resultAlienId} resultGrade={resultGrade}.");
                 Interaction?.Acknowledge(sourceUnit==null?null:sourceUnit.gameObject,playerSlot,fromSlotIndex,toSlotIndex);

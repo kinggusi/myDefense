@@ -96,7 +96,9 @@ namespace MyDefense.Battle.Presentation
             TickPreview(Time.unscaledTime);
             if(!HasPending&&Mouse.current!=null&&Mouse.current.leftButton.wasPressedThisFrame)
             {
-                FusionKidnapUnitDrag pick=Pick(Mouse.current.position.ReadValue());
+                Vector2 position = Mouse.current.position.ReadValue();
+                if (BattleHudPresentation.BlocksWorldInput(position)) return;
+                FusionKidnapUnitDrag pick=Pick(position);
                 SelectUnit(pick, player);
             }
         }

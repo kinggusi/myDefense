@@ -16,6 +16,8 @@ namespace MyDefense.Battle.Presentation
         private readonly HashSet<BattleMonsterNetworkState> _ready=new();
         private readonly List<BattleMonsterNetworkState> _readyWork=new();
         private readonly Dictionary<BattleMonsterNetworkState,BattleMonsterArtView> _views=new();
+        private readonly List<(int Owner, Vector3 Position)> _watchPoints = new(64);
+        private float _nextWatch;
         private readonly List<PendingSpawn> _spawns=new();
         private readonly List<PendingMerge> _merges=new();
         private readonly BattlePresentationEventGate _gate=new();
@@ -29,7 +31,22 @@ namespace MyDefense.Battle.Presentation
         private bool _perspectiveSearched;
         public int SpawnEffectCount {get;private set;}
         public int MergeEffectCount {get;private set;}
-        public void Initialize(BattleRunnerLifecycle lifecycle,FusionKidnapBoardView board){_lifecycle=lifecycle;_board=board;Resume();}
+        public void Initialize(BattleRunnerLifecycle lifecycle,FusionKidnapBoardView board)
+        {
+            if (_board != null) _board.MythicRevealed -= RevealMythic;
+            _lifecycle=lifecycle;_board=board;
+            if (_subscribed && _board != null) _board.MythicRevealed += RevealMythic;
+            Resume();
+        }
+
+        // Selecting a card resolves one occupied slot. It is not a second material merge.
+        private void RevealMythic(int player, int target)
+        {
+            SyncSession();
+            if (_board == null || _context == null || !Current(_board.Authority, _session)) return;
+            Transform tile = _board.TileAt(player, target);
+            if (tile != null) PlayMerge(tile.position + Vector3.up * .30f, 4);
+        }
         private void OnEnable(){if(_lifecycle!=null)Resume();}
         private void OnDisable()=>Suspend();
         private void OnDestroy()=>Suspend();
@@ -43,6 +60,7 @@ namespace MyDefense.Battle.Presentation
             BattleMonsterNetworkState.PresentationReady+=Ready;BattleMonsterNetworkState.PresentationRemoved+=Removed;
             BattleWaveStateAuthority.PresentationReset+=ResetFromAuthority;
             BattleWaveStateAuthority.PresentationSpawnAccepted+=SpawnAccepted;BattleWaveStateAuthority.PresentationMergeAccepted+=MergeAccepted;
+            if (_board != null) _board.MythicRevealed += RevealMythic;
             _subscribed=true;
             foreach(GameObject root in gameObject.scene.GetRootGameObjects())
                 foreach(var state in root.GetComponentsInChildren<BattleMonsterNetworkState>(true))
@@ -94,11 +112,16 @@ namespace MyDefense.Battle.Presentation
                 if(_views.ContainsKey(state)){_ready.Remove(state);continue;}
                 var view=state.GetComponent<BattleMonsterArtView>();if(view==null)view=state.gameObject.AddComponent<BattleMonsterArtView>();
                 view.enabled=true;
-                if(!view.Configure(_catalog,state.MonsterId.ToString(),state.PresentationScale,state))
+                float warning = 0f;
+                if (state.IsBoss && _board != null && _board.Authority != null && _board.Authority.Executor != null)
+                    warning = _board.Authority.Executor.BossWarningRatio(state.SpawnWave);
+                var field = PlanetBattlefieldView.ForSession(_lifecycle);
+                if(!view.Configure(_catalog,state.MonsterId.ToString(),state.PresentationScale,state,_context?.MapId,warning,field))
                     Debug.LogWarning("[BattlePresentation] No authored Monster mapping for "+state.MonsterId);
                 else _views.Add(state,view);
                 _ready.Remove(state);
             }
+            UpdateWatchDirections();
             for(int i=_spawns.Count-1;i>=0;i--)
             {
                 PendingSpawn pending=_spawns[i];
@@ -121,7 +144,14 @@ namespace MyDefense.Battle.Presentation
                 PendingMerge merge=_merges[i];
                 if(!Current(merge.Sender,merge.Session)){_merges.RemoveAt(i);continue;}
                 Transform tile=_board==null?null:_board.TileAt(merge.Player,merge.Target);
-                if(tile!=null){PlayMerge(tile.position+Vector3.up*.20f);_merges.RemoveAt(i);}
+                if (tile != null)
+                {
+                    var unit = _board.UnitAt(merge.Player, merge.Target);
+                    string name = unit != null && unit.TryGetComponent<UnitData>(out var data) ? data.grade : null;
+                    int grade = name switch { "EPIC" => 1, "UNIQUE" => 2, "LEGEND" => 3, _ => 0 };
+                    PlayMerge(tile.position + Vector3.up * .20f, grade);
+                    _merges.RemoveAt(i);
+                }
                 else if(Time.unscaledTime>=merge.Deadline)_merges.RemoveAt(i);
             }
             foreach(var pair in _portals)
@@ -133,10 +163,66 @@ namespace MyDefense.Battle.Presentation
             foreach(FxSlot slot in _mergePool)
             {
                 float age=Time.unscaledTime-slot.BurstAt;
-                if(age<0||age>.45f){slot.Hide();continue;}
-                slot.Draw(_mergeFrames[Mathf.Min(5,(int)(age/.45f*6))].Sprite,slot.Position,BattleSpriteGeometry.ViewRotation,1.45f,1-age*.4f);
+                float t = age / slot.Duration;
+                if (t < 0f || t >= 1f) { slot.Hide(); continue; }
+                float pulse = Mathf.Sin(t * Mathf.PI);
+                float size = 1.14f + slot.Grade * .105f + pulse * (slot.Grade == 4 ? .48f : .19f);
+                Vector3 at = slot.Position + Vector3.up * (slot.Grade == 4 ? .36f * t : 0f);
+                slot.Draw(_mergeFrames[Mathf.Min(5,(int)(t*6))].Sprite,at,BattleSpriteGeometry.ViewRotation,
+                    size, 1f - Mathf.SmoothStep(.08f, 1f, t));
             }
         }
+        // A local glance at nearby movement, independent of the combat target and attack schedule.
+        // Use the already remapped view positions and never face the other player's private lane.
+        private void UpdateWatchDirections()
+        {
+            if (_board == null || _views.Count == 0 || Time.unscaledTime < _nextWatch) return;
+            var authority = _board.Authority;
+            if (authority == null || !authority.IsSpawnedForAccess) return;
+            _nextWatch = Time.unscaledTime + .12f;
+            _watchPoints.Clear();
+            var p1 = authority.Player1UserId;
+            var p2 = authority.Player2UserId;
+            foreach (var pair in _views)
+            {
+                var state = pair.Key;
+                if (state == null || state.Object == null || !state.Object.IsValid || state.IsDead ||
+                    pair.Value == null || pair.Value.IsDying) continue;
+                int owner = 0;
+                if (state.LanePolicy == BattleMonsterLanePolicy.EACH_FIELD)
+                {
+                    var id = state.FieldOwnerPlayerId;
+                    if (id.Equals(p1)) owner = 1;
+                    else if (id.Equals(p2)) owner = 2;
+                    else continue;
+                }
+                _watchPoints.Add((owner, pair.Value.ResolveHitPoint(pair.Value.transform.position)));
+            }
+            if (_watchPoints.Count == 0) return;
+            var units = _board.VisibleUnits;
+            for (int i = 0; i < units.Count; i++)
+            {
+                var unit = units[i];
+                if (unit == null || !unit.TryGetComponent<UnitData>(out var data) ||
+                    !FusionKidnapBoardView.TryDecodeUnitServerId(data.serverId, out int player, out _) ||
+                    !unit.TryGetComponent<BattleUnitArtView>(out var view) || !view.UsesBoardSheet) continue;
+                Vector3 origin = unit.transform.position;
+                float best = 5.5f * 5.5f;
+                int nearest = -1;
+                for (int j = 0; j < _watchPoints.Count; j++)
+                {
+                    var point = _watchPoints[j];
+                    if (point.Owner != 0 && point.Owner != player) continue;
+                    Vector3 delta = point.Position - origin;
+                    float distance = delta.x * delta.x + delta.z * delta.z;
+                    if (distance >= best) continue;
+                    best = distance;
+                    nearest = j;
+                }
+                if (nearest >= 0) view.Watch(_watchPoints[nearest].Position);
+            }
+        }
+
         private bool TryPortalAnchor(BattleWaveStateAuthority authority,BattleMonsterNetworkState state,out LaneType lane,out Vector3 anchor)
         {
             lane=LaneType.BossSharedLane;anchor=default;
@@ -157,7 +243,10 @@ namespace MyDefense.Battle.Presentation
             if(!BattlePresentationReadiness.TryLane(local,_perspective!=null&&_perspective.IsApplied,state.LanePolicy,ownerSlot,out lane))return false;
             var path=PathManager.Instance==null?null:PathManager.Instance.GetPath(lane);
             if(path==null||path.Count<2)return false;
-            anchor=new Vector3(path[0].position.x,.027f,path[0].position.z);return true;
+            anchor=new Vector3(path[0].position.x,.027f,path[0].position.z);
+            var field = PlanetBattlefieldView.ForSession(_lifecycle);
+            if (field != null) anchor = field.ProjectLane(anchor, 0f);
+            return true;
         }
         private void PresentSpawn(LaneType lane, Vector3 anchor, ulong sequence, BattleMonsterArtView view, float age, float now)
         {
@@ -179,15 +268,21 @@ namespace MyDefense.Battle.Presentation
 
         private FxSlot Portal(LaneType lane)
         {if(!_portals.TryGetValue(lane,out var slot)){slot=new FxSlot(transform,_fxMaterial,"Lane spawn portal",-2);_portals.Add(lane,slot);}return slot;}
-        private void PlayMerge(Vector3 position)
+        private void PlayMerge(Vector3 position, int grade)
         {
-            FxSlot available=null;foreach(var slot in _mergePool)if(Time.unscaledTime-slot.BurstAt>.45f){available=slot;break;}
+            FxSlot available=null;foreach(var slot in _mergePool)if(Time.unscaledTime-slot.BurstAt>=slot.Duration){available=slot;break;}
             if(available==null&&_mergePool.Count<8){available=new FxSlot(transform,_fxMaterial,"Accepted merge",5);_mergePool.Add(available);}
-            if(available==null)return;available.Position=position;available.BurstAt=Time.unscaledTime;MergeEffectCount++;
+            if (available == null) return;
+            available.Position = position;
+            available.Grade = grade;
+            available.BurstAt = Time.unscaledTime;
+            if (grade < 4) MergeEffectCount++;
         }
         public void ClearSession()
         {
             _gate.Clear();_ready.Clear();_spawns.Clear();_merges.Clear();
+            _watchPoints.Clear();
+            _nextWatch = 0f;
             foreach(var view in _views.Values)if(view!=null){view.ReleaseArtwork();view.enabled=false;}_views.Clear();
             foreach(var portal in _portals.Values)portal.Dispose();_portals.Clear();
             foreach(var slot in _mergePool)slot.Dispose();_mergePool.Clear();
@@ -199,6 +294,7 @@ namespace MyDefense.Battle.Presentation
                 BattleMonsterNetworkState.PresentationReady-=Ready;BattleMonsterNetworkState.PresentationRemoved-=Removed;
                 BattleWaveStateAuthority.PresentationReset-=ResetFromAuthority;BattleWaveStateAuthority.PresentationSpawnAccepted-=SpawnAccepted;
                 BattleWaveStateAuthority.PresentationMergeAccepted-=MergeAccepted;
+                if (_board != null) _board.MythicRevealed -= RevealMythic;
             }
             _subscribed=false;ClearSession();
             if(_portalFrames!=null)foreach(var frame in _portalFrames)frame?.Dispose();if(_mergeFrames!=null)foreach(var frame in _mergeFrames)frame?.Dispose();
@@ -210,12 +306,24 @@ namespace MyDefense.Battle.Presentation
         {
             private readonly SpriteRenderer _renderer;
             public float BurstAt=-100;
+            public int Grade;
+            public float Duration => Grade == 4 ? .68f : .32f + Grade * .045f;
             public ulong LatestSpawnSequence;
             public Vector3 Position;
             public FxSlot(Transform parent,Material material,string name,int order)
             {var go=new GameObject(name);go.transform.SetParent(parent,false);_renderer=go.AddComponent<SpriteRenderer>();_renderer.sharedMaterial=material;_renderer.sortingOrder=order;_renderer.enabled=false;}
             public void Draw(Sprite sprite,Vector3 position,Quaternion rotation,float scale,float alpha)
-            {_renderer.sprite=sprite;_renderer.color=new Color(1,1,1,alpha);_renderer.transform.SetPositionAndRotation(position,rotation);_renderer.transform.localScale=Vector3.one*scale;_renderer.enabled=true;}
+            {
+                Color hue = Grade switch
+                {
+                    1 => new Color(.76f,.66f,1f), 2 => new Color(1f,.81f,.34f),
+                    3 => new Color(.46f,1f,.71f), 4 => new Color(1f,.49f,.81f), _ => Color.white
+                };
+                hue.a = alpha;
+                _renderer.sprite=sprite;_renderer.color=hue;
+                _renderer.transform.SetPositionAndRotation(position,rotation);
+                _renderer.transform.localScale=Vector3.one*scale;_renderer.enabled=true;
+            }
             public void Hide()=>_renderer.enabled=false;
             public void Dispose()=>BattleSpriteGeometry.Release(_renderer.gameObject);
         }

@@ -54,11 +54,7 @@ namespace MyDefense.Battle.Presentation
         {
             if (_state == null || _paint == null || _state.Object == null || !_state.Object.IsValid) return;
             if (!_state.TryGetLocalPresentationPosition(out Vector3 current)) return;
-            Vector3 target = _state.ResolvePresentationTargetPosition();
-            Transform lockedTarget=null;
-            if(_state.Runner!=null&&_state.TargetNetworkId.IsValid
-                &&_state.Runner.TryFindObject(_state.TargetNetworkId,out var targetObject)&&targetObject!=null&&targetObject.IsValid)
-                lockedTarget=targetObject.transform;
+            Vector3 target = _state.ResolvePresentationTarget(out Transform lockedTarget);
             DrawArtwork(current,target,lockedTarget);
         }
 
@@ -135,8 +131,10 @@ namespace MyDefense.Battle.Presentation
             _paint.transform.localScale = Vector3.one * width;
             if (_wake == null) return;
             float stretch = Mathf.SmoothStep(0f, 1f, progress * 4f);
-            _wake.transform.SetPositionAndRotation(position - aim * Vector3.right * (width * .46f * stretch), aim);
-            _wake.transform.localScale = new Vector3(.85f * stretch, .56f, 1f);
+            Vector3 trail = _style.WakeShape(progress);
+            _wake.transform.SetPositionAndRotation(position - aim * Vector3.right * (width * .46f * stretch * trail.x),
+                aim * Quaternion.Euler(0f, 0f, trail.z));
+            _wake.transform.localScale = new Vector3(.85f * stretch * trail.x, .56f * trail.y, 1f);
         }
 
         private bool InitializeArtwork(Vector3 target)

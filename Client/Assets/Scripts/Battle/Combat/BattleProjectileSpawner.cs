@@ -29,7 +29,7 @@ namespace MyDefense.Battle.Combat
         }
 
         public bool TryProject(int localSlot, IReadOnlyList<Transform> source, IReadOnlyList<Transform> opposite,
-            Quaternion cameraRotation, out Vector3 socket)
+            Quaternion cameraRotation, out Vector3 socket, PlanetBattlefieldView field = null)
         {
             socket = default;
             if ((localSlot != 1 && localSlot != 2) || LaneCode < 1 || LaneCode > 3 ||
@@ -41,7 +41,7 @@ namespace MyDefense.Battle.Combat
                 float progress = BattleMonsterNetworkState.ProjectProgress(root, source, true);
                 root = BattleMonsterNetworkState.EvaluateProgress(opposite, progress, true);
             }
-            socket = BattleMonsterArtView.ResolveSocket(root, BodyHeight, cameraRotation);
+            socket = BattleMonsterArtView.ResolveSocket(root, BodyHeight, cameraRotation, field);
             return true;
         }
     }
@@ -230,14 +230,15 @@ namespace MyDefense.Battle.Combat
             if (_presentationAuthority == null || !_presentationAuthority.IsSpawnedForAccess || _presentationAuthority.Runner != Runner) return false;
             int slot = _presentationAuthority.GetNetworkedPlayerSlot(Runner.LocalPlayer);
             if (HasStateAuthority && slot == 2) slot = 1; // The authority always renders canonical movement.
+            var field = PlanetBattlefieldView.ForSession(this);
             if (slot != 2 || stamp.LaneCode == (int)LaneType.BossSharedLane + 1)
-                return stamp.TryProject(slot, null, null, BattleSpriteGeometry.ViewRotation, out socket);
+                return stamp.TryProject(slot, null, null, BattleSpriteGeometry.ViewRotation, out socket, field);
             if (stamp.LaneCode != (int)LaneType.Player1Lane + 1 && stamp.LaneCode != (int)LaneType.Player2Lane + 1) return false;
             var paths = PathManager.Instance;
             if (paths == null || paths.gameObject.scene != gameObject.scene) return false;
             var lane = (LaneType)(stamp.LaneCode - 1);
             var opposite = lane == LaneType.Player1Lane ? LaneType.Player2Lane : LaneType.Player1Lane;
-            return stamp.TryProject(slot, paths.GetPath(lane), paths.GetPath(opposite), BattleSpriteGeometry.ViewRotation, out socket);
+            return stamp.TryProject(slot, paths.GetPath(lane), paths.GetPath(opposite), BattleSpriteGeometry.ViewRotation, out socket, field);
         }
 
         private void RememberRemoval(NetworkRunner runner, string session, NetworkId network, ulong runtime)
