@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using MyDefense.Battle.Balance;
 using MyDefense.Battle.Balance.Canonical;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Runtime;
 using MyDefense.Shared.Contracts;
 using NUnit.Framework;
@@ -26,8 +27,8 @@ namespace MyDefense.Battle.Tests
 
             Assert.That(result.IsValid, Is.True, JoinErrors(result.Errors));
             Assert.That(result.Bundle.Manifest.SchemaVersion, Is.EqualTo(1));
-            Assert.That(result.Bundle.Manifest.BalanceVersion, Is.EqualTo("1-5301f04ed4e8faf7"));
-            Assert.That(result.Bundle.Manifest.ContentHash, Is.EqualTo("5301f04ed4e8faf789e1b03fc4692c68f97d1ba3733af39cf657664c02a501d3"));
+            Assert.That(result.Bundle.Manifest.BalanceVersion, Is.EqualTo("1-9d2550120f193b02"));
+            Assert.That(result.Bundle.Manifest.ContentHash, Is.EqualTo("9d2550120f193b02d1dc3ee8cc599ea6f04fee36c9130c4fa9484e8d8058978b"));
 
             AssertMonster(result.Bundle.MonsterDefinitions, "NORMAL_MONSTER", "NORMAL", 30f, 5f, 20, true);
             AssertMonster(result.Bundle.MonsterDefinitions, "ELITE_MONSTER", "ELITE", 60f, 4f, 40, true);
@@ -44,7 +45,8 @@ namespace MyDefense.Battle.Tests
             Assert.That(result.Bundle.PlanetBattles.TryGet("EARTH", out CanonicalPlanetBattle earth), Is.True);
             Assert.That(earth.HpMultiplier, Is.EqualTo(4.3f).Within(0.001f));
             Assert.That(earth.SpeedMultiplier, Is.EqualTo(1.15f).Within(0.001f));
-            Assert.That(earth.BossHpMultiplier, Is.EqualTo(3f));
+            foreach (var planet in result.Bundle.PlanetBattles.All)
+                Assert.That(planet.BossHpMultiplier, Is.EqualTo(planet.MapId == "SUN" ? 2.7f : 3f).Within(.0001f), planet.MapId);
             Assert.That(result.Bundle.PlanetBattles.TryGet("SUN", out CanonicalPlanetBattle sun), Is.True);
             Assert.That(sun.HpMultiplier, Is.EqualTo(11f));
             Assert.That(sun.SpeedMultiplier, Is.EqualTo(1.25f).Within(0.001f));
@@ -102,6 +104,90 @@ namespace MyDefense.Battle.Tests
             Assert.That(provider.Catalog.BossPatterns.GetByWave("COOP_STANDARD:80"), Has.Count.EqualTo(2));
             Assert.That(provider.Catalog.BossPatterns.GetByWave("WAVE_010"), Is.Empty);
         }
+
+        [Test]
+        public void CanonicalNonMythicRoles_LoadAllBasicAndTimedAttacks()
+        {
+            var canonical = LoadProduction();
+            Assert.That(canonical.IsValid, Is.True, JoinErrors(canonical.Errors));
+            Assert.True(CanonicalBattleAlienIdProvider.TryCreate(out var ids, out string error), error);
+            var provider = CanonicalCompositeBattleBalanceProvider.Load(canonical, new ResourcesBattleBalanceTextSource(), ids);
+            Assert.That(provider.IsValid, Is.True, JoinErrors(provider.ValidationErrors));
+            Assert.True(new StreamingAssetsCanonicalBalanceFileSource().TryReadAllBytes("alien-spec.json", out byte[] bytes));
+            var specs = JsonUtility.FromJson<AlienSpecs>("{\"items\":" + Encoding.UTF8.GetString(bytes) + "}").items
+                .ToDictionary(row => row.alienId);
+
+            // docs/BALANCE_ROLES_28.md. A timed shot without a splash radius is a boss-priority snipe.
+            var roles = new (int id, float range, float rate, float basic, int targets, bool bossFirst,
+                int cooldown, float timed, float radius)[]
+            {
+                ( 1, 3.0f, 1.0f, 0.85f, 1, false, 8, 1.20f, 1.15f),
+                ( 2, 2.9f, 1.5f, 0.72f, 1, false, 0, 0f, 0f),
+                ( 3, 3.1f, 0.65f, 1.65f, 1, false, 0, 0f, 0f),
+                ( 4, 4.5f, 0.75f, 1.20f, 1, true, 0, 0f, 0f),
+                ( 5, 3.6f, 1.0f, 0.66f, 2, false, 0, 0f, 0f),
+                ( 6, 4.1f, 1.0f, 0.80f, 1, false, 10, 1.50f, 0f),
+                ( 7, 2.8f, 0.8f, 1.00f, 2, false, 0, 0f, 0f),
+                ( 8, 3.4f, 1.0f, 0.82f, 1, false, 10, 1.50f, 1.0f),
+                ( 9, 4.1f, 0.6f, 1.50f, 1, true, 0, 0f, 0f),
+                (10, 2.9f, 1.4f, 0.76f, 1, false, 0, 0f, 0f),
+                (11, 3.7f, 0.9f, 0.90f, 1, false, 12, 1.50f, 1.4f),
+                (12, 3.4f, 0.9f, 0.76f, 2, false, 0, 0f, 0f),
+                (13, 3.9f, 1.25f, 0.75f, 1, false, 0, 0f, 0f),
+                (14, 3.2f, 1.0f, 0.90f, 1, false, 8, 1.40f, 0f),
+                (15, 3.0f, 1.0f, 0.90f, 1, false, 10, 1.20f, 0.9f),
+                (16, 3.6f, 1.0f, 0.62f, 2, false, 0, 0f, 0f),
+                (17, 3.7f, 1.2f, 0.80f, 1, true, 0, 0f, 0f),
+                (18, 4.2f, 0.8f, 1.12f, 1, false, 0, 0f, 0f),
+                (19, 3.5f, 1.0f, 0.84f, 1, false, 12, 1.80f, 0f),
+                (20, 2.9f, 0.8f, 0.92f, 2, false, 0, 0f, 0f),
+                (21, 3.1f, 1.35f, 0.78f, 1, false, 0, 0f, 0f),
+                (22, 3.5f, 1.0f, 1.00f, 1, false, 0, 0f, 0f),
+                (23, 3.0f, 1.3f, 0.80f, 1, false, 0, 0f, 0f),
+                (24, 3.3f, 1.0f, 0.64f, 2, false, 0, 0f, 0f),
+                (25, 3.1f, 0.7f, 1.50f, 1, false, 0, 0f, 0f),
+                (26, 3.2f, 1.0f, 0.90f, 1, false, 10, 1.00f, 0.8f),
+                (27, 3.6f, 0.9f, 1.08f, 1, true, 0, 0f, 0f),
+                (28, 4.1f, 1.0f, 0.90f, 1, false, 0, 0f, 0f),
+            };
+            CollectionAssert.AreEqual(Enumerable.Range(1, 28), roles.Select(r => r.id));
+            foreach (var role in roles)
+            {
+                string label = $"ID {role.id}";
+                var spec = specs[role.id];
+                Assert.That(spec.attackRange, Is.EqualTo(role.range).Within(.0001f), label);
+                Assert.That(spec.attackSpeed, Is.EqualTo(role.rate).Within(.0001f), label);
+                var source = AlienAttackSnapshot.FromCalculatedStats(role.id, spec.baseAttack, spec.attackSpeed, spec.attackRange, "NONE");
+                Assert.True(BattleUnitSkillCast.TryLoad(provider.Catalog, role.id, 0, out var basic), label);
+                Assert.That(basic.Skill.MaxTargetCount, Is.EqualTo(role.targets), label);
+                Assert.That(basic.Skill.TargetPolicy, Is.EqualTo(role.bossFirst
+                    ? BattleTargetPolicy.BOSS_FIRST : BattleTargetPolicy.DEFAULT_PROGRESS), label);
+                Assert.That(basic.TargetRange(source), Is.EqualTo(spec.attackRange), label);
+                var shot = basic.ForProjectile(source);
+                Assert.That(shot.AttackRate, Is.EqualTo(spec.attackSpeed), label);
+                Assert.That(shot.Damage, Is.EqualTo(spec.baseAttack * role.basic).Within(.001f), label);
+                Assert.That(shot.BossDamageMultiplier, Is.EqualTo(1f), label);
+                Assert.That(shot.SplashRadius, Is.Zero, label);
+
+                Assert.That(provider.Catalog.AlienSkills.GetByAlien(role.id), Has.Count.EqualTo(role.cooldown > 0 ? 2 : 1), label);
+                bool hasTimed = BattleUnitSkillCast.TryLoad(provider.Catalog, role.id, 1, out var timed);
+                Assert.That(hasTimed, Is.EqualTo(role.cooldown > 0), label);
+                if (!hasTimed) continue;
+                Assert.That(timed.Skill.MaxTargetCount, Is.EqualTo(1), label);
+                Assert.That(timed.Skill.TargetPolicy, Is.EqualTo(role.radius > 0f
+                    ? BattleTargetPolicy.DEFAULT_PROGRESS : BattleTargetPolicy.BOSS_FIRST), label);
+                Assert.That(timed.Skill.CooldownSeconds, Is.EqualTo(role.cooldown), label);
+                Assert.That(timed.TargetRange(source), Is.EqualTo(spec.attackRange), label);
+                var burst = timed.ForProjectile(source);
+                Assert.That(burst.Damage, Is.EqualTo(spec.baseAttack * role.timed).Within(.001f), label);
+                Assert.That(burst.BossDamageMultiplier, Is.EqualTo(1f), label);
+                Assert.That(burst.SplashRadius, Is.EqualTo(role.radius).Within(.0001f), label);
+                Assert.That(burst.SplashDamageMultiplier, Is.EqualTo(role.radius > 0f ? 1f : 0f), label);
+            }
+        }
+
+        [Serializable] private sealed class AlienSpecs { public AlienSpec[] items; }
+        [Serializable] private sealed class AlienSpec { public long alienId; public float baseAttack, attackSpeed, attackRange; }
 
         [Test]
         public void KidnapPoolResolver_IsDeterministicAndUsesCanonicalIds()

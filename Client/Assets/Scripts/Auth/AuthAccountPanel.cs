@@ -39,6 +39,7 @@ namespace MyDefense.Auth
             view.name = "AccountLinkPanel";
             view.logo.gameObject.SetActive(false); view.title.gameObject.SetActive(true); view.title.text = "계정 연동";
             view.subtitle.text = "현재 왹져와 진행을 그대로 보존합니다";
+            view.ShowLinkPresentation(AuthSession.Instance.User);
             view.startButton.onClick.AddListener(Close);
             view.googleButton.onClick.AddListener(() => Link("GOOGLE")); view.appleButton.onClick.AddListener(() => Link("APPLE"));
             Show("계정 연동 설정 확인 중");

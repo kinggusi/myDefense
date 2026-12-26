@@ -57,6 +57,8 @@ public class UnitCardUI : MonoBehaviour
                 portraitInitialized = true;
             }
             Sprite mappedPortrait = portraitCatalog != null ? portraitCatalog.Find(data.id, data.grade) : null;
+            if(mappedPortrait==null&&originalPortrait==null&&MidnightLobbyTheme.Enabled)
+                mappedPortrait=LobbyUnitPortraitCatalog.ForDisplay(data.id,data.grade,portraitCatalog);
             portraitImage.sprite = mappedPortrait != null ? mappedPortrait : originalPortrait;
             portraitImage.preserveAspect = true;
             portraitImage.color = data.owned ? Color.white : new Color(0.34f, 0.39f, 0.47f);

@@ -176,6 +176,39 @@ namespace MyDefenseGame.Editor.Tests
         [TestCase(320,640)]
         [TestCase(390,844)]
         [TestCase(844,390)]
+        public void AllLockedChoicesOnlyHighlightAnAvailableFreeReroll(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var state = Reveal(31,32,36);
+            var hint = CanvasRoot().Find("MythicChoiceModal/Hint").GetComponent<Text>();
+            state.ChoiceMutationLocked[0] = state.ChoiceMutationLocked[1] = true;
+            hud.Render(state);
+            Assert.AreEqual(state.ChoiceHint,hint.text);
+            state.ChoiceMutationLocked[2] = true;
+            hud.Render(state);
+            Assert.That(hint.text, Does.Contain("무료 리롤").And.Contain("1번"));
+            using var layout = new TextGenerator();
+            layout.Populate(hint.text,hint.GetGenerationSettings(hint.rectTransform.rect.size));
+            Assert.AreEqual(1,layout.lineCount);
+            Assert.GreaterOrEqual(layout.characterCountVisible,hint.text.Length);
+            state.SetReroll(true,0,1,100);
+            hud.Render(state);
+            Assert.AreEqual(state.ChoiceHint,hint.text);
+            state.SetReroll(false,1,1,100);
+            Assert.AreEqual(state.ChoiceHint,state.ActiveChoiceHint);
+            state.SetReroll(true,1,1,100);
+            state.ChoiceSeconds = 0;
+            Assert.AreEqual(state.ChoiceHint,state.ActiveChoiceHint);
+            state.ChoiceSeconds = 4;
+            state.CanChoose = false;
+            state.ChoiceHint = "선택 요청을 처리하고 있어요";
+            Assert.AreEqual(state.ChoiceHint,state.ActiveChoiceHint);
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
         public void AugmentShowsMutationLocksAndDiscardsHeldTapsAndPortraitsOnReroll(int width,int height)
         {
             var hud = CreateHud();

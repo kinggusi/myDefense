@@ -4,16 +4,36 @@ using UnityEngine.UI;
 /// <summary>Shop-only material artwork; never changes the preserved status atlas or unit mapping.</summary>
 public static class MidnightShopIconAtlas
 {
-    public enum Icon { Coin,Dna,Cells,Shards }
+    public enum Icon { Coin,Dna,Cells,Shards,ShopGoldStack }
     public const string Resource="Lobby/Midnight/shop-item-icons-v4";
+    public const string GoldStackResource="Lobby/Midnight/shop-gold-stack-v1";
     private static Texture2D texture;
-    private static readonly Sprite[] sprites=new Sprite[4];
+    private static readonly Sprite[] sprites=new Sprite[5];
     public static Rect TileRect(Icon icon,int width,int height)
-    {int index=(int)icon;return new Rect(index%2*width*.5f,(index<2?1:0)*height*.5f,width*.5f,height*.5f);}
+    {int index=icon==Icon.ShopGoldStack?0:(int)icon;return new Rect(index%2*width*.5f,(index<2?1:0)*height*.5f,width*.5f,height*.5f);}
     public static Sprite Get(Icon icon)
     {
-        int i=(int)icon;if(sprites[i]!=null)return sprites[i];if(texture==null)texture=Resources.Load<Texture2D>(Resource);if(texture==null)return null;
-        sprites[i]=Sprite.Create(texture,TileRect(icon,texture.width,texture.height),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
+        int i=(int)icon;if(sprites[i]!=null)return sprites[i];
+        var source=icon==Icon.ShopGoldStack?Resources.Load<Texture2D>(GoldStackResource):null;
+        Rect rect;
+        if(source!=null)
+        {
+            rect=new Rect(0,0,source.width,source.height);
+            if(source.mipmapCount>1)source.mipMapBias=-.35f;
+        }
+        else
+        {
+            if(icon==Icon.ShopGoldStack)Debug.LogWarning("Missing "+GoldStackResource+"; using the shop atlas coin.");
+            if(texture==null)
+            {
+                texture=Resources.Load<Texture2D>(Resource);
+                if(texture==null)return null;
+                if(texture.mipmapCount>1)texture.mipMapBias=-.65f;
+            }
+            source=texture;
+            rect=TileRect(icon,source.width,source.height);
+        }
+        sprites[i]=Sprite.Create(source,rect,new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
         sprites[i].name="MidnightShop"+icon;sprites[i].hideFlags=HideFlags.HideAndDontSave;return sprites[i];
     }
     public static Image Place(Transform parent,Icon icon)

@@ -105,6 +105,22 @@ namespace MyDefense.Battle
                 && (grade == 3 ? IsMythicChoiceActive(player) : GetBoardGrade(player, target) == grade + 1);
         }
 
+        public bool CanProgressFreeReroll(int player) =>
+            CanRunProgressTrial(player) && IsMythicChoiceActive(player) && HasMythicRerollPool(player)
+            && GetMythicFreeRerollsRemaining(player) > 0
+            && IsMythicCandidateLocked(player,0) && IsMythicCandidateLocked(player,1) && IsMythicCandidateLocked(player,2);
+
+        public bool TryProgressFreeReroll(int player)
+        {
+            // ApplyMythicReroll may spend gold after the free limit. Never enter it in that case.
+            if (!CanProgressFreeReroll(player)) return false;
+            int gold = GetInGameGoldForPlayerSlot(player);
+            int free = GetMythicFreeRerolls(player), paid = GetMythicPaidRerolls(player);
+            ApplyMythicReroll(player);
+            return IsMythicChoiceActive(player) && GetMythicFreeRerolls(player) == free+1
+                && GetMythicPaidRerolls(player) == paid && GetInGameGoldForPlayerSlot(player) == gold;
+        }
+
         public bool TryProgressChoice(int player, int candidateIndex)
         {
             if (!CanRunProgressTrial(player) || !IsMythicChoiceActive(player) || candidateIndex < 0 || candidateIndex >= 3) return false;
@@ -129,6 +145,42 @@ namespace MyDefense.Battle
                 && GetBoardAlienId(player, target) == targetId && GetBoardMutationState(player, target) == MutationStateActive
                 && string.Equals(GetBoardMutationType(player, target), dna, StringComparison.Ordinal)
                 && GetInGameGoldForPlayerSlot(player) == gold;
+        }
+
+        public bool TryProgressMutation(int player, int slot)
+        {
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player)
+                || !TryGetMutationAction(player, slot, out var initial, out var cost) || !initial) return false;
+            int before = GetInGameGoldForPlayerSlot(player);
+            if (before < cost) return false;
+            ApplyMutationRequest(player, slot);
+            return GetBoardMutationState(player, slot) == MutationStateActive
+                && GetInGameGoldForPlayerSlot(player) == before - cost;
+        }
+
+        // Restore only in a fresh local session before any waves. The saved balance is the new
+        // opening wallet, not an injection of earned gold. Upgrade and summon prices continue.
+        public bool TryRestoreTrialEconomy(int player, int balance, int kidnaps, int resonance)
+        {
+            if (!CanRunGrowthTrial(player) || balance < 0 || kidnaps < 0 || kidnaps > 1000000
+                || resonance < 0 || resonance > 5 || GetKidnapCount(player) != 0
+                || GetInGameGoldSpentForPlayerSlot(player) != 0 || GetInGameGoldEarnedForPlayerSlot(player) != 0
+                || GetResonanceLevel(player, CanonicalResonanceTrack.MYTHIC) != 0
+                || (resonance != 0 && !_executor.TryGetCanonicalResonanceLevel(CanonicalResonanceTrack.MYTHIC, resonance, out _)))
+                return false;
+            for (int slot = 0; slot < 24; slot++) if (IsBoardOccupied(player, slot)) return false;
+            if (player == 1)
+            {
+                Player1InGameGold = Player1InitialInGameGold = balance;
+                Player1KidnapCount = kidnaps;
+            }
+            else
+            {
+                Player2InGameGold = Player2InitialInGameGold = balance;
+                Player2KidnapCount = kidnaps;
+            }
+            SetResonanceLevel(player, CanonicalResonanceTrack.MYTHIC, resonance);
+            return true;
         }
 
         public bool TryProgressResonance(int player, CanonicalResonanceTrack track)

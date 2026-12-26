@@ -9,6 +9,20 @@ using UnityEngine.UI;
 
 public sealed class LobbyUnitPortraitTests
 {
+    [Test] public void MidnightMissingPortraitUsesOnlyMatchingFrontAndRetainsAuthoredLegend()
+    {
+        var catalog=Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath);
+        Assert.AreSame(catalog.Find(1,"LEGEND"),LobbyUnitPortraitCatalog.ForDisplay(1,"LEGEND",catalog));
+        Assert.IsNull(LobbyUnitPortraitCatalog.ForDisplay(1,"NORMAL",catalog));
+        Assert.IsNull(LobbyUnitPortraitCatalog.ForDisplay(41,"MYTHIC",catalog));
+        var front=LobbyUnitPortraitCatalog.ForDisplay(22,"NORMAL",catalog);
+        Assert.NotNull(front);
+        Assert.AreSame(Resources.Load<Texture2D>("Battle/Roster/Normal"),front.texture);
+        Assert.AreEqual(0,front.rect.x);
+        Assert.AreEqual(front.texture.height,front.rect.yMax);
+        Assert.AreSame(front,LobbyUnitPortraitCatalog.ForDisplay(22,"NORMAL",catalog));
+        Assert.NotNull(LobbyUnitPortraitCatalog.ForDisplay(29,"MYTHIC",catalog));
+    }
     private const long UnmappedId = long.MaxValue;
     [Serializable] private sealed class CanonicalDocument { public CanonicalAlien[] values; }
     [Serializable] private sealed class CanonicalAlien { public long alienId; public string grade; public string name; }

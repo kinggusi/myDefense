@@ -20,6 +20,28 @@ public sealed class LobbyMidnightSocialUiTests
         var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Prefabs/Lobby/Quest/QuestScreen.prefab");Assert.NotNull(prefab);
         var view=UnityEngine.Object.Instantiate(prefab,root).GetComponent<QuestUiView>();view.ApplyMidnightPresentation();return view;
     }
+    [TestCase(false,false)][TestCase(true,false)][TestCase(true,true)]
+    public void QuestRewardsStayVisibleAndOnlyLockedMilestonesHaveLocks(bool unlocked,bool claimed)
+    {
+        var root=CanvasRoot();
+        try
+        {
+            var view=Quest(root.transform);
+            var row=UnityEngine.Object.Instantiate(view.questTemplate,view.questRoot);
+            var milestone=UnityEngine.Object.Instantiate(view.milestoneTemplate,view.milestoneRoot);
+            row.interactable=milestone.interactable=unlocked&&!claimed;
+            view.StyleMidnightQuest(row,"전투 참가","참가","1 / 1","Gold 500",claimed);
+            var gold=row.transform.Find("RewardGold").GetComponent<Text>();
+            Assert.IsTrue(gold.enabled);
+            Assert.AreEqual("500",gold.text);
+            view.StyleMidnightMilestone(milestone,25,"Gold 500",claimed,unlocked);
+            Assert.AreEqual(!unlocked,milestone.transform.Find("Chest").gameObject.activeSelf);
+            var empty=view.activitySlider.transform.Find("ActivityRail/EmptyTrack").GetComponent<Image>();
+            Assert.IsFalse(empty.raycastTarget);
+            Assert.Less(empty.color.grayscale,.25f);
+        }
+        finally{UnityEngine.Object.DestroyImmediate(root);}
+    }
     [TestCase(1440)][TestCase(1920)][TestCase(2160)][TestCase(2340)]
     public void ContentCardsRemainScrollableUnavailableAndIdempotent(int height)
     {

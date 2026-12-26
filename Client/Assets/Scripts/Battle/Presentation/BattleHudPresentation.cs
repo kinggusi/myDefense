@@ -23,6 +23,11 @@ namespace MyDefense.Battle.Presentation
             public string LocalCount = "—", OtherCount = "—", MutationDetail = "신화 유닛이 없습니다", MutationAction = "생체변이";
             public string NormalResonance = "일반 강화", MythicResonance = "신화 강화", Reroll = "후보 리롤";
             public string ChoiceHint = "시간 종료 시 1번 후보 자동 선택";
+            private bool _hasFreeReroll;
+            public string ActiveChoiceHint => ChoiceActive && CanChoose && ChoiceSeconds > 0 &&
+                HasThreeChoices && CanReroll && _hasFreeReroll &&
+                ChoiceMutationLocked[0] && ChoiceMutationLocked[1] && ChoiceMutationLocked[2]
+                    ? "무료 리롤 가능 · 종료 시 1번 선택" : ChoiceHint;
             public int ChoiceSeconds, ChoiceDuration, ChoiceSlot;
             public int RerollPrice { get; private set; }
             public string RerollDetail { get; private set; } = "";
@@ -45,6 +50,7 @@ namespace MyDefense.Battle.Presentation
 
             public void SetReroll(bool sufficientPool, int freeLeft, int paidLeft, int cost)
             {
+                _hasFreeReroll = freeLeft > 0;
                 RerollPrice = freeLeft > 0 ? 0 : cost;
                 CanReroll = CanChoose && sufficientPool && (freeLeft > 0 || paidLeft > 0 && Gold >= cost);
                 RerollDetail = !sufficientPool ? "후보 부족"
@@ -892,7 +898,7 @@ namespace MyDefense.Battle.Presentation
                 ((BattleAugmentPlate)_reroll.targetGraphic).CancelPress();
                 return;
             }
-            _choiceHint.text = _state.ChoiceHint;
+            _choiceHint.text = _state.ActiveChoiceHint;
             _timer.text = $"{_state.ChoiceSeconds}초";
             _timer.color = _state.ChoiceSeconds <= 3 ? new Color32(255,153,133,255) : new Color32(117,239,255,255);
             _timeBar.SetCount(_state.ChoiceSeconds, _state.ChoiceDuration, _timer.color);

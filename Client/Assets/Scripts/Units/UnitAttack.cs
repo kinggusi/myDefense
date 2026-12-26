@@ -322,7 +322,8 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         var shot = cast.ForProjectile(attackSnapshot);
         Vector3 origin = transform.position + Vector3.up;
         int fired = 0;
-        if (lockedPrimary != null && cast.Skill.MaxTargetCount == 1)
+        if (lockedPrimary != null && cast.Skill.MaxTargetCount == 1
+            && cast.Skill.TargetPolicy != BattleTargetPolicy.BOSS_FIRST)
             return SpawnAt(lockedPrimary.GetComponentInParent<BattleMonsterNetworkState>());
 
         castTargets.Clear();

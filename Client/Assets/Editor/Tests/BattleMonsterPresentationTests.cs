@@ -63,6 +63,80 @@ namespace MyDefenseGame.Editor.Tests
             Set(health,"_healthCanvasRoot",canvas);Set(health,"_hpText",text);Invoke(health,"Awake");Invoke(health,"OnEnable");_health.Add(health);return health;
         }
 
+        private static void PlayerTint(Renderer renderer, int player)
+        {
+            typeof(FusionKidnapBoardView).GetMethod("ApplyPlayerTint", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { renderer, player });
+        }
+
+        [Test]
+        public void BoardPlayerTintPreservesSharedMaterialAndOverrides()
+        {
+            var first = Monster(out _).GetComponent<Renderer>();
+            var second = Monster(out _).GetComponent<Renderer>();
+            var shared = new Material(Shader.Find("Sprites/Default"));
+            try
+            {
+                first.sharedMaterial = second.sharedMaterial = shared;
+                var original = shared.color;
+                var block = new MaterialPropertyBlock();
+                block.SetFloat("_OtherEffect", 7);
+                first.SetPropertyBlock(block);
+                PlayerTint(first, 1);
+                PlayerTint(second, 2);
+                first.GetPropertyBlock(block);
+                Assert.That(block.GetFloat("_OtherEffect"), Is.EqualTo(7));
+                Assert.That(block.GetColor("_Color"), Is.EqualTo(Color.cyan));
+                second.GetPropertyBlock(block);
+                Assert.That(block.GetColor("_Color"), Is.EqualTo(Color.magenta));
+                Assert.That(shared.color, Is.EqualTo(original));
+                Assert.That(first.sharedMaterial, Is.SameAs(shared));
+                Assert.That(second.sharedMaterial, Is.SameAs(shared));
+            }
+            finally { Object.DestroyImmediate(shared); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MonsterFadeHonorsInitialTintAndKeepsUnrelatedProperties(bool indexed)
+        {
+            var renderer = Monster(out var stat).GetComponent<Renderer>();
+            var shared = new Material(Shader.Find("Sprites/Default"));
+            try
+            {
+                renderer.sharedMaterial = shared;
+                var original = shared.color;
+                var block = new MaterialPropertyBlock();
+                block.SetFloat("_OtherEffect", 3);
+                block.SetColor("_Color", new Color(1, 0, 1, .45f));
+                if (indexed) renderer.SetPropertyBlock(block, 0);
+                else renderer.SetPropertyBlock(block);
+                var fade = (IEnumerator)Invoke(stat, "FadeOutAndDestroy");
+                Assert.That(fade.MoveNext(), Is.True);
+                if (indexed) renderer.GetPropertyBlock(block, 0);
+                else renderer.GetPropertyBlock(block);
+                var tint = block.GetColor("_Color");
+                Assert.That(tint.r, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(tint.g, Is.Zero);
+                Assert.That(tint.b, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(tint.a, Is.EqualTo(.45f * Mathf.Clamp01(1-Time.deltaTime)).Within(.0001f));
+                Assert.That(block.GetFloat("_OtherEffect"), Is.EqualTo(3));
+                Assert.That(renderer.sharedMaterial, Is.SameAs(shared));
+                Assert.That(shared.color, Is.EqualTo(original));
+            }
+            finally { Object.DestroyImmediate(shared); }
+        }
+
+        [Test]
+        public void PlayerTintHandlesMissingRendererAndMaterial()
+        {
+            PlayerTint(null, 1);
+            var renderer = Create("No material", typeof(MeshRenderer)).GetComponent<Renderer>();
+            renderer.sharedMaterial = null;
+            PlayerTint(renderer, 2);
+            Assert.That(renderer.HasPropertyBlock(), Is.False);
+        }
+
         [Test]
         public void CanonicalCatalogHasThreeDistinctTwelveFrameWalksAndSoftBlendEffects()
         {

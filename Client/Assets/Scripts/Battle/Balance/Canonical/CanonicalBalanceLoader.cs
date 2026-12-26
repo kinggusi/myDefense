@@ -593,7 +593,7 @@ namespace MyDefense.Battle.Balance.Canonical
                 if (planet.Order != index + 1
                     || Math.Abs(planet.HpMultiplier - expectedHp[index]) > 0.0001f
                     || Math.Abs(planet.SpeedMultiplier - expectedSpeed[index]) > 0.0001f
-                    || Math.Abs(planet.BossHpMultiplier - 3f) > 0.0001f)
+                    || Math.Abs(planet.BossHpMultiplier - (planet.MapId == "SUN" ? 2.7f : 3f)) > 0.0001f)
                     errors.Add("Canonical PlanetBattle policy mismatch: " + expectedIds[index] + ".");
             }
             return result;

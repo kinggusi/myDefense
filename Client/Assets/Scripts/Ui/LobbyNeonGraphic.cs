@@ -7,7 +7,8 @@ using UnityEngine.UI;
 public sealed class LobbyNeonGraphic : MaskableGraphic
 {
     public enum FrameStyle { Card, Panel, Button }
-    public enum ShopButtonShape { None, Compact, Gacha }
+    public enum ShopButtonShape { None, Compact, Gacha, Supply }
+    public enum HomeFinish { None, Steel, Selected, Battle, Record, Rail, Wallet, Header }
 
     [SerializeField] private FrameStyle style = FrameStyle.Card;
     [SerializeField] private bool owned = true;
@@ -24,6 +25,13 @@ public sealed class LobbyNeonGraphic : MaskableGraphic
     private ShopButtonShape shopButtonShape;
     private bool midnightDiscountChip;
     private Color midnightAccent;
+    public HomeFinish HomeSurface { get; private set; }
+
+    public void SetHomeSurface(HomeFinish finish)
+    {
+        HomeSurface = finish;
+        UseMidnightStyle();
+    }
 
     public bool IsMidnightStyle => midnightStyle;
     public bool HasMidnightButtonGloss => midnightStyle&&midnightButtonGloss;
@@ -34,6 +42,8 @@ public sealed class LobbyNeonGraphic : MaskableGraphic
     {midnightDiscountChip=true;UseMidnightStyle();}
     public void UseMidnightShopButton(ShopButtonShape shape)
     {shopButtonShape=shape;UseMidnightButtonGloss();}
+    public void UseMidnightShopPanel()
+    {shopButtonShape=ShopButtonShape.Supply;UseMidnightStyle();}
     public bool UsesPreservedStatusFinish
     {
         get{for(var node=transform;node!=null;node=node.parent)if(node.name=="tab_bar")return true;return false;}
@@ -146,10 +156,12 @@ public sealed class LobbyNeonGraphic : MaskableGraphic
             float scale = canvas != null ? canvas.scaleFactor : 1f;
             float stroke = Mathf.Max(1.5f, 1f / Mathf.Max(.001f, scale));
             Color surface = midnightPrimary ? MidnightLobbyTheme.Accent : midnightAccentSet?midnightAccent:owned ? new Color(.10f,.135f,.205f,.97f) : new Color(.055f,.075f,.12f,.97f);
-            Color midnightEdge = midnightPrimary ? new Color(.65f,.97f,1f,.75f) : gradeTint ? Alpha(rim,.43f) : new Color(.57f,.66f,.81f,.42f);
+            Color midnightEdge = midnightPrimary ? new Color(.65f,.97f,1f,.90f) : gradeTint ? Alpha(rim,.90f) : new Color(.70f,.81f,.96f,.76f);
             float midnightCut=MidnightCorner(style,bounds.width,bounds.height);
-            if(midnightDiscountChip)MidnightSurfaceMesh.DrawDiscountChip(mesh,bounds,surface,color,scale);
-            else if(midnightButtonGloss&&UsesPreservedStatusFinish)MidnightSurfaceMesh.DrawButton(mesh,bounds,surface,midnightEdge,color,midnightCut,scale,midnightPrimary,style==FrameStyle.Button);
+            if(HomeSurface != HomeFinish.None) MidnightSurfaceMesh.DrawHome(mesh,bounds,color,scale,HomeSurface);
+            else if(shopButtonShape!=ShopButtonShape.None) MidnightSurfaceMesh.DrawShop(mesh,bounds,color,scale,shopButtonShape,midnightPrimary,gradeTint?(Color?)rim:null);
+            else if(midnightDiscountChip)MidnightSurfaceMesh.DrawDiscountChip(mesh,bounds,surface,color,scale);
+            else if(midnightButtonGloss&&UsesPreservedStatusFinish)MidnightSurfaceMesh.DrawButton(mesh,bounds,surface,new Color(.57f,.66f,.81f,.42f),color,midnightCut,scale,midnightPrimary,style==FrameStyle.Button);
             else if(midnightButtonGloss)MidnightSurfaceMesh.DrawReferenceButton(mesh,bounds,color,shopButtonShape==ShopButtonShape.Compact?Mathf.Min(9f,bounds.height*.16f):midnightCut,scale,midnightPrimary,shopButtonShape==ShopButtonShape.Compact?false:style==FrameStyle.Button,midnightAccentSet?(Color?)midnightAccent:null,midnightMainHex,shopButtonShape==ShopButtonShape.Gacha);
             else MidnightSurfaceMesh.Draw(mesh,bounds,surface,midnightEdge,color,midnightCut,scale,style==FrameStyle.Button);
             if (HasMidnightRibbon)

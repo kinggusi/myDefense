@@ -70,7 +70,7 @@ namespace MyDefense.Battle.Tests
             Assert.That(catalog.BossPatterns.GetByWave("WAVE_010")[0].PatternType, Is.EqualTo(BossPatternType.SET_PHASE));
             Assert.That(catalog.BossPatterns.GetByWave("WAVE_010")[1].PatternType, Is.EqualTo(BossPatternType.SET_MOVE_SPEED_MULTIPLIER));
             Assert.That(catalog.Skills.TryGet("SKILL_BASIC", out _), Is.True);
-            Assert.That(catalog.AlienSkills.GetByAlien(1).Single().SkillId, Is.EqualTo("SKILL_BASIC"));
+            Assert.That(catalog.AlienSkills.GetByAlien(22).Single().SkillId, Is.EqualTo("SKILL_BASIC"));
             Assert.That(catalog.AlienSkills.GetByAlien(48).Single().SkillId, Is.EqualTo("SKILL_BASIC"));
             Assert.That(catalog.Projectiles.All.Select(item => item.ProjectileId), Is.EquivalentTo(new[] { "PROJ_BASIC" }));
             Assert.That(catalog.SkillEffects.GetBySkill("SKILL_BASIC"), Has.Count.EqualTo(1));

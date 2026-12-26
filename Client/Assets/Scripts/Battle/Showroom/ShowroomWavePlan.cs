@@ -34,6 +34,9 @@ namespace MyDefense.Battle.Showroom
             // Smooth Mercury -> Sun to ~35%, like the preceding steps. The actual planet
             // multiplier is still applied once, by BattleWaveExecutor, when spawning.
             float planetAdjustment = mapId == "SUN" ? 10.5f / 11f : 1f;
+            // SHORT_V1 is a fixed benchmark: retain its original boss budget even
+            // though the canonical Sun now uses 2.7 rather than 3.0.
+            if (boss && mapId == "SUN") planetAdjustment *= 3f / 2.7f;
             var result = new WaveSpawnSpecData[rows.Count];
             for (int i = 0; i < rows.Count; i++)
             {

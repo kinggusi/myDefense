@@ -21,7 +21,8 @@ namespace MyDefense.Battle.Showroom
         private readonly Dictionary<string, string> _inputs = new();
         private readonly Dictionary<string, string> _inputErrors = new();
         private Vector2 _leftScroll, _rightScroll, _resultsScroll;
-        private int _leftTab, _narrowTab;
+        private int _leftTab, _narrowTab, _growthTab;
+        private bool _showUnlocks;
         private bool _browseUnits, _showArtOptions;
         private string _unitQuery = "";
         private int _gradeFilter, _unitPage;
@@ -74,7 +75,7 @@ namespace MyDefense.Battle.Showroom
             if (GrowthTrialActive)
             {
                 GUI.Box(new Rect(8,8,Screen.width-16,62),
-                    $"성장 비교 중  ·  {_settings.mapId}  Lv.{_settings.accountLevel}  ·  {Elapsed:0.0}초\n{_status}", _textStyle);
+                    $"성장 비교 중  ·  {_settings.mapId}  {LevelSummary(_settings)}  ·  {Elapsed:0.0}초\n{_status}", _textStyle);
                 return;
             }
 #endif
@@ -83,8 +84,8 @@ namespace MyDefense.Battle.Showroom
             GUI.Label(new Rect(18, 10, 240, 34), "밸런스 쇼룸", _titleStyle);
             if (_inputErrors.Count == 0)
             {
-                string current = Ready ? $"현재: {SessionName(_appliedSettings)} · {SourceText(_sessionLevel == null ? ShowroomUnitTuning.Local : ShowroomUnitTuning.Server, _appliedSettings.accountLevel)}" : "로컬 전투 준비";
-                string next = SessionChangesPending ? $"    →    다음: {SessionName(_settings)} · {(HasLevel(_settings.accountLevel) ? $"서버 Lv.{_settings.accountLevel}" : _settings.realRules ? "서버 조회 필요" : "로컬 Lv.1")}" : "";
+                string current = Ready ? $"현재: {SessionName(_appliedSettings)} · {LevelSummary(_appliedSettings)}" : "로컬 전투 준비";
+                string next = SessionChangesPending ? $"    →    다음: {SessionName(_settings)} · {LevelSummary(_settings)}" : "";
 #if UNITY_EDITOR
                 if (Draft != null) current = Draft.Label;
 #endif
@@ -147,6 +148,17 @@ namespace MyDefense.Battle.Showroom
             int index = Array.IndexOf(BattleBalanceShowroomSettings.Maps, settings.mapId);
             string map = index >= 0 ? BattleBalanceShowroomSettings.MapNames[index] : settings.mapId;
             return $"{(settings.realRules ? "실전 규칙" : "자유 실험")} / {map} / 시작 {settings.EffectiveStartingGold:N0} G";
+        }
+        private string LevelSummary(BattleBalanceShowroomSettings settings)
+        {
+            if (settings.useGrowthProfiles)
+            {
+                string Describe(ShowroomGrowthProfile p) =>
+                    (p.IsAccount ? "계정" : $"Lv.{p.level}") + $" · {p.unlockedMythicIds.Length}종";
+                return $"P1 {Describe(settings.Growth(1))} / P2 {Describe(settings.Growth(2))}";
+            }
+            if (settings == _appliedSettings) return SourceText(_sessionLevel == null ? ShowroomUnitTuning.Local : ShowroomUnitTuning.Server, settings.accountLevel);
+            return HasLevel(settings.accountLevel) ? $"서버 Lv.{settings.accountLevel}" : settings.realRules ? "서버 조회 필요" : "로컬 Lv.1";
         }
         private bool Switch(bool value, string title) =>
             GUILayout.Toggle(value, (value ? "켜짐  |  " : "꺼짐  |  ") + title, _buttonStyle, GUILayout.MinHeight(30));
@@ -241,11 +253,13 @@ namespace MyDefense.Battle.Showroom
             if (!_tuning.TryGetValue(Key(_selectedPlayer, _selectedSlot), out var tune)) return;
             GUILayout.Label($"{tile} · {NameFor(tune.alienId)}", _textStyle);
             Note($"{SourceText(tune.statsSource, tune.level)} · DNA {(string.IsNullOrEmpty(dna) ? "없음" : dna)}\n기본 공격 {tune.damage:G5} · 초당 {tune.rate:G5} · 거리 {tune.range:G5}");
+            if (_authority.IsBoardMutationSealed(_selectedPlayer, _selectedSlot)) Note("미해금 신화 · DNA 봉인 / 인젝터 및 변이 불가");
         }
         private void DrawUnitPanel()
         {
             DrawSelection();
-            _leftTab = GUILayout.SelectionGrid(_leftTab, new[] { "소환 / 선택", "수치 / 강화" }, 2, _buttonStyle, GUILayout.Height(34));
+            _leftTab = GUILayout.SelectionGrid(_leftTab, new[] { "소환", "강화", "성장" }, 3, _buttonStyle, GUILayout.Height(34));
+            if (_leftTab == 2) { DrawGrowthPanel(); return; }
             if (_leftTab == 0)
             {
                 DrawUnitPicker();
@@ -263,7 +277,7 @@ namespace MyDefense.Battle.Showroom
 #endif
                 Header("생체변이 / 인젝터"); DrawDna();
                 if (Button("인젝터 1개 배치", Editable && _settings.dna != "NONE" && _settings.dna != "BLANK")) SpawnUnit(true);
-                if (Button("선택 유닛 DNA 직접 적용", Editable && _selectedSlot >= 0)) ApplyDna();
+                if (Button("선택 유닛 DNA 직접 적용", Editable && _selectedSlot >= 0 && !_authority.IsBoardMutationSealed(_selectedPlayer, _selectedSlot))) ApplyDna();
                 Note("직접 적용 = 실험 전용. 실제 인젝터는 유닛 위로 드래그하세요.");
                 if (Button("선택 유닛 제거", Editable && _selectedSlot >= 0)) RemoveSelected();
                 if (Button("보드만 비우기", Editable)) ClearBoard();
@@ -281,7 +295,8 @@ namespace MyDefense.Battle.Showroom
                 _settings.accountLevel = (int)Number("level", "레벨", _settings.accountLevel, 1, 1000, true);
                 _settings.serverPort = (int)Number("port", "서버 포트", _settings.serverPort, 1, 65535, true);
                 if (Button(_fetching ? "조회 중…" : "서버 실제 능력치 조회", !_fetching && !_busy)) FetchLevel();
-                Note(HasLevel(_settings.accountLevel) ? "조회 완료 · 전체 적용은 새 세션" : "미조회: 자유 실험은 공식 Lv.1\n실전 규칙은 서버 조회가 필요합니다.");
+                Note(_settings.useGrowthProfiles ? "성장 모드에서는 선택 유닛만 변경합니다." :
+                    HasLevel(_settings.accountLevel) ? "조회 완료 · 전체 적용은 새 세션" : "미조회: 자유 실험은 공식 Lv.1\n실전 규칙은 서버 조회가 필요합니다.");
                 if (Button("선택 유닛에 실제 레벨 적용", Editable && HasLevel(_settings.accountLevel))) ApplySelected(true);
                 Header("임시 수치");
                 _settings.damage = Number("damage", "공격력", _settings.damage, .001f, 1000000);
@@ -298,13 +313,88 @@ namespace MyDefense.Battle.Showroom
             }
             Header("실제 Battle 명령");
             if (Button("납치 (실제 Gold 소비)", CommandsAllowed)) _authority.RequestKidnap();
-            if (Button("선택 신화 랜덤 변이", CommandsAllowed && _selectedPlayer == 1 && _selectedSlot >= 0)) _authority.RequestMutation(_selectedSlot);
+            if (Button("선택 신화 랜덤 변이", CommandsAllowed && _selectedPlayer == 1 && _selectedSlot >= 0
+                && _authority.TryGetMutationAction(1, _selectedSlot, out _, out _))) _authority.RequestMutation(_selectedSlot);
             if (Ready && _authority.IsMythicChoiceActive(1))
             {
                 Header("신화 후보 선택");
-                for (int i = 0; i < 3; i++) { int choice = i; if (Button(NameFor(_authority.GetMythicChoiceCandidate(1, i)), CommandsAllowed)) _authority.RequestMythicChoice(choice); }
+                for (int i = 0; i < 3; i++)
+                {
+                    string label = NameFor(_authority.GetMythicChoiceCandidate(1, i));
+                    if (_authority.IsMythicCandidateLocked(1, i)) label += " · 변이 잠금";
+                    if (Button(label, CommandsAllowed)) _authority.RequestMythicChoice(i);
+                }
                 if (Button("후보 리롤 (실제 규칙)", CommandsAllowed)) _authority.RequestMythicReroll();
             }
+        }
+        private void DrawGrowthPanel()
+        {
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && !_busy && !_fetching;
+            bool profiles = Switch(_settings.useGrowthProfiles, "P1·P2 개별 성장");
+            if (_settings.useGrowthProfiles != profiles)
+            {
+                _settings.useGrowthProfiles = profiles;
+                ForgetInput("growth1"); ForgetInput("growth2");
+            }
+            if (!profiles) Note("공통 레벨 · 신화 전체 해금 상태입니다. 개별 성장을 켜고 새 세션을 준비하세요.");
+            else
+            {
+                _growthTab = GUILayout.SelectionGrid(_growthTab, new[] { "P1 아래", "P2 위" }, 2, _buttonStyle, GUILayout.Height(34));
+                int player = _growthTab + 1;
+                var profile = _settings.Growth(player);
+                string key = "growth" + player;
+                Header($"P{player} · 성장 조건");
+                int preset = GUILayout.SelectionGrid(-1, new[] { "신규", "초반", "중반", "후반", "최종", "직접" }, 3, _buttonStyle, GUILayout.Height(68));
+                if (preset >= 0)
+                {
+                    int level = new[] { 1, 10, 20, 40, _growthMaxLevel, profile.level }[preset];
+                    int count = new[] { 2, 4, 8, 12, _growthMythicIds.Length, 0 }[preset];
+                    if (preset == 5) profile.accountDigest = "";
+                    else profile.SetPreset(Math.Min(level, _growthMaxLevel), _growthMythicIds, count);
+                    ForgetInput(key);
+                }
+                if (profile.IsAccount) Note("계정 · 유닛별 강화 적용. 직접을 누르면 공통 Lv.1로 전환합니다.");
+                else profile.level = (int)Number(key, "영구 레벨", profile.level, 1, _growthMaxLevel, true);
+                if (Button($"신화 해금 {profile.unlockedMythicIds.Length}/{_growthMythicIds.Length}  " + (_showUnlocks ? "접기" : "편집")))
+                    _showUnlocks = !_showUnlocks;
+                if (_showUnlocks)
+                {
+                    bool edit = GUI.enabled;
+                    GUI.enabled = edit && !profile.IsAccount;
+                    int all = GUILayout.SelectionGrid(-1, new[] { "전체", "해제", "튜토" }, 3, _buttonStyle, GUILayout.Height(34));
+                    if (all >= 0) profile.SetPreset(profile.level, _growthMythicIds, all == 0 ? _growthMythicIds.Length : all == 1 ? 0 : 2);
+                    for (int i = 0; i < _growthMythicIds.Length; i++)
+                    {
+                        if (i % 2 == 0) GUILayout.BeginHorizontal();
+                        long id = _growthMythicIds[i];
+                        bool owned = profile.Owns(id);
+                        string name = BattleRosterArt.Label(id) ?? $"#{id}";
+                        if (GUILayout.Toggle(owned, name + (owned ? " ✓" : ""), _buttonStyle, GUILayout.MinHeight(35)) != owned) profile.SetOwned(id, !owned);
+                        if (i % 2 == 1 || i == _growthMythicIds.Length - 1) GUILayout.EndHorizontal();
+                    }
+                    GUI.enabled = edit;
+                    Note("합성 후보는 공통입니다. 미해금 신화는 Lv.1 · 변이 봉인, 교배 전용은 후보 제외.");
+                }
+                if (Button("계정 불러오기 · 읽기 전용"))
+                {
+                    ForgetInput(key);
+                    StartCoroutine(ReadGrowthAccount(profile, false));
+                }
+#if UNITY_EDITOR
+                Note("로그인한 로비 → MyDefense / Balance Lab / 로그인 계정 성장 전달 후 사용 가능 (30분)");
+#endif
+                _settings.serverPort = (int)Number("port", "서버 포트", _settings.serverPort, 1, 65535, true);
+                if (Button(_fetching ? "조회 중…" : "P1·P2 공식 수치 조회")) FetchGrowthLevels();
+                bool ready = GrowthReady(out string reason);
+                Note(ready ? "준비됨 · 새 세션 적용 시 기존 보드는 초기화됩니다." : reason);
+                if (Button("새 세션에 적용", ready)) _ = RebuildSession();
+            }
+#if UNITY_EDITOR
+            if (Button("반복 전투 · 결과 분석"))
+                UnityEditor.EditorApplication.ExecuteMenuItem("MyDefense/Balance Lab/성장 시뮬레이터");
+#endif
+            GUI.enabled = enabled;
         }
         private void DrawDna()
         {

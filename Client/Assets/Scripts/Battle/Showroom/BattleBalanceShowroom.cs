@@ -27,7 +27,7 @@ namespace MyDefense.Battle.Showroom
     public sealed partial class BattleBalanceShowroom : MonoBehaviour
     {
         public const string ScenePath = "Assets/Scenes/Tests/Battle/BattleBalanceShowroom.unity";
-        public const string Limitations = "로컬 P1 규칙 검증 (P2 수동 조작 없음) · 계정 해금풀 미연결 (현재 canonical 후보풀) · 자유 실험만 시작 Gold 조절 · 네트워크/보상 검증 아님 · 측정 정지는 전투를 멈추지 않으며 TTK는 활성 측정 시간 기준 · 권장 1000×700 이상";
+        public const string Limitations = "로컬 검증 (P2 수동 조작 없음) · 신화 후보는 공통, 변이는 개인 해금 기준 · 자유 실험만 시작 Gold 조절 · 네트워크/보상 검증 아님 · 측정 정지는 전투를 멈추지 않으며 TTK는 활성 측정 시간 기준 · 권장 1000×700 이상";
         [SerializeField] private GameObject _sessionTemplate;
         [SerializeField] private GameObject _monsterPrefab;
         [SerializeField] private GameObject _alienPrefab;
@@ -98,7 +98,9 @@ namespace MyDefense.Battle.Showroom
         private bool CanConfigureWaves => Free && CommandsAllowed && !CanonicalWavesStarted;
         public bool SessionChangesPending => Ready && (_appliedSettings.realRules != _settings.realRules
             || _appliedSettings.mapId != _settings.mapId || _appliedSettings.EffectiveStartingGold != _settings.EffectiveStartingGold
-            || _appliedSettings.accountLevel != _settings.accountLevel || !ReferenceEquals(_sessionLevel, Catalog(_settings.accountLevel)));
+            || _settings.useGrowthProfiles != _appliedSettings.useGrowthProfiles
+            || (_settings.useGrowthProfiles ? GrowthChanged() :
+                _appliedSettings.accountLevel != _settings.accountLevel || !ReferenceEquals(_sessionLevel, Catalog(_settings.accountLevel))));
         private string Folder => Path.Combine(Application.persistentDataPath, "BalanceShowroom");
 
         private async void Start()
@@ -121,8 +123,10 @@ namespace MyDefense.Battle.Showroom
                 _aliens = JsonUtility.FromJson<AlienRows>("{\"items\":" + Encoding.UTF8.GetString(aliens) + "}");
                 // Only identity multipliers allow direct use of the canonical base stats.
                 // Higher levels and the real-rules session always use AlienStatCalculator on the server.
-                var first = JsonUtility.FromJson<LevelRows>("{\"items\":" + Encoding.UTF8.GetString(levels) + "}")
-                    .items.Single(row => row.level == 1);
+                var levelRows = JsonUtility.FromJson<LevelRows>("{\"items\":" + Encoding.UTF8.GetString(levels) + "}").items;
+                _growthMaxLevel = levelRows.Max(row => row.level);
+                _growthMythicIds = _aliens.items.Where(row => row.grade == "MYTHIC").Select(row => row.alienId).OrderBy(id => id).ToArray();
+                var first = levelRows.Single(row => row.level == 1);
                 if (first.atkMultiplier != 1f || first.atkSpeedMultiplier != 1f || first.rangeMultiplier != 1f)
                     throw new InvalidOperationException("Lv.1 기본 배율을 확인하세요.");
                 foreach (var row in _aliens.items)
@@ -146,8 +150,9 @@ namespace MyDefense.Battle.Showroom
             var startSettings = (preset?.settings ?? _settings).Copy();
             startSettings.serverPort = _settings.serverPort; // A preset never chooses a network endpoint.
             if (!startSettings.Validate(out string error)) { _status = error; return false; }
-            var level = preset != null && !preset.serverDefaults ? null : Catalog(startSettings.accountLevel);
-            if ((startSettings.realRules || preset?.serverDefaults == true) && level == null)
+            if (!TryGrowthCatalogs(startSettings, out var growth, out error)) { _status = error; return false; }
+            var level = growth != null || preset != null && !preset.serverDefaults ? null : Catalog(startSettings.accountLevel);
+            if (growth == null && (startSettings.realRules || preset?.serverDefaults == true) && level == null)
             { _status = "해당 레벨의 서버 실제 능력치를 먼저 조회해야 합니다."; return false; }
             CancelBoardPreset();
             _busy = true; _status = "새 로컬 전투 준비 중…";
@@ -160,14 +165,27 @@ namespace MyDefense.Battle.Showroom
                 _appliedSettings.startingGold = startSettings.EffectiveStartingGold;
                 // A later lookup must not silently change existing or future units mid-experiment.
                 _sessionLevel = level;
-                if (_sessionLevel == null) _appliedSettings.accountLevel = 1;
+                _sessionGrowth = growth;
+                if (_sessionLevel == null && growth == null) _appliedSettings.accountLevel = 1;
                 _selectedSlot = -1; _nextTarget = 1000000000;
                 string id = "BALANCE-SHOWROOM-" + (_appliedSettings.realRules ? "RULES-" : "FREE-") + Guid.NewGuid().ToString("N");
                 var go = new GameObject("Balance Showroom Local Runner");
                 _runner = go.AddComponent<NetworkRunner>(); _runner.ProvideInput = false;
-                var start = await _runner.StartGame(new StartGameArgs { GameMode = GameMode.Single,
+                var args = new StartGameArgs { GameMode = GameMode.Single,
                     Address = NetAddress.LocalhostIPv4(0), PlayerCount = 1, SessionName = id,
-                    SceneManager = go.AddComponent<NetworkSceneManagerDefault>(), ObjectProvider = go.AddComponent<BattleShowroomObjectProvider>() });
+                    SceneManager = go.AddComponent<NetworkSceneManagerDefault>(), ObjectProvider = go.AddComponent<BattleShowroomObjectProvider>() };
+#if UNITY_EDITOR
+                if (GrowthTrialActive && startSettings.useGrowthProfiles)
+                {
+                    // Only the isolated Single runner follows the editor experiment's gameplay clock.
+                    var source = NetworkProjectConfig.Global;
+                    args.Config = NetworkProjectConfig.Deserialize(NetworkProjectConfig.Serialize(source));
+                    // Fusion excludes the registered prefab table from serialized settings.
+                    args.Config.PrefabTable = source.PrefabTable;
+                    args.Config.Simulation.SimulationUpdateTimeMode = SimulationConfig.SimulationTimeMode.DeltaTime;
+                }
+#endif
+                var start = await _runner.StartGame(args);
                 if (!start.Ok) throw new InvalidOperationException(start.ErrorMessage);
                 if (_quitting || !this) return false;
                 _session = Instantiate(_sessionTemplate); _session.name = "Balance Showroom Authority"; _session.SetActive(true);
@@ -182,7 +200,7 @@ namespace MyDefense.Battle.Showroom
                     throw new InvalidOperationException("전투 데이터 확인 실패");
                 if (!_authority.InitializeSession(new BattleSessionContext(id, version, hash, battleVersion, battleHash, 0, _appliedSettings.mapId),
                     new BattlePlayerIdentityMap("balance-lab-p1", "balance-lab-p2"))) throw new InvalidOperationException("세션 초기화 실패");
-                if (!_authority.EnableShowroomMythicPool()) throw new InvalidOperationException("쇼룸 신화 후보 준비 실패");
+                if (!_authority.EnableShowroomMythicPool(_appliedSettings)) throw new InvalidOperationException("쇼룸 신화 후보 준비 실패");
                 if (!_appliedSettings.realRules && !_authority.InitializeInGameGold(_appliedSettings.startingGold, _appliedSettings.startingGold))
                     throw new InvalidOperationException("실험 시작 Gold 설정 실패");
                 // Subscribe before BoardView so per-instance overrides follow moves before snapshots refresh.
@@ -211,7 +229,7 @@ namespace MyDefense.Battle.Showroom
                 BeginMeasurement();
                 _status = _appliedSettings.realRules
                     ? "준비 완료 · Gold로 유닛을 납치하고 실제 연속 Wave를 시작하세요."
-                    : _sessionLevel == null && _settings.accountLevel != 1
+                    : _sessionGrowth == null && _sessionLevel == null && _settings.accountLevel != 1
                     ? "요청 레벨 미조회 · 자유 실험은 로컬 공식 Lv.1로 시작합니다."
                     : "준비 완료 · 타일을 선택해 배치하고 내 보드에서 드래그로 이동·합성하세요.";
                 _warning = _appliedSettings.realRules ? $"로컬 P1 · 신화는 전체 후보 풀 · 실전 시작 {_appliedSettings.startingGold:N0} G · 네트워크/보상 검증 제외 · TTK는 측정 시간 기준"
@@ -422,7 +440,8 @@ namespace MyDefense.Battle.Showroom
             {
                 Retire(key);
                 tune = new ShowroomUnitTuning { alienId = alien, generation = ++_generation };
-                if (_sessionLevel != null) tune.Apply(_sessionLevel.aliens.First(a => a.alienId == alien), ShowroomUnitTuning.Server);
+                var catalog = _sessionGrowth?.For(player, alien) ?? _sessionLevel;
+                if (catalog != null) tune.Apply(catalog.aliens.First(a => a.alienId == alien), ShowroomUnitTuning.Server);
                 else tune.Apply(_localLevelOne[alien], ShowroomUnitTuning.Local);
 #if UNITY_EDITOR
                 if (Draft is { } draft && draft.Id == alien)
@@ -488,6 +507,8 @@ namespace MyDefense.Battle.Showroom
             long alien = _authority.GetBoardAlienId(_selectedPlayer, _selectedSlot);
             if (alien <= 0 || _authority.IsMythicChoiceActive(_selectedPlayer)) { _status = "합성 대기 중이 아닌 유닛을 선택하세요."; return; }
             var actualStats = actual ? Catalog(_settings.accountLevel)?.aliens.FirstOrDefault(a => a.alienId == alien) : null;
+            if (actual && _sessionGrowth != null && _authority.IsBoardMutationSealed(_selectedPlayer, _selectedSlot))
+            { _status = "미해금 신화는 Lv.1입니다. 성장 조건에서 해금하세요."; return; }
             if (actual && actualStats == null)
             { _status = "이 유닛/레벨의 실제 수치를 먼저 조회하세요. 임시 수치로 대체하지 않습니다."; return; }
             for (int slot = 0; slot < 24; slot++)
@@ -961,7 +982,14 @@ namespace MyDefense.Battle.Showroom
                 || settings.realRules || !settings.Validate(out _) || !_localLevelOne.ContainsKey(settings.spawnId)
                 || !_monsters.monsters.Any(m => m.monsterId == settings.monsterId))
                 throw new InvalidOperationException("시작 설정 또는 밸런스 버전이 다릅니다.");
-            if (preset.serverDefaults)
+            if (!TryGrowthCatalogs(settings, out var growth, out string growthError))
+                throw new InvalidOperationException(growthError);
+            if (growth != null)
+            {
+                if (preset.serverDefaults || preset.serverDigest != growth.Digest())
+                    throw new InvalidOperationException("보드와 같은 P1·P2 성장 수치를 먼저 조회하세요.");
+            }
+            else if (preset.serverDefaults)
             {
                 var catalog = Catalog(settings.accountLevel);
                 if (catalog == null || LevelDigest(catalog) != preset.serverDigest)
@@ -987,14 +1015,18 @@ namespace MyDefense.Battle.Showroom
                         throw new InvalidOperationException("인젝터 정보가 잘못되었습니다.");
                     continue;
                 }
-                if (!_localLevelOne.TryGetValue(row.alienId, out var local) || row.mutationState != (dna ? 3 : 0)
+                bool locked = growth != null && row.grade == 4 && !settings.Growth(row.player).Owns(row.alienId);
+                if (!_localLevelOne.TryGetValue(row.alienId, out var local) || row.mutationState != (locked ? 4 : dna ? 3 : 0)
+                    || locked && row.level != 1
                     || row.grade < 0 || row.grade > 4 || GradeFilters[row.grade + 1] != local.grade
                     || row.level < 1 || row.level > 1000 || !ValidStats(row.baseDamage, row.baseAttackRate, row.baseRange)
                     || row.manual != (row.statsSource == ShowroomUnitTuning.Manual))
                     throw new InvalidOperationException("유닛 ID·등급·능력치가 잘못되었습니다.");
                 if (row.manual) continue;
+                var source = growth?.For(row.player, row.alienId);
+                if (source == null || source.aliens.First(a => a.alienId == row.alienId).level != row.level) source = Catalog(row.level);
                 var expected = row.statsSource == ShowroomUnitTuning.Local ? local :
-                    row.statsSource == ShowroomUnitTuning.Server ? Catalog(row.level)?.aliens.FirstOrDefault(a => a.alienId == row.alienId) : null;
+                    row.statsSource == ShowroomUnitTuning.Server ? source?.aliens.FirstOrDefault(a => a.alienId == row.alienId) : null;
                 if (expected == null || expected.level != row.level || expected.damage != row.baseDamage
                     || expected.attackRate != row.baseAttackRate || expected.range != row.baseRange)
                     throw new InvalidOperationException($"ID {row.alienId} Lv.{row.level} 수치 불일치 · 해당 레벨을 다시 조회하세요.");
@@ -1011,7 +1043,7 @@ namespace MyDefense.Battle.Showroom
             {
                 var preset = new ShowroomBoardPreset { settings = _appliedSettings.Copy(), slots = CaptureBoard(),
                     balanceVersion = _canonical.Manifest.BalanceVersion, contentHash = _canonical.Manifest.ContentHash,
-                    serverDefaults = _sessionLevel != null, serverDigest = LevelDigest(_sessionLevel) };
+                    serverDefaults = _sessionLevel != null, serverDigest = _sessionGrowth?.Digest() ?? LevelDigest(_sessionLevel) };
                 foreach (var row in preset.slots) if (string.IsNullOrEmpty(row.dna)) row.dna = "NONE";
                 ValidateBoard(preset);
                 string name = "board-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
