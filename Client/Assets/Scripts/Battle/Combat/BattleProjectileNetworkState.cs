@@ -253,21 +253,29 @@ namespace MyDefense.Battle.Combat
                 : null;
         }
 
-        public Vector3 ResolvePresentationTargetPosition()
-            => TryResolvePresentationTargetPosition(out Vector3 position) ? position : _proxyPresentationPosition + Direction;
+        public Vector3 ResolvePresentationTargetPosition() => ResolvePresentationTarget(out _);
+
+        internal Vector3 ResolvePresentationTarget(out Transform target)
+            => TryResolvePresentationTarget(out Vector3 position, out target) ? position : _proxyPresentationPosition + Direction;
 
         public bool TryResolvePresentationTargetPosition(out Vector3 position)
+            => TryResolvePresentationTarget(out position, out _);
+
+        // Keep the local lane position and the artwork lookup on the same Fusion snapshot.
+        internal bool TryResolvePresentationTarget(out Vector3 position, out Transform target)
         {
+            target = null;
             position = default;
             if (Runner == null || !TargetNetworkId.IsValid
                 || !Runner.TryFindObject(TargetNetworkId, out NetworkObject targetObject)
                 || targetObject == null || !targetObject.IsValid)
                 return false;
 
+            target = targetObject.transform;
             BattleMonsterNetworkState monster = targetObject.GetComponent<BattleMonsterNetworkState>();
             position = monster != null && monster.TryGetPresentationPosition(out Vector3 presentationPosition)
                 ? presentationPosition
-                : targetObject.transform.position;
+                : target.position;
             return true;
         }
 

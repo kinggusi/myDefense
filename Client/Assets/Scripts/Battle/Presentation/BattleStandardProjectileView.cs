@@ -11,11 +11,14 @@ namespace MyDefense.Battle.Presentation
         private const float WorldWidth = .34f;
         private SpriteRenderer _dart;
         private BattleProjectileNetworkState _state;
+        private ulong _flight;
+        private float _startDistance;
 
         private void OnEnable()
         {
             _dart = GetComponent<SpriteRenderer>();
             _state = GetComponentInParent<BattleProjectileNetworkState>();
+            _flight = 0;
             _dart.forceRenderingOff = true;
         }
 
@@ -42,9 +45,25 @@ namespace MyDefense.Battle.Presentation
             }
 
             Vector3 heading = _state.Direction;
-            if (_state.TryResolvePresentationTargetPosition(out Vector3 target))
-                heading = target - position;
+            if (_state.TryResolvePresentationTarget(out Vector3 target, out Transform victim))
+            {
+                Vector3 contact = BattleMonsterArtView.ResolveHitPoint(victim, target);
+                position = ProjectDart(_state.RuntimeProjectileId, position, target, contact);
+                heading = contact - position;
+            }
             Draw(camera, position, heading);
+        }
+
+        // Match the painted projectile's terminal socket without moving its networked parent.
+        private Vector3 ProjectDart(ulong flight, Vector3 position, Vector3 target, Vector3 contact)
+        {
+            float distance = Vector3.Distance(position, target);
+            if (flight != _flight)
+            {
+                _flight = flight;
+                _startDistance = Mathf.Max(.001f, distance);
+            }
+            return position + (contact - target) * (1f - Mathf.Clamp01(distance / _startDistance));
         }
 
         private void Draw(Camera camera, Vector3 position, Vector3 heading)

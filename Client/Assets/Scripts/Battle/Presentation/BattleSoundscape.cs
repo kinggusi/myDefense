@@ -12,7 +12,10 @@ namespace MyDefense.Battle.Presentation
     {
         private const string Path = "Battle/Presentation/Audio/";
         private BattleWaveStateAuthority _authority;
-        private AudioSource _music;
+        private AudioSource _music, _boss, _sky;
+        private readonly AudioClip[] _beds = new AudioClip[3];
+        private string _map;
+        private float _bossMix;
         private AudioSource _effects;
         private AudioClip _kidnap, _merge, _mutation, _wave;
         private readonly AudioSource[] _shots = new AudioSource[3];
@@ -42,7 +45,7 @@ namespace MyDefense.Battle.Presentation
             _lastWave = -1;
             if (_authority == null)
             {
-                if (_music != null) _music.Stop();
+                StopScore();
                 if (_effects != null) _effects.Stop();
                 return;
             }
@@ -56,6 +59,8 @@ namespace MyDefense.Battle.Presentation
         private IEnumerator Start()
         {
             _music = MakeSource("Battle music", true, .28f);
+            _boss = MakeSource("Boss encounter", true, 0f);
+            _sky = MakeSource("Planet atmosphere", true, .048f);
             _effects = MakeSource("Battle effects", false, .70f);
             for (int i = 0; i < _shots.Length; i++)
                 _shots[i] = MakeSource("Unit attack " + (i + 1), false, 0f);
@@ -64,7 +69,8 @@ namespace MyDefense.Battle.Presentation
                 arg => string.Equals(arg, "-battlePresentationTrace", StringComparison.OrdinalIgnoreCase));
 #endif
             OnApplicationFocus(Application.isFocused);
-            string[] names = { "BattleLoop", "Kidnap", "Merge", "Mutation", "Wave" };
+            string[] names = { "BattleLoop", "Kidnap", "Merge", "Mutation", "Wave",
+                "BossLoop", "SkyDrift", "SkyStatic", "SkyRumble" };
             int firstShot = names.Length;
             Array.Resize(ref names, firstShot + _shotClips.Length);
             for (int i = 0; i < _shotClips.Length; i++)
@@ -84,6 +90,8 @@ namespace MyDefense.Battle.Presentation
             _merge = requests[2].asset as AudioClip;
             _mutation = requests[3].asset as AudioClip;
             _wave = requests[4].asset as AudioClip;
+            _boss.clip = requests[5].asset as AudioClip;
+            for (int i = 0; i < _beds.Length; i++) _beds[i] = requests[6 + i].asset as AudioClip;
             _ready = true;
         }
 
@@ -104,7 +112,7 @@ namespace MyDefense.Battle.Presentation
             if (!_ready) return;
             if (_authority == null || !_authority.IsSpawnedForAccess || _authority.MatchState != MatchState.RUNNING)
             {
-                if (_music.isPlaying) _music.Stop();
+                StopScore();
                 if (_attackRunner != null) ResetShots();
                 _lastWave = -1;
                 return;
@@ -118,10 +126,41 @@ namespace MyDefense.Battle.Presentation
                 _attackSession = session;
                 _attackGate.Begin(_attackRunner.Tick.Raw);
             }
-            if (_music.clip != null && !_music.isPlaying) _music.Play();
+            UpdateScore(_authority.BossTimer.IsRunning, _authority.Executor?.RuntimeSession?.MapId);
             int wave = _authority.CurrentWave;
             if (_lastWave >= 0 && wave > _lastWave) Play(_wave);
             _lastWave = wave;
+        }
+
+        private void UpdateScore(bool boss, string map)
+        {
+            if (_map != map)
+            {
+                _map = map;
+                _sky.Stop();
+                var tone = BattlePlanetTone.Resolve(map);
+                _sky.clip = tone.Index == 0 ? null : _beds[tone.Bed];
+                _sky.pitch = tone.Pitch;
+            }
+            if (_sky.clip != null && !_sky.isPlaying) _sky.Play();
+            if (_music.clip != null && !_music.isPlaying) _music.Play();
+            // Keep the battle clock audible until the crossfade starts, including late joins.
+            bool engage = boss && _boss.clip != null;
+            if (engage && !_boss.isPlaying) _boss.Play();
+            _bossMix = Mathf.MoveTowards(_bossMix, engage ? 1f : 0f, Time.unscaledDeltaTime / .85f);
+            _music.volume = .28f * Mathf.Sqrt(1f - _bossMix);
+            _boss.volume = .28f * Mathf.Sqrt(_bossMix);
+            if (_bossMix <= 0f && _boss.isPlaying) _boss.Stop();
+        }
+
+        private void StopScore()
+        {
+            if (_music != null && _music.isPlaying) _music.Stop();
+            if (_boss != null && _boss.isPlaying) _boss.Stop();
+            if (_sky != null && _sky.isPlaying) _sky.Stop();
+            _bossMix = 0;
+            _map = null;
+            if (_sky != null && _sky.clip != null) _sky.clip = null;
         }
 
         private void OnCastAccepted(BattleProjectileSpawner spawner, string session, ulong projectile, long attacker,
@@ -182,7 +221,7 @@ namespace MyDefense.Battle.Presentation
                 if (voice != null) voice.Stop();
         }
 
-        private void OnDisable() => ResetShots();
+        private void OnDisable() { StopScore(); ResetShots(); }
 
         private void Play(AudioClip clip)
         {
@@ -201,6 +240,8 @@ namespace MyDefense.Battle.Presentation
         {
             // Two local Standalone peers should sound like one game on the same speakers.
             if (_music != null) _music.mute = !focused;
+            if (_boss != null) _boss.mute = !focused;
+            if (_sky != null) _sky.mute = !focused;
             if (_effects != null) _effects.mute = !focused;
             foreach (var shot in _shots)
                 if (shot != null) shot.mute = !focused;

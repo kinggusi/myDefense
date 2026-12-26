@@ -24,9 +24,9 @@ namespace MyDefense.Battle.Presentation
             float scale = Mathf.Clamp(Mathf.Min(safe.width / (landscape ? 800f : 390f),
                 safe.height / (landscape ? 480f : 700f)), .72f, 4f);
             float gap = 6 * scale;
-            float headerHeight = (landscape ? 78 : 114) * scale;
-            // 73 px for the console, 8 px of clearance, 29 px for the wallet at 390 px wide.
-            float footerHeight = 110 * scale;
+            float headerHeight = (landscape ? 78 : 92) * scale;
+            // 67 px for the console, 8 px of clearance, 29 px for the wallet at 390 px wide.
+            float footerHeight = 104 * scale;
             Rect header = new(safe.x + gap, safe.yMax - gap - headerHeight, safe.width - gap * 2, headerHeight);
             // Use spare portrait height for thumb clearance. Count the OS inset only once.
             float inset = landscape ? 0f : Mathf.Clamp((height - 1.8f * width) * .28f, 0f, 40f * scale);
@@ -36,10 +36,10 @@ namespace MyDefense.Battle.Presentation
             Rect world = Rect.MinMaxRect(safe.x, selection.yMax + gap, safe.xMax, header.yMin - gap);
             float drawerWidth = Mathf.Min(430 * scale, safe.width - gap * 2);
             Rect drawer = new(safe.xMax - drawerWidth - gap, footer.yMax + gap, drawerWidth,
-                Mathf.Min(268 * scale, world.height - gap));
-            Rect modal = new(safe.center.x - Mathf.Min(760 * scale, safe.width - 24 * scale) / 2,
-                safe.center.y - Mathf.Min(475 * scale, safe.height - 24 * scale) / 2,
-                Mathf.Min(760 * scale, safe.width - 24 * scale), Mathf.Min(475 * scale, safe.height - 24 * scale));
+                Mathf.Min(211 * scale, world.height - gap));
+            Rect modal = new(safe.center.x - Mathf.Min(438 * scale, safe.width - 24 * scale) / 2,
+                safe.center.y - Mathf.Min(428 * scale, safe.height - 24 * scale) / 2,
+                Mathf.Min(438 * scale, safe.width - 24 * scale), Mathf.Min(428 * scale, safe.height - 24 * scale));
             return new(safe, header, footer, world, drawer, modal, selection, landscape, scale);
         }
 

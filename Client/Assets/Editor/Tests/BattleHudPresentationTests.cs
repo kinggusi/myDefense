@@ -58,6 +58,118 @@ namespace MyDefenseGame.Editor.Tests
         { foreach(GameObject root in _scene.GetRootGameObjects())if(root.name=="BattleHudCanvas")return root.transform; return null; }
 
         [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void InspectingASealedUnitCannotSpendAndClosesWhenItsSlotIsCleared(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var state = new BattleHudPresentation.DisplayState
+            {
+                SelectionAlienId = 35, SelectionDetail = "베노크 · 신화", SelectionDna = "독성 DNA",
+                Foundation = "공격력 100   공속 1   사거리 3.5", SelectionLocked = true, Skill = "기본 공격",
+                MutationAlienId = 29, MutationDetail = "디아드", MutationLocked = false
+            };
+            hud.Render(state);
+            var canvas = CanvasRoot();
+            var inspect = canvas.Find("InspectSelection").GetComponent<Button>();
+            Assert.That(inspect.gameObject.activeSelf, Is.True);
+            inspect.onClick.Invoke();
+            var drawer = canvas.Find("UnitUpgradeDrawer");
+            Assert.That(drawer.Find("ActiveDna").GetComponent<Text>().text, Does.Contain("봉인").And.Contain("효과 미적용"));
+            Assert.That(drawer.Find("BaseStats").GetComponent<Text>().text, Does.Contain("기본 수치"));
+            Assert.That(drawer.Find("UnitName").GetComponent<Text>().text, Does.Contain("베노크"));
+            Assert.That(drawer.Find("UnitPortrait").GetComponent<Image>().sprite, Is.Not.Null);
+            foreach (string action in new[]{"MutationAction","NormalResonance","MythicResonance"})
+                Assert.That(drawer.Find(action).gameObject.activeSelf, Is.False);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            Assert.That(drawer.gameObject.activeSelf, Is.False);
+            Assert.That(inspect.gameObject.activeSelf, Is.False);
+        }
+
+        [Test]
+        public void ChangingMutationTargetOrUpgradePriceInvalidatesTheDisplayedPurchase()
+        {
+            BattleHudPresentation.DisplayState State() => new()
+            {
+                SessionId = "test", MutationAlienId = 29, MutationType = "NONE", CanMutate = true,
+                MutationSlot = 3, MutationPrice = 300, CanNormalResonance = true, NormalPrice = 400,
+                CanMythicResonance = true, MythicPrice = 800
+            };
+            var shown = State();
+            var current = State();
+            Assert.True(current.MatchesMutation(shown));
+            current.MutationSlot++;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.MutationPrice++;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.MutationLocked = true;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.NormalLevel++;
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.NORMAL));
+            Assert.True(current.MatchesUpgrade(shown,CanonicalResonanceTrack.MYTHIC));
+            current.MythicPrice++;
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.MYTHIC));
+            current = State(); current.SessionId = "another";
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.NORMAL));
+            Assert.False(current.MatchesMutation(shown));
+        }
+
+        [TestCase("MutationAction")]
+        [TestCase("NormalResonance")]
+        [TestCase("MythicResonance")]
+        public void ASecondTouchCannotRetargetAHeldDrawerPurchase(string key)
+        {
+            BattleHudPresentation.DisplayState Offer(int revision) => new()
+            {
+                SessionId = "active", MutationAlienId = 29, MutationSlot = 3 + revision,
+                CanMutate = true, MutationPrice = 300, CanNormalResonance = true,
+                NormalPrice = 400 + revision, CanMythicResonance = true, MythicLevel = revision
+            };
+            var hud = CreateHud();
+            hud.Render(Offer(0));
+            Invoke(hud, "ToggleDrawer", key == "MutationAction");
+            var button = CanvasRoot().Find("UnitUpgradeDrawer/" + key).GetComponent<Button>();
+            int clicks = 0;
+            button.onClick.AddListener(() => clicks++);
+            var touch = new PointerEventData(_testEvents) { pointerId = 3 };
+            void Release()
+            {
+                button.OnPointerUp(touch);
+                button.OnPointerClick(touch);
+            }
+            button.OnPointerDown(touch);
+            hud.Render(Offer(1));
+            hud.Render(Offer(0)); // Switching back must not revive a cancelled press.
+            Release();
+            Assert.That(clicks, Is.Zero);
+            button.OnPointerDown(touch);
+            hud.Render(Offer(0));
+            Release();
+            Assert.That(clicks, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void WaveSignalsAreNonBlockingAndSkipRecoveredWaves()
+        {
+            var hud = CreateHud();
+            var state = new BattleHudPresentation.DisplayState { SessionId="first", Wave=1, Match=MatchState.RUNNING };
+            hud.Render(state);
+            var signal = CanvasRoot().Find("WaveSignal");
+            var label = signal.Find("Message").GetComponent<Text>();
+            Assert.True(signal.gameObject.activeSelf);
+            Assert.False(signal.GetComponent<CanvasGroup>().blocksRaycasts);
+            Assert.That(label.text, Does.Contain("전투 시작"));
+            state.SessionId="rejoin"; state.Wave=19;
+            hud.Render(state);
+            Assert.False(signal.gameObject.activeSelf);
+            state.BossActive=true; state.Wave=20; hud.Render(state);
+            Assert.That(label.text,Does.Contain("보스"));
+            state.Match=MatchState.CLEARED; hud.Render(state);
+            Assert.That(label.text,Does.Contain("클리어"));
+        }
+
+        [TestCase(320,640)]
         [TestCase(360,740)]
         [TestCase(390,844)]
         [TestCase(844,390)]
@@ -67,7 +179,7 @@ namespace MyDefenseGame.Editor.Tests
             hud.ApplyLayoutForScreen(width, height, new Rect(0, 0, width, height), null);
             var state = new BattleHudPresentation.DisplayState
             {
-                SelectionDetail = "캐논 · 레전더리", SelectionDna = "비만 DNA",
+                SelectionAlienId = 1, SelectionDetail = "버블리 · 레전더리", SelectionDna = "비만 DNA",
                 SelectionSpec = new CanonicalMutationSpec("OBESE",true,true,true,1,1,1,.83f,1.12f,1),
                 SelectionAction = BattleBoardInteractionPresentation.MergeHint(3, 1, 2)
             };
@@ -96,6 +208,23 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(arrow.enabled, Is.True);
             Assert.That(arrow.texture.name, Is.EqualTo("HudMerge"));
             Assert.That(arrow.rectTransform.anchoredPosition.x, Is.GreaterThan(detail.anchoredPosition.x + detail.rect.width));
+            var portrait = card.Find("PortraitWell/Portrait").GetComponent<Image>();
+            var original = portrait.sprite;
+            Assert.NotNull(original);
+            Assert.True(portrait.preserveAspect);
+            hud.Render(state);
+            Assert.AreSame(original, portrait.sprite);
+            state.SelectionAlienId = 31;
+            hud.Render(state);
+            Assert.That(portrait.sprite.texture.name, Is.EqualTo("AugmentPortraits"));
+            Rect formation = portrait.sprite.rect;
+            state.SelectionAlienId = 32;
+            hud.Render(state);
+            Assert.AreNotEqual(formation, portrait.sprite.rect);
+            state.SelectionAlienId = 0;
+            hud.Render(state);
+            Assert.IsNull(portrait.sprite);
+            Assert.False(portrait.transform.parent.gameObject.activeSelf);
             var notice = new BattleHudPresentation.DisplayState { SelectionAction = "신화 정보 수신 중" };
             hud.Render(notice);
             Assert.That(arrow.enabled, Is.False);
@@ -240,7 +369,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(Read("Hint").text, Does.Contain("1번"));
             Assert.That(Read("Countdown").text, Is.EqualTo("7초"));
             Assert.That(modal.Find("CountdownTrack").GetComponent<BattleHudMeter>().Fraction, Is.EqualTo(.7f));
-            Assert.That(Read("Choice0/Name").text, Is.EqualTo("봄비"));
+            Assert.That(Read("Choice0/Name").text, Is.EqualTo("마그몬"));
             Assert.That(Read("Choice0/Order").text, Does.Contain("변이 미해금"));
             Assert.True(modal.Find("Choice0").GetComponent<Button>().interactable);
             Assert.That(Read("Choice1/Concept").text, Is.EqualTo("군단 조종"));
@@ -260,7 +389,7 @@ namespace MyDefenseGame.Editor.Tests
             card.OnPointerUp(touch);
             Assert.That(card.AcceptRelease, Is.False);
             Assert.That(original == null, Is.True, "The current reveal owns the sprite, not its atlas");
-            Assert.That(Read("Choice0/Name").text, Is.EqualTo("프로스"));
+            Assert.That(Read("Choice0/Name").text, Is.EqualTo("오키드"));
             Assert.That(Read("Choice0/Order").text, Does.Contain("변이 가능"));
             Assert.That(Read("Choice2/Order").text, Does.Contain("변이 미해금"));
             Assert.That(Read("Choice2/Name").text, Is.EqualTo("미스틱 46"));
@@ -343,7 +472,15 @@ namespace MyDefenseGame.Editor.Tests
             }
 
             var state = Reveal(38,39,29);
+            state.ChoiceMutationLocked[1] = true;
             hud.Render(state);
+            Check("Choice1", true);
+            var order = modal.Find("Choice1/Order").GetComponent<Text>();
+            Assert.That(order.text, Does.Contain("변이 미해금"));
+            foreach (char c in "변이미해금") Assert.True(order.font.HasCharacter(c), c.ToString());
+            state.ChoiceMutationLocked[1] = false;
+            hud.Render(state);
+            Assert.That(order.text, Does.Contain("변이 가능"));
             var detail = modal.Find("Reroll/Label").GetComponent<Text>();
             Assert.That(detail.text,Does.Contain("무료"));
             for (int i=0;i<3;i++) Check("Choice"+i,true);
@@ -557,6 +694,47 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(CanvasRoot().Find("MissionHeader/LocalPlayer/Identity").GetComponent<Text>().text,Does.Contain("참가자 확인 중"));
         }
 
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void PilotProfilesFollowAccountsAndLeaveRoomForTheTwoTextRows(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width, height, new Rect(0,0,width,height), null);
+            var view = new BattleHudPresentation.DisplayState { Wave = 9 };
+            var a = BattleHudPresentation.PlayerDisplay.FromReplicatedCount("dev-host", 13, PlayerBattleState.ACTIVE, 80, 90);
+            var b = BattleHudPresentation.PlayerDisplay.FromReplicatedCount("dev-client", 42, PlayerBattleState.ACTIVE, 80, 90);
+            BattleHudPresentation.AssignPlayerDisplays(view, 1, false, 100, a, b);
+            hud.Render(view);
+            var header = CanvasRoot().Find("MissionHeader");
+            var left = header.Find("LocalProfile").GetComponent<RawImage>();
+            var right = header.Find("OtherProfile").GetComponent<RawImage>();
+            Assert.IsTrue(left.enabled && right.enabled);
+            Assert.That(left.texture.name, Is.EqualTo("PilotProfiles"));
+            Assert.That(right.texture, Is.SameAs(left.texture));
+            Rect host = left.uvRect, client = right.uvRect;
+            Assert.IsFalse(host.Overlaps(client));
+            var wave = header.Find("Wave").GetComponent<Text>();
+            Assert.AreEqual("WAVE 09",wave.text);
+            foreach (char c in "WAVE0123456789") Assert.True(wave.font.HasCharacter(c), c.ToString());
+            foreach (string row in new[] {"Identity","Count","MonsterMeter"})
+            {
+                float l = RelativeBox(header, (RectTransform)header.Find("LocalPlayer/"+row)).xMin;
+                float r = RelativeBox(header, (RectTransform)header.Find("OtherPlayer/"+row)).xMax;
+                Assert.Greater(l - RelativeBox(header, left.rectTransform).xMax, 5f);
+                Assert.Greater(RelativeBox(header, right.rectTransform).xMin - r, 5f);
+            }
+            BattleHudPresentation.AssignPlayerDisplays(view, 2, false, 100, a, b);
+            hud.Render(view);
+            Assert.AreEqual(host, right.uvRect);
+            Assert.AreEqual(client, left.uvRect);
+            BattleHudPresentation.AssignPlayerDisplays(view, 1, true, 100, a, b);
+            hud.Render(view);
+            Assert.IsFalse(right.enabled);
+            hud.Render(null);
+            Assert.IsFalse(left.enabled || right.enabled);
+        }
+
         [Test]
         public void BridgeMetersFollowPlayerSlotLimitAndSoloState()
         {
@@ -573,7 +751,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(right.Fraction, Is.EqualTo(.74f).Within(.001f));
             Assert.That(left.color, Is.EqualTo(b.CountColor));
             Assert.That(header.Find("MissionChip").GetComponent<RawImage>().texture.name, Is.EqualTo("HudCommandBridge"));
-            Assert.That(header.Find("Wave").GetComponent<Text>().text, Is.EqualTo("웨이브 79"));
+            Assert.That(header.Find("Wave").GetComponent<Text>().text, Is.EqualTo("WAVE 79"));
             foreach (var graphic in header.GetComponentsInChildren<Graphic>()) Assert.That(graphic.raycastTarget, Is.False);
             display.Map = "DAILY_MUTATION_LAB";
             BattleHudPresentation.AssignPlayerDisplays(display, 1, true, 50, a, b);
@@ -897,7 +1075,7 @@ namespace MyDefenseGame.Editor.Tests
             hud.Render(state);
             Assert.That(action.interactable,Is.True);
             Assert.That(ready.color.a,Is.EqualTo(1));
-            Assert.That(price.color.r,Is.LessThan(price.color.b));
+            Assert.That((Color32)price.color, Is.EqualTo(new Color32(255,221,133,255)), "Gold text on the dark teal Kidnap face");
             state.SetKidnapAvailability(true,true,true,true);
             hud.Render(state);
             Assert.That(action.interactable,Is.False);

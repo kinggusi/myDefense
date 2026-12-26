@@ -30,6 +30,7 @@ HUD_COPY = """미스틱 증강 한 명을 고르세요. 시간 종료 시 1번 �
 신화 해금 정보 미수신 합성 보류 신화 합성에 해금 3종 필요 현재
 플레임 트윈블레이드 골렘 캐논 사이오닉 크레센트 가디언 알케미 크리스탈 섀도우 피닉스 트리톤 오키드 솔라 마그몬 에코 크로니 유포 루나 젤리 허니 버블리 스파키 리프리 락키 플레리 실리 윈디
 무료 선택 증강 남은 시간 종료 시 첫 번째 카드로 자동 선택됩니다 보유 골드 선택 완료 대기 중 미스틱 중 하나를 선택해주세요 다시 뽑기"""
+HUD_COPY += ' WAVE 전투 강화 달잠 비단 봉합 일광 집속 염동 충돌 관통 포탄 인젝터 잠김 미해금'
 # Append only, so that older glyphs retain their original indexes.
 CHARS = ''.join(dict.fromkeys(CHARS + ''.join(HUD_COPY.split()).replace(',', '')))
 assert CHARS[0] == '\uC679' and CHARS[0] != '\uC65D'
@@ -108,7 +109,7 @@ target = HERE / 'WakjeoDisplay.ttf'
 fb.save(target)
 with TTFont(target) as font:
     assert set(font.getBestCmap()) == set(map(ord,CHARS+' ,'))
-    for label in ('왹져 납치','웨이브 79','생체변이','강화','해왕성','1,000',
+    for label in ('왹져 납치','WAVE 79','전투 강화','생체변이','강화','해왕성','1,000',
                   '미스틱 증강','한 명을 고르세요. 시간 종료 시 1번 자동 선택',
                   '브레인코어', '후보 리롤   ·   1,000 G   ·   3회 남음'):
         print(label, sum(metrics[cmap[ord(c)]][0] for c in label)/1000, 'em')

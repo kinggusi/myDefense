@@ -16,6 +16,8 @@ Shader "MyDefense/Battle/Unit Relief"
             sampler2D _MainTex;
             float _PresentationDim;
             float _BoardRelief;
+            float4 _RankLight;
+            float _BreathOffset;
             sampler2D _PreviousTex;
             sampler2D _GraftTex;
             float4 _DnaForm, _GraftLeft, _GraftRight;
@@ -41,6 +43,9 @@ Shader "MyDefense/Battle/Unit Relief"
                     growth.x *= 1 - .95 * smoothstep(.04, .545, abs(input.position.x));
                     growth.y *= .34;
                     input.position.z *= 1 + _DnaForm.y * 1.6;
+                    float shoulders = smoothstep(.19,.43,input.pose.y) * (1-smoothstep(.5,.76,input.pose.y));
+                    input.normal.x += shoulders * input.position.x * .68;
+                    input.position.z -= shoulders * .035;
                 }
                 input.position.xy *= 1 + growth;
                 if (_DnaBelly > 0)
@@ -50,7 +55,7 @@ Shader "MyDefense/Battle/Unit Relief"
                     float y = input.position.y;
                     float x = abs(input.position.x);
                     float roundness = smoothstep(.01, .23, y) * (1 - smoothstep(.32, .76, y));
-                    float fullness = _DnaBelly * roundness;
+                    float fullness = _DnaBelly * roundness * (1 + .076 * sin(_Time.y * 2.6 + _BreathOffset));
                     // Leave feet planted and limit reach at outstretched arms and wings.
                     input.position.x *= 1 + fullness * (1 - .72 * smoothstep(.20, .48, x));
                     input.position.z -= fullness * .055 * (1 - smoothstep(.04, .4, x));
@@ -112,8 +117,18 @@ Shader "MyDefense/Battle/Unit Relief"
                         float ends = smoothstep(.13,.42,abs(input.pose.x-.5));
                         paint.rgb = lerp(paint.rgb, accent * max(paint.r, max(paint.g, paint.b)), ends * .48);
                     }
-                    paint = AddPart(paint, input.pose, _GraftLeft);
-                    paint = AddPart(paint, input.pose, _GraftRight);
+                    // Animate grafts in their own space. Sealed DNA clears both part channels.
+                    float2 p = input.pose;
+                    float clock = _Time.y + _BreathOffset;
+                    if (_DnaForm.z == 2) p.y += .048 * sin(clock * 8) * abs(p.x - .5) * 2;
+                    if (_DnaForm.z == 3) p.y -= .029 * sin(clock * 3 + p.x * 6);
+                    if (_DnaForm.z == 4) p.y += .020 * sin(clock * 2 + p.x * 5);
+                    paint = AddPart(paint, p, _GraftLeft);
+                    paint = AddPart(paint, p, _GraftRight);
+                    float glint = smoothstep(.21,.39,abs(p.x-.5)) * saturate(paint.a);
+                    if (_DnaForm.z == 1) paint.r += glint * (.13 + .10 * sin(clock * 6));
+                    if (_DnaForm.z == 5) paint.rgb += float3(.14,.24,.32) * glint *
+                        saturate(1 - abs(frac(clock * .36 - p.y * .5 - p.x * .2) - .5) * 19);
                 }
                 float coverage = saturate((paint.a - .43) / max(fwidth(paint.a), .33) + .5);
                 clip(coverage - .045);
@@ -132,6 +147,11 @@ Shader "MyDefense/Battle/Unit Relief"
                     // Ambient occlusion on downward-facing planes below the face and pauldrons.
                     surface *= 1 - .20 * smoothstep(.58, .9, -viewN.y);
                     surface += float3(.047,.097,.14) * rim * (.28 + .72 * paint.a);
+                    float facets = smoothstep(.17,.40,abs(input.pose.x-.5)) + smoothstep(.73,.92,input.pose.y);
+                    float sheen = saturate(1 - abs(frac(_Time.y * .245 + _BreathOffset
+                        - input.pose.x * .21 - input.pose.y * .3) - .5) * 16);
+                    float finish = (.07 * rim + .14 * sheen * saturate(facets)) * _RankLight.w;
+                    surface += _RankLight.rgb * finish * saturate(dot(paint.rgb, float3(1,1,1)) * 2);
                     paint.rgb = surface + float3(.095,.09,.075) * smoothstep(.87,.995,key) * height;
                 }
                 else

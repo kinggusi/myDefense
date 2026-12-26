@@ -20,6 +20,7 @@ namespace MyDefense.Battle.Presentation
         public sealed class DisplayState
         {
             public string Map = "", Status = "연결 대기", LocalIdentity = "참가자 확인 중", OtherIdentity = "참가자 확인 중";
+            public int LocalProfile = -1, OtherProfile = -1;
             public string LocalCount = "—", OtherCount = "—", MutationDetail = "신화 유닛이 없습니다", MutationAction = "생체변이";
             public string NormalResonance = "일반 강화", MythicResonance = "신화 강화", Reroll = "후보 리롤";
             public string ChoiceHint = "시간 종료 시 1번 후보 자동 선택";
@@ -31,6 +32,25 @@ namespace MyDefense.Battle.Presentation
             public int ChoiceSeconds, ChoiceDuration, ChoiceSlot;
             public int RerollPrice { get; private set; }
             public string RerollDetail { get; private set; } = "";
+            public long SelectionAlienId, MutationAlienId;
+            public string Foundation = "", Skill = "", MutationEffect = "", NormalPreview = "", MythicPreview = "";
+            public bool MutationLocked, SelectionLocked, BossActive;
+            public int MutationSlot = -1, MutationPrice, MutationRolls;
+            public string MutationType;
+            public int NormalLevel, MythicLevel, NormalPrice, MythicPrice;
+
+            public bool MatchesMutation(DisplayState shown) => shown != null && SessionId == shown.SessionId
+                && CanMutate && shown.CanMutate && !MutationLocked && !shown.MutationLocked
+                && MutationSlot >= 0 && MutationSlot == shown.MutationSlot && MutationAlienId == shown.MutationAlienId
+                && MutationPrice == shown.MutationPrice && MutationType == shown.MutationType && MutationRolls == shown.MutationRolls;
+
+            public bool MatchesUpgrade(DisplayState shown, CanonicalResonanceTrack track) =>
+                shown != null && SessionId == shown.SessionId && (track == CanonicalResonanceTrack.NORMAL
+                ? CanNormalResonance && shown.CanNormalResonance && NormalLevel == shown.NormalLevel && NormalPrice == shown.NormalPrice
+                : track == CanonicalResonanceTrack.MYTHIC && CanMythicResonance && shown.CanMythicResonance
+                    && MythicLevel == shown.MythicLevel && MythicPrice == shown.MythicPrice);
+            public MatchState Match;
+            public string SessionId;
             public readonly long[] ChoiceIds = new long[3];
             public readonly bool[] ChoiceMutationLocked = new bool[3];
             public string ChoiceMutationHint(int i) => ChoiceIds[i] <= 0 ? ""
@@ -104,9 +124,21 @@ namespace MyDefense.Battle.Presentation
             }
         }
 
+        // The battle roster currently supplies account IDs, not a selected portrait.
+        // Use the same fallback on both peers even when their HUDs have opposite orders.
+        private static int DefaultProfile(string identity)
+        {
+            if (string.IsNullOrWhiteSpace(identity)) return -1;
+            uint key = 0;
+            foreach (char ch in identity) key = unchecked(key * 31 + ch);
+            return (int)((key & 1) | ((key >> 2) & 2));
+        }
+
         public static void AssignPlayerDisplays(DisplayState display,int localSlot,bool solo,int limit,PlayerDisplay player1,PlayerDisplay player2)
         {
             PlayerDisplay local=localSlot==2?player2:player1, other=localSlot==2?player1:player2;
+            display.LocalProfile = DefaultProfile(local.Identity);
+            display.OtherProfile = solo ? -1 : DefaultProfile(other.Identity);
             display.LocalIdentity=string.IsNullOrWhiteSpace(local.Identity)?"참가자 확인 중":local.Identity;
             display.LocalCount=local.CountText(limit); display.LocalCountColor=local.CountColor;
             display.LocalAlive=local.Count; display.OtherAlive=solo?0:other.Count; display.MonsterLimit=limit;
@@ -126,15 +158,35 @@ namespace MyDefense.Battle.Presentation
         private FusionBattleUiController _controller;
         private RectTransform _root, _header, _footer, _worldFrame, _drawer, _modal, _shade;
         private RectTransform _localCard, _otherCard, _wallet;
-        private RawImage _bridge, _mergeIcon;
+        private RawImage _bridge, _mergeIcon, _localProfile, _otherProfile;
         private BattleHudMeter _localMeter, _otherMeter;
         private Font _displayFont;
         private CanonicalMutationSpec _selectionSpec;
+        private RectTransform _drawerClose;
+        private Text _drawerTitle, _mutationEffect, _normalPreview, _mythicPreview;
+        private Text _detailName, _detailBase, _detailSkill, _detailDna, _detailHint;
+        private RectTransform _inspectHit;
+        private Image _drawerPortrait;
+        private Sprite _mutationSprite;
+        private long _mutationPortraitId;
+        private bool _inspecting;
+        private RectTransform _signal;
+        private Text _signalText;
+        private CanvasGroup _signalFade;
+        private float _signalStart = -100f;
+        private int _lastWave;
+        private bool _lastBoss;
+        private string _lastSession;
+        private MatchState _lastMatch;
         private Text _map, _wave, _status, _localIdentity, _otherIdentity, _localCount, _otherCount, _gold, _mutationDetail;
-        private RectTransform _selectionCard;
+        private RectTransform _selectionCard, _portraitWell;
+        private Image _selectionPortrait;
+        private long _portraitId;
+        private Sprite _portraitSprite;
         private Text _selectionDetail, _selectionDna, _selectionAction, _selectionEffects;
         private BattlePresentationQuality _quality;
-        private Button _kidnap, _mutation, _normal, _mythic, _reroll, _previous, _next;
+        private Button _kidnap, _reroll, _previous, _next;
+        private BattleDrawerButton _mutation, _normal, _mythic;
         private readonly AugmentCard[] _choices = new AugmentCard[3];
         private Text _choiceTitle, _choiceHint, _timer, _rerollTitle, _rerollLabel, _choiceGold;
         private BattleHudMeter _timeBar;
@@ -163,6 +215,8 @@ namespace MyDefense.Battle.Presentation
         public bool IsVisible => _visible;
         public bool IsModalOpen => _modalOpen;
         internal DisplayState VisibleAugment => _visible && _modalOpen ? _state : null;
+        internal DisplayState VisibleDrawer(bool mutation) =>
+            _visible && _drawerOpen && !_inspecting && !_modalOpen && _mutationTabSelected == mutation ? _state : null;
         public BattleHudLayout Layout => _layout;
         public static bool HasActiveHud => Active.Exists(hud => hud != null && hud._visible);
         public static bool HasActiveModal => Active.Exists(hud => hud != null && hud._visible && hud._modalOpen);
@@ -179,6 +233,8 @@ namespace MyDefense.Battle.Presentation
         private void OnDestroy()
         {
             Hide();
+            Release(_portraitSprite);
+            Release(_mutationSprite);
             foreach (var card in _choices)
                 if (card?.Portrait != null) Release(card.Portrait.sprite);
             Release(_root == null ? null : _root.gameObject);
@@ -205,6 +261,8 @@ namespace MyDefense.Battle.Presentation
         {
             _quality?.EndScope();
             _visible = false; Active.Remove(this);
+            _inspecting = _drawerOpen = false;
+            _signalStart = -100f;
             if (_root != null) _root.gameObject.SetActive(false);
             if(_ownedEventSystem!=null)_ownedEventSystem.SetActive(false);
             foreach (var entry in _legacyGraphics) if (entry.graphic != null) entry.graphic.enabled = entry.enabled;
@@ -225,6 +283,7 @@ namespace MyDefense.Battle.Presentation
         {
             if (!_visible) return;
             ApplyLayoutForScreen(Screen.width, Screen.height, Screen.safeArea, SceneCamera());
+            AnimateSignal();
             if (_showReady && _readyBlend < 1f)
             {
                 _readyBlend = Mathf.MoveTowards(_readyBlend, 1f, Time.unscaledDeltaTime / ReadySeconds);
@@ -289,7 +348,9 @@ namespace MyDefense.Battle.Presentation
                 SceneManager.MoveGameObjectToScene(_ownedEventSystem, gameObject.scene);
             }
             _header = Container(_root, "MissionHeader");
-            _bridge = ConsoleArt(_header, "MissionChip", "HudCommandBridge");
+            _bridge = ConsoleArt(_header, "MissionChip", "Orbit/HudCommandBridge");
+            _localProfile = ConsoleArt(_header, "LocalProfile", "Orbit/PilotProfiles");
+            _otherProfile = ConsoleArt(_header, "OtherProfile", "Orbit/PilotProfiles");
             _map = Label(_header, "Planet", 13, new Color32(136,250,255,255), TextAnchor.MiddleCenter);
             _wave = Label(_header, "Wave", 18, Color.white, TextAnchor.MiddleCenter);
             _wave.font = _displayFont != null ? _displayFont : _font;
@@ -304,8 +365,16 @@ namespace MyDefense.Battle.Presentation
             _localCount.supportRichText = _otherCount.supportRichText = true;
             _localMeter = Meter(_localCard);
             _otherMeter = Meter(_otherCard);
+            _localMeter.FitInside = _otherMeter.FitInside = true;
+            _wave.color = _map.color = _status.color = new Color32(255, 244, 224, 255);
             _worldFrame = Container(_root, "TacticalFrame");
             _selectionCard = ConsoleArt(_worldFrame, "SelectedUnit", "HudDnaPanel").rectTransform;
+            _portraitWell = Panel(_selectionCard, "PortraitWell", false);
+            _portraitWell.GetComponent<BattleHudGraphic>().PortraitWell = true;
+            _selectionPortrait = Container(_portraitWell, "Portrait").gameObject.AddComponent<Image>();
+            _selectionPortrait.raycastTarget = false;
+            _selectionPortrait.preserveAspect = true;
+            _portraitWell.gameObject.SetActive(false);
             _selectionDetail = Label(_selectionCard, "SelectedUnitDetail", 15, Color.white);
             _selectionDna = Label(_selectionCard, "SelectedDna", 14, new Color32(224,186,255,255));
             _selectionEffects = Label(_selectionCard, "SelectedEffects", 13, new Color32(210,230,252,255));
@@ -313,10 +382,51 @@ namespace MyDefense.Battle.Presentation
             _selectionAction = Label(_selectionCard, "SelectionAction", 14, new Color32(255, 222, 144, 255), TextAnchor.MiddleRight);
             _mergeIcon = ConsoleArt(_selectionCard, "MergeIcon", "HudMerge");
             _mergeIcon.enabled = false;
+            // A separate hit target leaves the non-interactive selection and drag artwork intact.
+            _inspectHit = Container(_root, "InspectSelection");
+            var inspectImage = _inspectHit.gameObject.AddComponent<Image>();
+            inspectImage.color = Color.clear;
+            var inspect = _inspectHit.gameObject.AddComponent<Button>();
+            inspect.targetGraphic = inspectImage;
+            inspect.onClick.AddListener(() =>
+            {
+                if (_state.SelectionAlienId <= 0 || _state.ChoiceActive || _state.IsSpectating) return;
+                _developmentDrawer = -1; _developmentInputRect = default;
+                _drawerOpen = _inspecting = true;
+                RefreshDrawer();
+            });
+            _detailHint = Label(_inspectHit, "More", 14, BattleHudGraphic.Cyan, TextAnchor.MiddleCenter);
+            _detailHint.text = "+";
+            _signal = Panel(_root, "WaveSignal", false);
+            _signalFade = _signal.gameObject.AddComponent<CanvasGroup>();
+            _signalFade.blocksRaycasts = false;
+            _signalText = Label(_signal, "Message", 18, BattleHudGraphic.Cyan, TextAnchor.MiddleCenter);
+            _signal.gameObject.SetActive(false);
             _quality=GetComponent<BattlePresentationQuality>();if(_quality==null)_quality=gameObject.AddComponent<BattlePresentationQuality>();
             BuildConsole();
             _drawer = Panel(_root, "UnitUpgradeDrawer");
-            _mutationDetail = Label(_drawer, "MutationDetail", 17, Color.white);
+            _drawer.GetComponent<BattleHudGraphic>().SetPanel("Drawer");
+            _drawerTitle = Label(_drawer, "Heading", 19, Color.white, TextAnchor.MiddleCenter);
+            _drawerTitle.font = _displayFont != null ? _displayFont : _font;
+            _drawerClose = Container(_drawer, "CloseDrawer");
+            var closeHit = _drawerClose.gameObject.AddComponent<Image>();
+            closeHit.color = Color.clear;
+            var close = _drawerClose.gameObject.AddComponent<Button>();
+            close.targetGraphic = closeHit;
+            close.onClick.AddListener(() => { _inspecting = _drawerOpen = false; RefreshDrawer(); });
+            _drawerPortrait = Container(_drawer, "UnitPortrait").gameObject.AddComponent<Image>();
+            _drawerPortrait.preserveAspect = true;
+            _drawerPortrait.raycastTarget = false;
+            _detailName = Label(_drawer, "UnitName", 17, Color.white);
+            _detailSkill = Label(_drawer, "Skill", 14, BattleHudGraphic.Cyan);
+            _detailBase = Label(_drawer, "BaseStats", 15, Color.white, TextAnchor.MiddleCenter);
+            _detailDna = Label(_drawer, "ActiveDna", 14, new Color32(228,191,255,255), TextAnchor.MiddleCenter);
+            _detailDna.supportRichText = true;
+            _mutationEffect = Label(_drawer, "DnaEffect", 13, BattleHudGraphic.Cyan);
+            _mutationEffect.supportRichText = true;
+            _normalPreview = Label(_drawer, "NormalPreview", 15, Color.white);
+            _mythicPreview = Label(_drawer, "MythicPreview", 15, new Color32(255,206,235,255));
+            _mutationDetail = Label(_drawer, "MutationDetail", 15, Color.white);
             _previous = MakeButton(_drawer, "PreviousMythic", () => _controller?.SelectMythic(-1)); Caption(_previous, "‹");
             _next = MakeButton(_drawer, "NextMythic", () => _controller?.SelectMythic(1)); Caption(_next, "›");
             _mutation = MakeButton(_drawer, "MutationAction", () => _controller?.OnClickMutation());
@@ -327,14 +437,29 @@ namespace MyDefense.Battle.Presentation
             Render(_state);
         }
 
+        private void BindSelectionPortrait(long id)
+        {
+            if (id == _portraitId) return;
+            _portraitId = id;
+            var previous = _portraitSprite;
+            _portraitSprite = id is >= 1 and <= 28 ? BattleRosterArt.CreatePreview(id)
+                : BattleRosterArt.CreateAugmentPortrait(id);
+            _selectionPortrait.sprite = _portraitSprite;
+            _portraitWell.gameObject.SetActive(_portraitSprite != null);
+            Release(previous);
+        }
+
         public void Render(DisplayState state)
         {
+            var previous = _state;
             _state = state ?? new DisplayState(); if (!_built) return;
+            if (!_state.MatchesMutation(previous)) _mutation.CancelPress();
+            if (!_state.MatchesUpgrade(previous, CanonicalResonanceTrack.NORMAL)) _normal.CancelPress();
+            if (!_state.MatchesUpgrade(previous, CanonicalResonanceTrack.MYTHIC)) _mythic.CancelPress();
             _map.text = MapCaption(_state.Map);
             // The display face only contains the approved fixed labels, never arbitrary names.
             _map.font = _map.text == "해왕성" && _displayFont != null ? _displayFont : _font;
-            _selectionCard.gameObject.SetActive(!_state.ChoiceActive && !_state.IsSpectating
-                && (!string.IsNullOrEmpty(_state.SelectionDetail) || !string.IsNullOrEmpty(_state.SelectionAction)));
+            BindSelectionPortrait(string.IsNullOrEmpty(_state.SelectionDetail) ? 0 : _state.SelectionAlienId);
             _selectionDetail.text = _state.SelectionDetail;
             _selectionDna.text = _state.SelectionDna;
             bool actionChanged = _selectionAction.text != _state.SelectionAction;
@@ -348,9 +473,16 @@ namespace MyDefense.Battle.Presentation
             if (_selectionSpec != _state.SelectionSpec)
             {
                 _selectionSpec = _state.SelectionSpec;
-                _selectionEffects.text = MutationHighlights(_selectionSpec);
+                _highlights = MutationHighlights(_selectionSpec);
             }
-            _wave.text = "웨이브 " + _state.Wave.ToString("00"); _status.text = _state.Status;
+            _selectionEffects.text = _state.SelectionLocked ? "봉인 · 효과 미적용" :
+                _selectionSpec != null ? _highlights : !string.IsNullOrEmpty(_state.Foundation) ? "유닛 정보 보기  +" : "";
+            _wave.text = "WAVE " + _state.Wave.ToString("00"); _status.text = _state.Status;
+            _wave.color = _state.BossActive ? new Color32(255,181,106,255) : new Color32(255,244,224,255);
+            _status.color = _state.BossActive ? new Color32(255,216,143,255) : new Color32(177,217,230,255);
+            UpdateSignal();
+            BindProfile(_localProfile, _state.LocalProfile);
+            BindProfile(_otherProfile, _state.OtherInactive ? -1 : _state.OtherProfile);
             _localIdentity.text = _state.LocalIdentity; _otherIdentity.text = _state.OtherIdentity;
             _localCount.text = _state.LocalCount; _otherCount.text = _state.OtherCount;
             _localCount.color=_state.LocalCountColor; _otherCount.color=_state.OtherCountColor;
@@ -359,11 +491,16 @@ namespace MyDefense.Battle.Presentation
             _otherIdentity.color=_state.OtherInactive?new Color(.42f,.52f,.59f):new Color(.79f,.85f,.88f);
             RenderConsole();
             _mutationDetail.text = _state.MutationDetail;
+            _mutationEffect.text = _state.MutationEffect;
+            _mutationEffect.color = _state.MutationLocked ? new Color32(255,191,138,255) : BattleHudGraphic.Cyan;
+            _normalPreview.text = _state.NormalPreview;
+            _mythicPreview.text = _state.MythicPreview;
             Caption(_mutation, _state.MutationAction); _mutation.interactable = _state.CanMutate;
             _previous.interactable = _next.interactable = _state.CanSelectMythic;
             Caption(_normal, _state.NormalResonance); _normal.interactable = _state.CanNormalResonance;
             Caption(_mythic, _state.MythicResonance); _mythic.interactable = _state.CanMythicResonance;
-            if (_state.IsSpectating) _drawerOpen = false;
+            if (_state.IsSpectating || (_inspecting && (_state.SelectionAlienId <= 0 || _state.ChoiceActive)))
+                _drawerOpen = _inspecting = false;
             RenderAugment();
             _mutationTab.interactable = _resonanceTab.interactable = !_state.IsSpectating && !_modalOpen;
             RefreshDrawer();
@@ -395,10 +532,53 @@ namespace MyDefense.Battle.Presentation
             };
         }
 
+        private string _highlights = "";
+        private void UpdateSignal()
+        {
+            bool session = _state.SessionId != _lastSession;
+            bool result = _state.Match is MatchState.CLEARED or MatchState.FAILED;
+            string message = null;
+            if (!session && result && _state.Match != _lastMatch)
+                message = _state.Match == MatchState.CLEARED ? "전투 클리어" : "전투 실패";
+            else if (_state.Match == MatchState.RUNNING && !_state.IsSpectating)
+            {
+                if (session && _state.Wave == 1) message = "WAVE  01   /   전투 시작";
+                else if (!session && _state.BossActive && !_lastBoss) message = "BOSS   /   보스 등장";
+                else if (!session && _state.Wave > _lastWave && (_lastWave > 0 || _state.Wave == 1))
+                    message = _state.Wave == 1 ? "WAVE  01   /   전투 시작" : $"WAVE  {_state.Wave:00}";
+            }
+            _lastWave = _state.Wave;
+            _lastMatch = _state.Match;
+            _lastBoss = _state.BossActive;
+            _lastSession = _state.SessionId;
+            if (_state.ChoiceActive || (session && message == null) || _state.IsSpectating && !result)
+            {
+                _signal.gameObject.SetActive(false);
+                return;
+            }
+            if (message == null) return;
+            _signalText.text = message;
+            _signalText.color = _state.Match == MatchState.FAILED || _state.BossActive
+                ? new Color32(255,169,107,255) : BattleHudGraphic.Cyan;
+            _signalStart = Time.unscaledTime;
+            _signal.gameObject.SetActive(true);
+            AnimateSignal();
+        }
+
+        private void AnimateSignal()
+        {
+            if (!_signal.gameObject.activeSelf) return;
+            float t = (Time.unscaledTime - _signalStart) / 1.18f;
+            if (t >= 1f) { _signal.gameObject.SetActive(false); return; }
+            _signalFade.alpha = Mathf.SmoothStep(0f, 1f, t * 9f) * Mathf.SmoothStep(1f, 0f, (t-.65f)/.35f);
+            _signal.localScale = Vector3.one * Mathf.SmoothStep(.92f, 1f, t*6f);
+        }
+
         private void ToggleDrawer(bool mutation)
         {
             _developmentDrawer=-1; _developmentInputRect=default;
-            _drawerOpen = !_drawerOpen || _mutationTabSelected != mutation; _mutationTabSelected = mutation; RefreshDrawer();
+            _drawerOpen = _inspecting || !_drawerOpen || _mutationTabSelected != mutation;
+            _inspecting = false; _mutationTabSelected = mutation; RefreshDrawer();
         }
 
         private static string MapCaption(string map) => map switch
@@ -413,11 +593,39 @@ namespace MyDefense.Battle.Presentation
         private void RefreshDrawer()
         {
             _drawer.gameObject.SetActive(_drawerOpen && !_modalOpen);
+            _selectionCard.gameObject.SetActive(!_drawerOpen && !_state.ChoiceActive && !_state.IsSpectating
+                && (!string.IsNullOrEmpty(_state.SelectionDetail) || !string.IsNullOrEmpty(_state.SelectionAction)));
+            _inspectHit.gameObject.SetActive(_selectionCard.gameObject.activeSelf && _state.SelectionAlienId > 0);
+            bool dna = !_inspecting && _mutationTabSelected, enhance = !_inspecting && !_mutationTabSelected;
+            _drawerTitle.font = _inspecting || _displayFont == null ? _font : _displayFont;
+            _drawerTitle.text = _inspecting ? "유닛 정보" : dna ? "생체변이" : "전투 강화";
+            _detailName.gameObject.SetActive(_inspecting);
+            _detailBase.gameObject.SetActive(_inspecting);
+            _detailSkill.gameObject.SetActive(_inspecting);
+            _detailDna.gameObject.SetActive(_inspecting);
+            if (_inspecting)
+            {
+                _detailName.text = _state.SelectionDetail;
+                _detailBase.text = string.IsNullOrEmpty(_state.Foundation) ? "기본 수치 확인 불가" : "기본 수치    " + _state.Foundation;
+                _detailSkill.text = _state.Skill;
+                _detailDna.text = _state.SelectionDna + (_state.SelectionLocked ? "    미해금 · 변이 봉인 · 효과 미적용" : "    " + _highlights);
+            }
+            if (_drawerOpen && dna && _mutationPortraitId != _state.MutationAlienId)
+            {
+                Release(_mutationSprite);
+                _mutationPortraitId = _state.MutationAlienId;
+                _mutationSprite = BattleRosterArt.CreateAugmentPortrait(_mutationPortraitId);
+            }
+            _drawerPortrait.sprite = _inspecting ? _portraitSprite : dna ? _mutationSprite : null;
+            _drawerPortrait.enabled = _drawerPortrait.sprite != null;
+            _normalPreview.gameObject.SetActive(enhance);
+            _mythicPreview.gameObject.SetActive(enhance);
+            _mutationEffect.gameObject.SetActive(dna);
             Color inactive = _state.IsSpectating ? new Color(.43f,.55f,.62f) : Color.white;
-            _mutationLabel.color = _drawer.gameObject.activeSelf && _mutationTabSelected ? BattleHudGraphic.Cyan : inactive;
-            _resonanceLabel.color = _drawer.gameObject.activeSelf && !_mutationTabSelected ? BattleHudGraphic.Cyan : inactive;
-            _mutationDetail.gameObject.SetActive(_mutationTabSelected); _previous.gameObject.SetActive(_mutationTabSelected); _next.gameObject.SetActive(_mutationTabSelected);
-            _mutation.gameObject.SetActive(_mutationTabSelected); _normal.gameObject.SetActive(!_mutationTabSelected); _mythic.gameObject.SetActive(!_mutationTabSelected);
+            _mutationLabel.color = _drawer.gameObject.activeSelf && dna ? BattleHudGraphic.Cyan : inactive;
+            _resonanceLabel.color = _drawer.gameObject.activeSelf && enhance ? BattleHudGraphic.Cyan : inactive;
+            _mutationDetail.gameObject.SetActive(dna); _previous.gameObject.SetActive(dna); _next.gameObject.SetActive(dna);
+            _mutation.gameObject.SetActive(dna); _normal.gameObject.SetActive(enhance); _mythic.gameObject.SetActive(enhance);
         }
 
         public void ApplyLayoutForScreen(int width, int height, Rect safeArea, Camera camera)
@@ -432,12 +640,27 @@ namespace MyDefense.Battle.Presentation
             float s = _layout.Scale;
             LayoutBridge();
             float dw = _layout.Drawer.width, dh = _layout.Drawer.height;
-            Local(_mutationDetail.rectTransform, 58*s, dh*.43f, dw-116*s, dh*.51f);
-            Local(_previous.transform as RectTransform, 10*s, dh*.55f, 40*s, 42*s);
-            Local(_next.transform as RectTransform, dw-50*s, dh*.55f, 40*s, 42*s);
-            Local(_mutation.transform as RectTransform, 14*s, 16*s, dw-28*s, 54*s);
-            Local(_normal.transform as RectTransform, 14*s, dh*.53f, dw-28*s, dh*.35f);
-            Local(_mythic.transform as RectTransform, 14*s, dh*.12f, dw-28*s, dh*.35f);
+            Local(_drawerTitle.rectTransform, dw*.37f, dh*.78f, dw*.26f, dh*.17f);
+            Local(_drawerClose, dw*.85f, dh*.74f, dw*.13f, dh*.26f);
+            Local(_drawerPortrait.rectTransform, dw*.196f, dh*.39f, dw*.158f, dh*.34f);
+            Local(_mutationDetail.rectTransform, dw*.369f, dh*.504f, dw*.435f, dh*.24f);
+            Local(_mutationEffect.rectTransform, dw*.369f, dh*.37f, dw*.44f, dh*.14f);
+            Local(_detailName.rectTransform, dw*.38f, dh*.56f, dw*.55f, dh*.16f);
+            Local(_detailSkill.rectTransform, dw*.38f, dh*.408f, dw*.55f, dh*.15f);
+            Local(_detailBase.rectTransform, dw*.068f, dh*.243f, dw*.864f, dh*.14f);
+            Local(_detailDna.rectTransform, dw*.068f, dh*.095f, dw*.864f, dh*.14f);
+            float sw = Mathf.Min(240*s, _layout.World.width*.76f);
+            Local(_signal, _layout.World.center.x-sw*.5f, _layout.World.center.y-18*s, sw, 36*s);
+            _signal.pivot = new Vector2(.5f, .5f);
+            _signal.anchoredPosition = _layout.World.center;
+            Local(_signalText.rectTransform, 4*s, 0, sw-8*s, 36*s);
+            Local(_previous.transform as RectTransform, dw*.06f, dh*.427f, dw*.13f, dh*.25f);
+            Local(_next.transform as RectTransform, dw*.81f, dh*.427f, dw*.13f, dh*.25f);
+            Local(_mutation.transform as RectTransform, dw*.15f, dh*.125f, dw*.7f, dh*.235f);
+            Local(_normalPreview.rectTransform, dw*.074f, dh*.435f, dw*.578f, dh*.278f);
+            Local(_mythicPreview.rectTransform, dw*.074f, dh*.127f, dw*.578f, dh*.278f);
+            Local(_normal.transform as RectTransform, dw*.665f, dh*.454f, dw*.272f, dh*.235f);
+            Local(_mythic.transform as RectTransform, dw*.665f, dh*.146f, dw*.272f, dh*.235f);
             LayoutAugment(s);
             foreach (Text text in _root.GetComponentsInChildren<Text>(true))
             {
@@ -445,6 +668,10 @@ namespace MyDefense.Battle.Presentation
                 text.resizeTextMinSize=Mathf.Max(8, Mathf.RoundToInt(9*s));
                 text.resizeTextMaxSize=Mathf.Max(text.resizeTextMinSize, Mathf.RoundToInt(text.fontSize*s));
             }
+            // Longer player IDs and Korean warning prefixes need the full width of their wells.
+            int minimum = Mathf.Max(6, Mathf.FloorToInt(7*s));
+            _localIdentity.resizeTextMinSize = _otherIdentity.resizeTextMinSize = minimum;
+            _localCount.resizeTextMinSize = _otherCount.resizeTextMinSize = minimum;
             LayoutSelection();
             LayoutConsole();
             ApplyCameraViewport(camera);
@@ -455,6 +682,10 @@ namespace MyDefense.Battle.Presentation
             Rect area = _layout.Selection;
             Local(_selectionCard, area.x - _layout.World.x, area.y - _layout.World.y, area.width, area.height);
             float x = area.width / 390f, y = area.height / 62f;
+            Place(_inspectHit, area);
+            Local(_detailHint.rectTransform, 55*x, 21*y, 16*x, 20*y);
+            Local(_portraitWell, 14*x, 8*y, 46*x, 46*y);
+            Local(_selectionPortrait.rectTransform, -2*x, -2*y, 50*x, 50*y);
             Local(_selectionDetail.rectTransform, 73*x, 32*y, 153*x, 23*y);
             _selectionAction.alignment = _noticeOnly ? TextAnchor.MiddleCenter : TextAnchor.MiddleRight;
             Local(_selectionAction.rectTransform, (_noticeOnly ? 73 : 228)*x, 32*y, (_noticeOnly ? 294 : 139)*x, 23*y);
@@ -476,26 +707,35 @@ namespace MyDefense.Battle.Presentation
             return meter;
         }
 
+        private static void BindProfile(RawImage image, int index)
+        {
+            image.enabled = image.texture != null && (uint)index < 4u;
+            if (!image.enabled) return;
+            image.uvRect = new Rect((index % 2) * .5f, (1 - index / 2) * .5f, .5f, .5f);
+        }
+
         private void LayoutBridge()
         {
-            // Coordinates are in the approved 390 x 114 bridge art. The empty notches are part of the PNG.
-            float width = Mathf.Min(_layout.Safe.width, 390 * _layout.Scale);
+            // The art has 504 x 116 design units. Reserve the portrait wells for the two team badges.
+            float width = Mathf.Min(_layout.Header.width, 390 * _layout.Scale);
             float dx = (_layout.Header.width - width) * .5f;
-            float x = width / 390f, y = _layout.Header.height / 114f;
+            float x = width / 504f, y = _layout.Header.height / 116f;
             Local(_bridge.rectTransform, dx, 0, width, _layout.Header.height);
-            Local(_map.rectTransform, dx + 143*x, 74*y, 104*x, 22*y);
-            Local(_wave.rectTransform, dx + 141*x, 47*y, 108*x, 26*y);
-            Local(_status.rectTransform, dx + 137*x, 24*y, 116*x, 22*y);
-            PlacePlayer(_localCard, _localIdentity, _localCount, _localMeter, 10, 12);
-            PlacePlayer(_otherCard, _otherIdentity, _otherCount, _otherMeter, 261, 10);
+            float side = Mathf.Min(41*x, 41*y);
+            Local(_localProfile.rectTransform, dx + 42*x - side*.5f, 54*y - side*.5f, side, side);
+            Local(_otherProfile.rectTransform, dx + 462*x - side*.5f, 54*y - side*.5f, side, side);
+            Local(_map.rectTransform, dx + 187*x, 72*y, 130*x, 25*y);
+            Local(_wave.rectTransform, dx + 191*x, 40*y, 122*x, 31*y);
+            Local(_status.rectTransform, dx + 182*x, 15*y, 140*x, 24*y);
+            PlacePlayer(_localCard, _localIdentity, _localCount, _localMeter, 76);
+            PlacePlayer(_otherCard, _otherIdentity, _otherCount, _otherMeter, 343);
 
-            void PlacePlayer(RectTransform card, Text identity, Text count, BattleHudMeter meter, float start, float notch)
+            void PlacePlayer(RectTransform card, Text identity, Text count, BattleHudMeter meter, float start)
             {
-                Local(card, dx + start*x, 32*y, 119*x, 65*y);
-                // Leave both rows enough line height for Korean text when the bridge is compressed.
-                Local(identity.rectTransform, 5*x, (_layout.Landscape ? 40 : 36)*y, 109*x, 23*y);
-                Local(count.rectTransform, 5*x, 16*y, 109*x, (_layout.Landscape ? 23 : 19)*y);
-                Local(meter.rectTransform, notch*x, 10*y, 98*x, 5*y);
+                Local(card, dx + start*x, 22*y, 85*x, 65*y);
+                Local(identity.rectTransform, 0, 39*y, 85*x, 25*y);
+                Local(count.rectTransform, 0, 14*y, 85*x, 23*y);
+                Local(meter.rectTransform, 2*x, 5*y, 81*x, 6*y);
             }
         }
 
@@ -595,13 +835,13 @@ namespace MyDefense.Battle.Presentation
         private void BuildConsole()
         {
             _footer = Container(_root, "BattleControls");
-            _kidnapIdle = ConsoleArt(_footer, "KidnapIdle", "KidnapIdle");
-            _kidnapReady = ConsoleArt(_footer, "KidnapReady", "KidnapReady");
-            // Both original 1877 × 838 panels have the same transparent margins.
-            _kidnapIdle.uvRect = _kidnapReady.uvRect = new Rect(0, 238f / 838f, 1, 362f / 838f);
-            _wallet = WalletPart("WalletChip", 139, 112);
-            _walletLineLeft = WalletPart("GoldRuleLeft", 60, 79);
-            _walletLineRight = WalletPart("GoldRuleRight", 251, 79);
+            _kidnapIdle = ConsoleArt(_footer, "KidnapIdle", "Orbit/KidnapIdle");
+            _kidnapReady = ConsoleArt(_footer, "KidnapReady", "Orbit/KidnapReady");
+            // Upper strip is the console. The middle swatch supplies the augment keys.
+            _kidnapIdle.uvRect = _kidnapReady.uvRect = new Rect(0, 232f / 320f, 1, 88f / 320f);
+            _wallet = WalletPart("WalletChip", 68, 184);
+            _walletLineLeft = WalletPart("GoldRuleLeft", 0, 68);
+            _walletLineRight = WalletPart("GoldRuleRight", 252, 68);
             _goldCoin = ConsoleArt(_footer, "GoldCoin", "KidnapCoin");
             _gold = Label(_footer, "BattleGold", 19, new Color32(255,243,217,255), TextAnchor.MiddleCenter);
             _gold.font = _displayFont != null ? _displayFont : _numberFont;
@@ -634,8 +874,8 @@ namespace MyDefense.Battle.Presentation
 
         private RectTransform WalletPart(string name, float start, float width)
         {
-            RawImage part = ConsoleArt(_footer, name, "HudWallet");
-            part.uvRect = new Rect(start / 390f, 0, width / 390f, 1);
+            RawImage part = ConsoleArt(_footer, name, "Orbit/HudWallet");
+            part.uvRect = new Rect(start / 320f, 0, width / 320f, 1);
             return part.rectTransform;
         }
 
@@ -687,10 +927,9 @@ namespace MyDefense.Battle.Presentation
         {
             float fill = Mathf.SmoothStep(0f, 1f, _readyBlend);
             _kidnapReady.color = new Color(1,1,1,fill);
-            // Switch, rather than blend, the ink: mid-grey on mid-cyan would lose contrast.
             bool bright = fill >= .44f;
-            _kidnapTitle.color = ConsoleInk(bright);
-            _kidnapPrice.color = bright ? new Color32(4,32,55,255)
+            _kidnapTitle.color = bright ? new Color32(255,245,225,255) : new Color32(180,198,214,255);
+            _kidnapPrice.color = bright ? new Color32(255,221,133,255)
                 : _state.KidnapGoldShort ? new Color32(255,172,167,255) : new Color32(255,227,158,255);
         }
 
@@ -698,7 +937,7 @@ namespace MyDefense.Battle.Presentation
         {
             float s = _layout.Scale;
             float width = Mathf.Min(_layout.Footer.width, 378 * s);
-            float height = Mathf.Max(44, width * 362 / 1877);
+            float height = Mathf.Max(44, width * 88 / 496);
             float x = (_layout.Footer.width - width) * .5f;
             Local(_kidnapIdle.rectTransform, x, 0, width, height);
             Local(_kidnapReady.rectTransform, x, 0, width, height);
@@ -709,9 +948,9 @@ namespace MyDefense.Battle.Presentation
             _mutationTab.GetComponent<BattleConsoleHitArea>().Fit(width);
             _kidnap.GetComponent<BattleConsoleHitArea>().Fit(width);
             _resonanceTab.GetComponent<BattleConsoleHitArea>().Fit(width);
-            Local(_mutationLabel.rectTransform, width * .095f, height * .14f, width * .145f, height * .303f);
-            Local(_resonanceLabel.rectTransform, width * .015f, height * .125f, width * .18f, height * .303f);
-            Local(_kidnapTitle.rectTransform, width * .05f, height * .45f, width * .36f, height * .44f);
+            Local(_mutationLabel.rectTransform, width * .066f, height * .105f, width * .194f, height * .303f);
+            Local(_resonanceLabel.rectTransform, width * .012f, height * .105f, width * .19f, height * .303f);
+            Local(_kidnapTitle.rectTransform, width * .05f, height * .42f, width * .36f, height * .415f);
             LayoutAmounts();
         }
 
@@ -722,9 +961,9 @@ namespace MyDefense.Battle.Presentation
             float walletY = _layout.Footer.height - 29*s;
             float goldWidth = AmountWidth(_gold, 152*s);
             float coinAndGap = _goldCoin.enabled ? 26*s : 0;
-            float walletWidth = Mathf.Min(_layout.Footer.width, Mathf.Max(112*s, goldWidth + coinAndGap + 20*s));
+            float walletWidth = Mathf.Min(_layout.Footer.width, Mathf.Max(134*s, goldWidth + coinAndGap + 20*s));
             float walletX = mid - walletWidth * .5f;
-            float lineWidth = Mathf.Clamp(walletX, 0, 79*s);
+            float lineWidth = Mathf.Clamp(walletX, 0, 54*s);
             Local(_wallet, walletX, walletY, walletWidth, 29*s);
             Local(_walletLineLeft, walletX - lineWidth, walletY, lineWidth, 29*s);
             Local(_walletLineRight, walletX + walletWidth, walletY, lineWidth, 29*s);
@@ -735,8 +974,8 @@ namespace MyDefense.Battle.Presentation
             coinAndGap = _priceCoin.enabled ? 20*s : 0;
             float priceWidth = AmountWidth(_kidnapPrice, face.width * .9f - coinAndGap);
             float left = (face.width - priceWidth - coinAndGap) * .5f;
-            Local(_priceCoin.rectTransform, left, face.height * .29f - 8*s, 16*s, 16*s);
-            Local(_kidnapPrice.rectTransform, left + coinAndGap, face.height * .125f, priceWidth, face.height * .32f);
+            Local(_priceCoin.rectTransform, left, face.height * .254f - 8*s, 16*s, 16*s);
+            Local(_kidnapPrice.rectTransform, left + coinAndGap, face.height * .094f, priceWidth, face.height * .32f);
         }
 
         private static float AmountWidth(Text label, float limit)
@@ -786,10 +1025,12 @@ namespace MyDefense.Battle.Presentation
             _shade.GetComponent<BattleHudGraphic>().color = new Color(.18f,.20f,.4f,.77f);
             _modal = Panel(_root, "MythicChoiceModal");
             _modal.GetComponent<BattleHudGraphic>().Augment = BattleHudGraphic.AugmentSurface.Window;
+            _modal.GetComponent<BattleHudGraphic>().SetPanel("Window");
             for (int i = 0; i < _choices.Length; i++)
             {
                 var bay = Panel(_modal, "Bay"+i, false);
                 bay.GetComponent<BattleHudGraphic>().Augment = BattleHudGraphic.AugmentSurface.Bay;
+                bay.GetComponent<BattleHudGraphic>().SetPanel("Bay");
                 _choices[i] = new AugmentCard { Bay = bay };
             }
             _choiceTitle = Label(_modal,"Title",22,Color.white,TextAnchor.MiddleCenter);
@@ -833,8 +1074,9 @@ namespace MyDefense.Battle.Presentation
         private static string AugmentConcept(long id) => id switch
         {
             29 => "의식의 절단", 30 => "집중 포격", 31 => "군단 조종", 32 => "귀환 조종",
-            33 => "약점 해석", 34 => "연쇄 번개", 35 => "독성 전염", 36 => "궤도 칼날",
-            37 => "지진 충격파", 38 => "연쇄 기폭", 39 => "빙결 파쇄", 40 => "중력 지배",
+            33 => "약점 해석", 34 => "달잠", 35 => "독성 전염", 36 => "궤도 칼날",
+            37 => "지진 충격파", 38 => "자력 집결", 39 => "비단 봉합", 40 => "중력 지배",
+            41 => "오로라 환생", 42 => "일광 집속", 43 => "염동 충돌", 44 => "관통 포탄",
             _ => ""
         };
 
@@ -917,10 +1159,10 @@ namespace MyDefense.Battle.Presentation
         private void LayoutAugment(float s)
         {
             float w = _layout.Modal.width, h = _layout.Modal.height;
-            float gap = 8*s, pad = 12*s, cardWidth = (w-2*pad-2*gap)/3;
-            float header = Mathf.Min(h*.23f, 92*s), footer = Mathf.Min(h*.23f, 98*s);
+            float gap = 6*s, pad = 20*s, cardWidth = (w-2*pad-2*gap)/3;
+            float header = Mathf.Min(h*.23f, 99*s), footer = Mathf.Min(h*.23f, 98*s);
             float cardHeight = h-header-footer;
-            Local(_choiceTitle.rectTransform,(w-144*s)*.5f,h-header*.52f,144*s,header*.50f);
+            Local(_choiceTitle.rectTransform,(w-144*s)*.5f,h-header*.49f,144*s,header*.39f);
             Local(_timer.rectTransform,w-pad-57*s,h-header*.818f,54*s,header*.30f);
             Local(_choiceHint.rectTransform,pad+3*s,h-header*.818f,w-2*pad-61*s,header*.30f);
             Local(_timeBar.rectTransform,pad+2*s,h-header*.926f,w-2*pad-4*s,4*s);
@@ -932,28 +1174,31 @@ namespace MyDefense.Battle.Presentation
                 Place((RectTransform)card.Button.transform,area);
                 void InCard(RectTransform rect, float y, float height, float margin)
                     => Local(rect,margin*s,y*cardHeight,cardWidth-2*margin*s,height*cardHeight);
-                InCard(card.Number.rectTransform,.878f,.11f,5);
+                InCard(card.Number.rectTransform,.889f,.083f,11);
                 float side = Mathf.Min(cardWidth - 10*s, .437f*cardHeight);
-                float portraitY = AugmentFrameMesh.PortraitBottom(cardWidth,cardHeight)*cardHeight;
+                float portraitY = .492f * cardHeight;
                 Local(card.Portrait.rectTransform, (cardWidth-side)*.5f, portraitY, side, side);
                 InCard(card.Emblem.rectTransform,.46f,.36f,3);
-                InCard(card.Name.rectTransform,.286f,.117f,3);
-                InCard(card.Concept.rectTransform,.193f,.101f,3);
+                InCard(card.Name.rectTransform,.379f,.105f,3);
+                InCard(card.Concept.rectTransform,.257f,.106f,11);
                 float offset = BattleAugmentPlate.ChoiceTextOffset*s;
                 Local(card.Action.rectTransform,6*s,.031f*cardHeight,cardWidth-12*s-2*offset,.148f*cardHeight);
             }
-            float actionWidth = w-2*pad, actionHeight = footer*.515f;
+            float actionWidth = w-2*pad, actionHeight = footer*.478f;
             float split = actionWidth*AugmentFrameMesh.RerollSplit;
-            Local((RectTransform)_reroll.transform,pad,footer*.353f,actionWidth,actionHeight);
+            Local((RectTransform)_reroll.transform,pad,footer*.426f,actionWidth,actionHeight);
             Local(_rerollTitle.rectTransform,actionHeight*.74f,0,split-actionHeight,actionHeight);
             Local(_rerollLabel.rectTransform,split+12*s,actionHeight*.22f,actionWidth-split-24*s,actionHeight*.56f);
-            Local(_choiceGold.rectTransform,(w-152*s)*.5f,footer*.027f,152*s,footer*.31f);
+            Local(_choiceGold.rectTransform,(w-152*s)*.5f,footer*.168f,152*s,footer*.23f);
         }
 
-        private Button MakeButton(Transform parent, string name, Action click)
+        private BattleDrawerButton MakeButton(Transform parent, string name, Action click)
         {
             RectTransform rect = Panel(parent,name);
-            Button button = rect.gameObject.AddComponent<Button>(); button.targetGraphic = rect.GetComponent<BattleHudGraphic>(); button.onClick.AddListener(() => click());
+            rect.GetComponent<BattleHudGraphic>().SetPanel("PanelAction");
+            var button = rect.gameObject.AddComponent<BattleDrawerButton>();
+            button.targetGraphic = rect.GetComponent<BattleHudGraphic>();
+            button.onClick.AddListener(() => click());
             _buttons.Add(button);
             ColorBlock colors = button.colors; colors.normalColor = Color.white; colors.highlightedColor = new Color(1,1,1,1); colors.pressedColor = new Color(.7f,.9f,.95f); colors.disabledColor = new Color(.40f,.48f,.52f,.8f); button.colors = colors;
             Text text = Label(rect,"Label",18,Color.white,TextAnchor.MiddleCenter);

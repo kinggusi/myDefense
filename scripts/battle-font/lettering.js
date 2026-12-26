@@ -51,7 +51,12 @@ glyph['.']=p('M5 86Q5 77 14 77H24V87Q24 96 15 96H5Z');
 const lead='ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
 const vowel='ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
 const final='*ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
-const advance=c=>({'1':55,'·':32,'.':30,G:87}[c]||(/[0-9]/.test(c)?87:106));
+// Use the same 15-unit strokes and rounded terminals as the battle digits.
+glyph.W=p('M2 4H19L31 72L46 20Q48 13 55 13H61L78 72L90 4H107L89 86Q87 96 77 96H69L54 45L39 96H30Q21 96 19 86Z');
+glyph.A=p('M2 96V23Q2 4 21 4H82V96H66V62H18V96Z M18 47H66V19H27Q18 19 18 28Z');
+glyph.V=p('M2 4H20L46 76L72 4H90L59 86Q55 96 47 96H37Z');
+glyph.E=p('M3 23Q3 4 22 4H79Q78 19 63 19H19V42H73Q72 57 58 57H19V72Q19 81 28 81H80V96H3Z');
+const advance=c=>({'1':55,'·':32,'.':30,G:87,W:113,A:89,V:97,E:85}[c]||(/[0-9]/.test(c)?87:106));
 function consonant(j,x,y,w,h,weight){
  const cx=w/2, k=Math.min(weight,w*.27,h*.40), t=Math.min(k,h*.215), m=(h-t)/2;
  const end=(w,h)=>'H'+w+'Q'+(w-1)+' '+h+' '+(w-k)+' '+h;

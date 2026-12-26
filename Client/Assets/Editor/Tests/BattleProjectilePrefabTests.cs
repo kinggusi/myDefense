@@ -29,6 +29,30 @@ public sealed class BattleProjectilePrefabTests
     }
 
     [Test]
+    public void BasicDartReachesTheVisibleContactAndRestartsAtTheNextLaunch()
+    {
+        var projectile = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ProjectilePath));
+        try
+        {
+            var view = projectile.GetComponentInChildren<BattleStandardProjectileView>(true);
+            var method = typeof(BattleStandardProjectileView).GetMethod("ProjectDart",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            var target = new Vector3(1, 1.14f, -.6f);
+            var contact = new Vector3(1, .2f, -1.27f);
+            var start = target + Vector3.right * 4;
+            Vector3 Position(ulong id, Vector3 at) =>
+                (Vector3)method.Invoke(view, new object[] { id, at, target, contact });
+            var root = projectile.transform.position;
+            Assert.AreEqual(start, Position(1, start));
+            Assert.Less(Vector3.Distance(Position(1, (start+target)*.5f), (start+contact)*.5f), .0001f);
+            Assert.Less(Vector3.Distance(Position(1, target), contact), .0001f);
+            Assert.AreEqual(target + Vector3.left, Position(2, target + Vector3.left));
+            Assert.AreEqual(root, projectile.transform.position);
+        }
+        finally { Object.DestroyImmediate(projectile); }
+    }
+
+    [Test]
     public void StandardDartFollowsCameraProjectionAndYieldsToSpecializedShotsAcrossReuse()
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ProjectilePath);

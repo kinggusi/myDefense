@@ -14,6 +14,7 @@ namespace MyDefense.Battle.Runtime
         private readonly Font _font;
         private readonly Text _title, _detail;
         private readonly Text _warning;
+        private readonly Image _accent;
         private int _seconds;
         private readonly Button _primary, _secondary;
 
@@ -35,7 +36,9 @@ namespace MyDefense.Battle.Runtime
             _panel = Rect(shade, "Panel", .5f, .5f, .5f, .5f);
             _panel.sizeDelta = new Vector2(618f, 378f);
             _panel.gameObject.AddComponent<Image>().color = new Color(.06f, .097f, .165f, .99f);
-            Rect(_panel, "Accent", .34f, .98f, .66f, .99f).gameObject.AddComponent<Image>().color = BattleHudGraphic.Cyan;
+            _accent = Rect(_panel, "Accent", .18f, .982f, .82f, .994f).gameObject.AddComponent<Image>();
+            _accent.raycastTarget = false;
+            _accent.color = BattleHudGraphic.Cyan;
             _title = Label(_panel, "Title", 44, .64f, .93f);
             _detail = Label(_panel, "Detail", 26, .35f, .66f);
             _detail.color = new Color(.78f, .87f, .99f);
@@ -107,7 +110,11 @@ namespace MyDefense.Battle.Runtime
             _root.gameObject.SetActive(true);
             WarnNoUnits(0);
             _panel.parent.gameObject.SetActive(true);
-            _title.text = title;
+            // This overlay sits above BattleHudCanvas while the match result is being persisted.
+            bool won = title == "전투 클리어", lost = title == "전투 종료";
+            _accent.color = lost ? new Color32(255,157,116,255) : BattleHudGraphic.Cyan;
+            _title.color = won || lost ? _accent.color : Color.white;
+            _title.text = lost ? "전투 실패" : title;
             _detail.text = detail;
             var primary = (RectTransform)_primary.transform;
             primary.anchorMin = new Vector2(otherClick == null ? .22f : .07f, .09f);

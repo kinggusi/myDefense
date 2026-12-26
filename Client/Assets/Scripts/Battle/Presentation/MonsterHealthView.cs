@@ -20,7 +20,14 @@ namespace MyDefense.Battle
         private bool _presentationDead;
         private int _lastHpInt=int.MinValue,_lastMaxInt=int.MinValue;
         public int TextRefreshCount {get;private set;}
-        public Renderer SetPresentationRenderer(Renderer renderer){Renderer previous=_monsterRenderer;_monsterRenderer=renderer;return previous;}
+        private float _artTop;
+        public Renderer SetPresentationRenderer(Renderer renderer, float artTop = 0f)
+        {
+            Renderer previous = _monsterRenderer;
+            _monsterRenderer = renderer;
+            _artTop = artTop;
+            return previous;
+        }
         public void SetPresentationDead(bool dead){_presentationDead=dead;if(_healthCanvasRoot!=null)_healthCanvasRoot.gameObject.SetActive(!dead);}
 
         private void Awake()
@@ -118,11 +125,12 @@ namespace MyDefense.Battle
             {
                 _healthCanvasRoot.gameObject.SetActive(!_presentationDead);
                 Vector3 center = _monsterRenderer.bounds.center;
-                _healthCanvasRoot.position = new Vector3(
-                    center.x,
-                    _monsterRenderer.bounds.max.y + _worldYOffset,
-                    center.z
-                );
+                // A world-Y offset alone projects through a billboard in the overhead camera.
+                // The authored top excludes transparent padding and shader culling margins.
+                var body = _monsterRenderer.transform;
+                _healthCanvasRoot.position = _artTop > 0f
+                    ? body.TransformPoint(0f, _artTop, 0f) + body.up * .115f
+                    : new Vector3(center.x, _monsterRenderer.bounds.max.y + _worldYOffset, center.z);
 
                 if (_mainCamera != null)
                 {

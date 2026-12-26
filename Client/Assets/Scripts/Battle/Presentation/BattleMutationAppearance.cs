@@ -28,10 +28,9 @@ namespace MyDefense.Battle.Presentation
         // One-based cell number in the 3x3 sheet. A negative sign mirrors the part.
         private static Vector4 Part(float x, float y, float extent, int cell) => new(x, y, extent, cell);
 
-        internal static BattleMutationAppearance Resolve(string type, bool sculpted, bool side)
+        internal static BattleMutationAppearance Resolve(string type, bool side)
         {
-            if (sculpted)
-                return type == "GIANT" ? new BattleMutationAppearance(.07f, .13f) : default;
+            // Retain the equipped species and grade in every pose, including inherited DNA.
             return type switch
             {
                 "GIANT" => new(.26f, .21f),
