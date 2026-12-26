@@ -681,7 +681,8 @@ namespace MyDefense.Battle.Showroom
                 var view = state.GetComponent<BattleMonsterArtView>() ?? state.gameObject.AddComponent<BattleMonsterArtView>();
                 view.enabled = true;
                 float scale = BattleMonsterNetworkState.ResolvePresentationScale(state.PresentationScale);
-                if (!view.Configure(_monsterArt, state.MonsterId.ToString(), scale, state))
+                if (!view.Configure(_monsterArt, state.MonsterId.ToString(), scale, state, _planet?.ActiveMapId,
+                        state.IsBoss ? _executor.BossWarningRatio(state.SpawnWave) : 0f))
                     Debug.LogWarning("등록된 몬스터 외형이 없습니다: " + state.MonsterId);
                 else _monsterPictures.Add(view.BodyRenderer);
             }

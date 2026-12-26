@@ -33,7 +33,7 @@ Shader "MyDefense/Battle/Tile focus"
                 float2 edge = abs(uv - .5);
                 float inset = max(max(edge.x, edge.y) - .469, edge.x + edge.y - .826);
                 half mask = 1 - smoothstep(-.025, .005, inset);
-                float2 p = (uv - float2(.5,.185)) / float2(.377,.095);
+                float2 p = (uv - float2(.5,.32)) / float2(.377,.095);
                 float radius = length(p);
                 // Keep a subtle fill behind the permanent grade rim, not a second cyan ring.
                 float glow = saturate(1 - radius * .68);

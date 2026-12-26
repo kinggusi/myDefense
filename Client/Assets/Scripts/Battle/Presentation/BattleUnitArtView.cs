@@ -32,7 +32,7 @@ namespace MyDefense.Battle.Presentation
         private readonly Dictionary<(BattleUnitPoseArt, BattleArtPose, BattleArtFacing), Sprite> _sprites = new();
         private readonly Dictionary<Sprite, Mesh> _meshes = new();
         private ArtNode _body;
-        private BattleUnitPoseArt _featuredBody, _featuredDoll;
+        private BattleUnitPoseArt _featuredBody, _featuredDoll, _readyBody;
         private readonly ArtNode[] _dolls = new ArtNode[3];
         private readonly LineRenderer[,] _strings = new LineRenderer[3, 3];
         private Material _stringMaterial;
@@ -48,6 +48,10 @@ namespace MyDefense.Battle.Presentation
         private Vector3 _aim;
         private BattleArtFacing _facing;
         private bool _mirror;
+        private BattleArtFacing _watchFacing;
+        private bool _watchMirror;
+        private float _watchUntil = -1f;
+        private float _watchBearing, _guardLean;
         private int _shotPattern;
         private bool _strongShot;
         private float _idlePhase;
@@ -99,10 +103,10 @@ namespace MyDefense.Battle.Presentation
                 {
                     foot.y = parent.TransformPoint(Vector3.up * _tileMesh.bounds.max.y).y + .010f
                         + (_profile != null ? _profile.footOffset.y + .735f : 0f);
-                    // Project the painted centre onto the tile, keeping the foot socket
-                    // (including DNA, shadows and muzzle origins) in the same local frame.
+                    // The transparent gutter ends just above this socket. Leave the lower
+                    // third of the pad clear, with a little extra room for the resting dolls.
                     if (UsesBoardSheet)
-                        foot.z -= _featuredDoll != null ? .391f : .446f;
+                        foot.z -= _featuredDoll != null ? .185f : .24f;
                 }
                 return foot;
             }
@@ -173,11 +177,18 @@ namespace MyDefense.Battle.Presentation
             if (instanceKey == 0) instanceKey = GetInstanceID();
             _idlePhase = (instanceKey % 97) * 2.39996f;
             BoundSpecId = roster != null ? rosterId : unit?.specId ?? 0L;
+            _readyBody = UsesBoardSheet ? BattleRosterArt.ReadyPose(BoardArtId) : null;
             ApplyMutationAppearance(GetComponent<MutationAuraView>()?.ActiveMutationType ?? unit?.activeMutationType);
             _stage = new GameObject("Battle unit artwork").transform;
             _stage.SetParent(transform, false);
             _material = new Material(catalog.ReliefShader);
-            if (UsesBoardSheet) _material.SetFloat("_BoardRelief", 1f);
+            if (UsesBoardSheet)
+            {
+                _material.SetFloat("_BoardRelief", 1f);
+                // The same illumination follows the body, its dolls and its render-only drag ghost.
+                _material.SetVector("_RankLight", BattleRosterArt.RankLight(BoardArtId));
+                _material.SetFloat("_BreathOffset", _idlePhase);
+            }
             _body = new ArtNode(_stage, "Unit", _material);
             _legacy = GetComponent<MeshRenderer>();
             if (_legacy != null) { _legacyEnabled = _legacy.enabled; _legacy.enabled = false; }
@@ -237,6 +248,10 @@ namespace MyDefense.Battle.Presentation
             _flights.Clear();
             ObservedShotOrdinal = 0; _shotTime = -100f;
             _facing = BattleArtFacing.Front; _mirror = false;
+            _watchUntil = -1f;
+            _watchFacing = BattleArtFacing.Front;
+            _watchMirror = false;
+            _watchBearing = _guardLean = 0f;
             _returnStarted = float.NegativeInfinity;
         }
 
@@ -286,6 +301,45 @@ namespace MyDefense.Battle.Presentation
             return boardArt ? new Vector3(lane * .344f, .135f, -.148f) : new Vector3(lane * .36f, .055f, -.31f);
         }
 
+        // Visual interest only. Do not steer the socket or advance the shot sequence.
+        internal void Watch(Vector3 target)
+        {
+            Vector3 d = target - transform.position;
+            float x = Mathf.Abs(d.x), z = Mathf.Abs(d.z);
+            if (x + z < .05f) return;
+            bool hasQuarter = _readyBody != null && d.z < 0f;
+            // A small dead band keeps a moving target on a corner from flipping the sprite each sample.
+            float threshold = (hasQuarter ? 1.38f : .72f) + (_watchFacing == BattleArtFacing.Side ? -.12f : .12f);
+            bool side = x > z * threshold;
+            _watchFacing = side ? BattleArtFacing.Side : d.z > 0f ? BattleArtFacing.Rear : BattleArtFacing.Front;
+            if (x > .12f || _watchUntil < Time.unscaledTime)
+                _watchMirror = side ? d.x < 0f : hasQuarter && d.x > 0f;
+            if (!side && !hasQuarter) _watchMirror = false;
+            _watchBearing = d.x / (x + z);
+            _watchUntil = Time.unscaledTime + .34f;
+        }
+
+        private bool Guard(float age, out BattleArtFacing facing, out bool mirror)
+        {
+            facing = _facing;
+            mirror = _mirror;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_inspectionRotation.HasValue) return false;
+#endif
+            bool watching = _watchUntil >= Time.unscaledTime;
+            if (!UsesBoardSheet || _tileMesh == null && !watching || age < .48f || _flights.Count != 0)
+            {
+                _guardLean = 0f;
+                return false;
+            }
+            facing = watching ? _watchFacing : BattleArtFacing.Front;
+            bool quarter = _readyBody != null && facing == BattleArtFacing.Front;
+            mirror = watching ? _watchMirror : quarter && transform.position.x < 0f;
+            float target = watching ? _watchBearing * (mirror ? -1f : 1f) : 0f;
+            _guardLean = Mathf.MoveTowards(_guardLean, target, Time.unscaledDeltaTime * 6f);
+            return quarter;
+        }
+
         private void LateUpdate()
         {
             if (_stage == null || _catalog == null) return;
@@ -296,13 +350,17 @@ namespace MyDefense.Battle.Presentation
             // Local idle animation also runs during pre-wave waits. The tile, shadow and shot sockets stay fixed.
             float phase = Time.unscaledTime * (2.5f + .17f * (BoundSpecId % 5)) + _idlePhase;
             float breath = Mathf.Sin(phase);
+            bool quarter = Guard(age, out var facing, out bool mirror);
             if (IsRoster)
             {
-                _rosterMotion.Sample(age, breath, _facing, out var body, out var parts, out float strike);
-                var art = _roster;
-                Show(_body, art, BattleArtPose.Idle, _facing, Foot, BodyHeight, _mirror,
+                float lag = Mathf.Sin(phase - 1.08f);
+                _rosterMotion.Sample(age, breath, lag, facing, _strongShot, out var body, out var parts, out float strike);
+                body.x += .028f * _guardLean;
+                body.z -= .024f * _guardLean;
+                var art = quarter ? _readyBody : _roster;
+                Show(_body, art, BattleArtPose.Idle, facing, Foot, BodyHeight, mirror,
                     BattleArtPose.Attack, art.Pose(BattleArtPose.Attack) != null ? strike : 0f, body, parts);
-                ShowShadow();
+                ShowShadow(body.y);
                 return;
             }
             float windup = _profile != null ? _profile.windupSeconds : .045f;
@@ -343,9 +401,18 @@ namespace MyDefense.Battle.Presentation
             }
             // A pristine idle or a freshly reset session has no recovery image to blend from.
             if (age > recoverEnd + .045f || age < 0f) blend = 0f;
-            Show(_body, _profile != null ? _profile.Body : _featuredBody ?? _catalog.Unit(_kind), pose, _facing, Foot,
-                BodyHeight, _mirror,
-                previous, blend, motion);
+            motion.x += .023f * _guardLean;
+            motion.z -= .018f * _guardLean;
+            var featuredParts = FeaturedMotion(phase, wind, release);
+            if (_featuredBody != null && age > attackEnd && age < recoverEnd)
+            {
+                float settle = Mathf.Sin(Mathf.PI * (age - attackEnd) / (recoverEnd - attackEnd));
+                featuredParts.y -= .03f * settle;
+                featuredParts.z += .019f * settle;
+                if (_kind == BattleUnitVisual.Mecharon) motion.y += .032f * settle;
+            }
+            var featured = quarter ? _readyBody : _profile != null ? _profile.Body : _featuredBody ?? _catalog.Unit(_kind);
+            Show(_body, featured, pose, facing, Foot, BodyHeight, mirror, previous, blend, motion, featuredParts);
             if (_handGlow != null) _handGlow.enabled = false;
             for (int i = 0; i < _dolls.Length; i++)
             {
@@ -365,7 +432,7 @@ namespace MyDefense.Battle.Presentation
                 }
                 if (flying) _dolls[i].Hide();
                 else Show(_dolls[i], _featuredDoll ?? _catalog.Doll, returning ? BattleArtPose.Recover : BattleArtPose.Idle,
-                    _facing, at, _featuredDoll != null ? BoardDollHeight : .455f, _mirror,
+                    facing, at, _featuredDoll != null ? BoardDollHeight : .455f, mirror,
                     motion: new Vector4(0f, returning ? 0f : .035f * Mathf.Sin(phase + 2.1f * i + 1f), 0f, 0f));
                 float tether = flying ? 1f : returning ? 1f - Mathf.SmoothStep(0f, 1f, returnPhase) : 0f;
                 for (int layer = 0; layer < 3; layer++) _strings[i, layer].enabled = tether > .01f;
@@ -374,19 +441,38 @@ namespace MyDefense.Battle.Presentation
                     DrawRibbon(i, EmissionPoint, flying ? flyingPoint + ArtRotation * Vector3.up * .16f :
                         at + ArtRotation * Vector3.up * .23f, tether);
             }
-            ShowShadow();
+            ShowShadow(motion.y);
         }
 
-        private void ShowShadow()
+        private Vector4 FeaturedMotion(float phase, float wind, float release)
+        {
+            if (_featuredBody == null) return default;
+            float lag = Mathf.Sin(phase - .91f);
+            return _kind switch
+            {
+                BattleUnitVisual.Diad => new(.016f * lag + .041f * release, -.021f * lag,
+                    .013f * lag, -.04f * release),
+                BattleUnitVisual.Mecharon => new(.008f * lag - .042f * release, -.025f * release,
+                    .009f * lag + .023f * wind, .053f * release),
+                _ => new(.014f * lag + .029f * wind, .026f * lag + .046f * release,
+                    -.014f * lag, -.019f * release)
+            };
+        }
+
+        private bool Grounded => UsesBoardSheet && BoardArtId is 30 or 37 or 38 or 44;
+
+        private void ShowShadow(float lift)
         {
             if (_shadow != null)
             {
-                _shadow.color=new Color(1,1,1,_previewDim);
-                float inset = UsesBoardSheet ? .078f : 0f;
+                bool grounded = Grounded;
+                float hover = UsesBoardSheet && !grounded ? Mathf.Clamp01(.46f + 6f * lift) : 0f;
+                _shadow.color = new Color(1, 1, 1, _previewDim * (1f - hover * .38f));
+                float inset = UsesBoardSheet ? .068f + hover * .04f : 0f;
                 _shadow.transform.SetPositionAndRotation(Foot + new Vector3(.026f, .003f, inset), Quaternion.Euler(90f, 0f, 0f));
-                _shadow.transform.localScale = _kind == BattleUnitVisual.Mecharon ? new Vector3(1.14f, .61f, 1f)
-                    : new Vector3(.985f, .53f, 1f);
-                if (UsesBoardSheet) _shadow.transform.localScale *= Mathf.Clamp(BodyHeight / CellHeight, .65f, 1.12f);
+                _shadow.transform.localScale = grounded || _kind == BattleUnitVisual.Mecharon ? new Vector3(1.14f, .61f, 1f)
+                    : new Vector3(.985f - .14f * hover, .53f - .07f * hover, 1f);
+                if (UsesBoardSheet) _shadow.transform.localScale *= Mathf.Clamp(BattleRosterArt.FootprintRatio(BoardArtId), .65f, 1.12f);
             }
         }
 
@@ -396,7 +482,7 @@ namespace MyDefense.Battle.Presentation
             if (!_sprites.TryGetValue(key, out Sprite sprite))
             {
                 bool register=art==_catalog.Unit(_kind)&&_kind==BattleUnitVisual.Mecharon&&(pose==BattleArtPose.Windup||pose==BattleArtPose.Recover);
-                bool useVariant = _darkBold && art != _featuredBody && art != _featuredDoll;
+                bool useVariant = _darkBold && art != _featuredBody && art != _featuredDoll && art != _readyBody;
                 sprite = BattleUnitPoseCache.Acquire(art, pose, facing, height, useVariant, register, out Mesh mesh);
                 if (sprite == null) return null;
                 _sprites.Add(key, sprite);
@@ -475,13 +561,15 @@ namespace MyDefense.Battle.Presentation
         {
             _shadowTexture = new Texture2D(32, 32, TextureFormat.RGBA32, false);
             var pixels = new Color32[1024];
+            bool grounded = Grounded;
             for (int y = 0; y < 32; y++)
             for (int x = 0; x < 32; x++)
             {
                 // The short dark footprint and the longer shadow away from the key
                 // light share a single soft sprite, so moving a unit needs no extra draw.
                 float u = (x - 15.5f) / 15.5f, v = (y - 15.5f) / 15.5f;
-                float contact = new Vector2((u + .06f) * 1.29f, v * 2.45f).magnitude;
+                float contact = grounded ? new Vector2((Mathf.Abs(u) - .4f) * 2.35f, v * 2.65f).magnitude
+                    : new Vector2((u + .06f) * 1.29f, v * 2.45f).magnitude;
                 float cast = new Vector2(u - .14f, v + .16f * u).magnitude;
                 float alpha = .6f * (1f - Mathf.SmoothStep(0, 1, contact))
                     + .61f * (1f - Mathf.SmoothStep(0, 1, cast));
@@ -505,7 +593,7 @@ namespace MyDefense.Battle.Presentation
             BattleSpriteGeometry.Release(_shadowSprite); BattleSpriteGeometry.Release(_shadowTexture);
             BattleSpriteGeometry.Release(_handMagic); _handMagic = null; _handGlow = null;
             _stage = null; _legacy = null; _roster = null;
-            _featuredBody = _featuredDoll = null;
+            _featuredBody = _featuredDoll = _readyBody = null;
             _activeMutation = null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _inspectionRotation = null;

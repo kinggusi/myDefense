@@ -14,10 +14,10 @@ public sealed class BattleRosterPresentationTests
     public void RosterSheetsRetainAlphaAndNativeSizeWithMobileCompression(string platform, TextureImporterFormat format)
     {
         foreach (var grade in new[] { "Normal", "Epic", "Unique", "Legend", "Mythic",
-            "NormalStrike", "LegendStrike", "Frost", "FrostStrike", "Plump", "PlumpStrike", "Grafts", "Special", "AugmentPortraits" })
+            "NormalStrike", "LegendStrike", "Frost", "FrostStrike", "Plump", "PlumpStrike", "Grafts", "Special", "AugmentPortraits", "Ready" })
         foreach (var suffix in new[] { "", "Side", "Rear" })
         {
-            if (suffix != "" && (grade is "Frost" or "FrostStrike" or "Plump" or "PlumpStrike" or "Grafts" or "AugmentPortraits")) continue;
+            if (suffix != "" && (grade is "Frost" or "FrostStrike" or "Plump" or "PlumpStrike" or "Grafts" or "AugmentPortraits" or "Ready")) continue;
             string path = $"Assets/Resources/Battle/Roster/{grade}{suffix}.png";
             var importer = AssetImporter.GetAtPath(path) as TextureImporter;
             Assert.That(importer, Is.Not.Null, path);
@@ -227,6 +227,63 @@ public sealed class BattleRosterPresentationTests
     }
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    [TestCase(1, "Legend")]
+    [TestCase(2, "Legend")]
+    [TestCase(30, "Special")]
+    public void BoardGuardFacesMovementWithoutReplacingPortraitOrConfirmedShot(int id, string sheet)
+    {
+        int before = BattleUnitPoseCache.PoseCount;
+        var tile = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        tile.name = "Tile_1_0";
+        var unit = new GameObject("FusionKidnapUnit", typeof(UnitData));
+        unit.transform.SetParent(tile.transform, false);
+        unit.GetComponent<UnitData>().specId = id;
+        var view = unit.AddComponent<BattleUnitArtView>();
+        var catalog = Resources.Load<BattleUnitArtCatalog>(BattleUnitArtCatalog.ResourcePath);
+        var render = typeof(BattleUnitArtView).GetMethod("LateUpdate", Private);
+        var watch = typeof(BattleUnitArtView).GetMethod("Watch", Private);
+        var properties = new MaterialPropertyBlock();
+        var portrait = BattleRosterArt.CreatePreview(id);
+        try
+        {
+            Assert.True(id == 30 ? view.Configure(catalog, BattleUnitVisual.Mecharon, true)
+                : view.ConfigureRoster(catalog, id));
+            Assert.That(portrait.texture.name, Is.EqualTo(sheet));
+            var body = unit.transform.Find("Battle unit artwork/Unit").GetComponent<MeshRenderer>();
+            var foot = view.Foot;
+            var socket = view.EmissionPoint;
+            void Check(string texture, float scale)
+            {
+                render.Invoke(view, null);
+                body.GetPropertyBlock(properties);
+                Assert.That(properties.GetTexture("_MainTex").name, Is.EqualTo(texture));
+                Assert.That(body.transform.localScale.x, Is.EqualTo(scale));
+                Assert.That(body.transform.position, Is.EqualTo(foot));
+            }
+            Check("Ready", 1);
+            watch.Invoke(view, new object[] { new Vector3(.6f, 0, -1) });
+            Check("Ready", -1);
+            watch.Invoke(view, new object[] { Vector3.left });
+            Check(sheet + "Side", -1);
+            watch.Invoke(view, new object[] { Vector3.forward });
+            Check(sheet + "Rear", 1);
+            Assert.That(view.ObservedShotOrdinal, Is.Zero);
+            Assert.That(view.EmissionPoint, Is.EqualTo(socket));
+            typeof(BattleUnitArtView).GetMethod("AnimateShot", Private)
+                .Invoke(view, new object[] { 1UL, foot + Vector3.back, false, 0, false });
+            Check(sheet, 1);
+            view.ResetShotHistory();
+            Check("Ready", 1);
+        }
+        finally
+        {
+            view.ReleaseArtwork();
+            Object.DestroyImmediate(portrait);
+            Object.DestroyImmediate(tile);
+        }
+        Assert.That(BattleUnitPoseCache.PoseCount, Is.EqualTo(before));
+    }
 
     [Test]
     public void RealShotSelectsDirectionsMirrorsOnlyLeftAndReleasesPoseCache()
@@ -525,7 +582,7 @@ public sealed class BattleRosterPresentationTests
                 var stage = unit.transform.Find("Battle unit artwork");
                 var mesh = stage.Find("Unit").GetComponent<MeshFilter>().sharedMesh;
                 Assert.That(unit.transform.localPosition, Is.EqualTo(origin));
-                Assert.That(view.Foot.z, Is.InRange(-.535f, -.39f));
+                Assert.That(view.Foot.z, Is.EqualTo(id == 31 || id == 32 ? -.185f : -.24f).Within(.001f));
                 Assert.That(mesh.bounds.size.x * .88f, Is.InRange(.67f, 1.65f));
                 Assert.That(mesh.bounds.size.z, Is.GreaterThan(.085f));
                 Assert.That(stage.Find("Contact shadow").position.z, Is.GreaterThan(view.Foot.z));

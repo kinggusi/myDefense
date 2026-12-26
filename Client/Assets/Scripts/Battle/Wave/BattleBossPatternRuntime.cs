@@ -64,6 +64,6 @@ namespace MyDefense.Battle
                 || elapsed - last >= interval;
         }
 
-        private static float NormalizeHpThreshold(float value) => value > 1f ? value / 100f : value;
+        internal static float NormalizeHpThreshold(float value) => value > 1f ? value / 100f : value;
     }
 }

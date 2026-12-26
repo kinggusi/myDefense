@@ -12,7 +12,8 @@ namespace MyDefense.Battle.Presentation
             Diad, DiadReverse, DiadSever,
             Mecharon, MecharonSalvo,
             PuppeteerTrio, PuppeteerBurst,
-            PuppeteerArc, PuppeteerDetonate
+            PuppeteerArc, PuppeteerDetonate,
+            TwinCut, Void, Fuse, Ice, Gust, Orbit, Core, Tremor, Flare, Rail
         }
         public readonly Timbre Voice;
         public readonly float Pitch;
@@ -31,10 +32,24 @@ namespace MyDefense.Battle.Presentation
             if (species <= 0) return false;
             if (!BattleUnitArtCatalog.TryGetCanonicalVisual(species, out var visual))
             {
-                // Unassigned species share SKILL_BASIC. Vary the texture of their ordinary projectile.
-                long index = species - 1;
-                var voice = (Timbre)(index % 4);
-                float register = (index / 4 % 12) - 5;
+                // Keep the same material from Normal through Legendary. Larger forms sound heavier.
+                (Timbre voice, float register) = species switch
+                {
+                    <= 28 => (FamilyVoice((species - 1) % 7), (species - 1) / 7 * 2f - 3f),
+                    33 => (Timbre.Core, 4f),
+                    34 => (Timbre.Orbit, 2f),
+                    35 => (Timbre.Bubble, -5f),
+                    36 => (Timbre.Core, -2f),
+                    37 => (Timbre.Tremor, 0f),
+                    38 => (Timbre.Tremor, 4f),
+                    39 => (Timbre.Leaf, 1f),
+                    40 => (Timbre.Void, -6f),
+                    41 => (Timbre.Flare, 3f),
+                    42 => (Timbre.Flare, -2f),
+                    43 => (Timbre.Orbit, -4f),
+                    44 => (Timbre.Rail, -2f),
+                    _ => ((Timbre)((species - 1) % 4), 6f)
+                };
                 cue = new BattleAttackCue(voice, register + (special ? 3 : 0), special);
                 return true;
             }
@@ -59,6 +74,12 @@ namespace MyDefense.Battle.Presentation
             }
             return true;
         }
+
+        private static Timbre FamilyVoice(long column) => column switch
+        {
+            0 => Timbre.Bubble, 1 => Timbre.TwinCut, 2 => Timbre.Void, 3 => Timbre.Spark,
+            4 => Timbre.Fuse, 5 => Timbre.Ice, _ => Timbre.Gust
+        };
 
         public static string ResourceName(Timbre voice) => "Shot" + voice;
     }

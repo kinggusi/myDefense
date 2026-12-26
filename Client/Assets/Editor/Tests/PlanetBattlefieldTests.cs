@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using MyDefense.Battle;
+using MyDefense.Battle.Combat;
 using MyDefense.Battle.Presentation;
 using MyDefense.Battle.Runtime;
 using MyDefense.Battle.Showroom;
@@ -139,6 +140,69 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(mesh.normals[first].y, Is.GreaterThan(.99f), "The road surface winding must face upward.");
             }
             finally { view?.Dispose(); EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        [Test]
+        public void OppositeTurnsBossAndRemovedImpactsShareOneVisibleChannel()
+        {
+            Scene scene = EditorSceneManager.OpenPreviewScene("Assets/Scenes/Battle.unity");
+            var root = new GameObject("Shared lane projection");
+            SceneManager.MoveGameObjectToScene(root, scene);
+            PlanetBattlefieldView field = null;
+            BattleMonsterArtView art = null;
+            try
+            {
+                var layout = PlanetBattlefieldLayout.FromScene(scene);
+                field = new PlanetBattlefieldView(root.transform, Profile("NEPTUNE"), layout);
+                var material = field.Root.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+                Assert.That(material.shader.name, Is.EqualTo("MyDefense/Battle/OrbitalDeck"));
+                Assert.False(ShaderUtil.ShaderHasError(material.shader));
+                Vector4 pads = material.GetVector("_Pads");
+                float middle = (pads.x + pads.y - pads.w) * .5f;
+                Assert.That(pads.w, Is.InRange(.40f, .55f));
+                Assert.That(pads.z, Is.EqualTo(middle).Within(.001f));
+                var monster = new GameObject("Stationary logical root");
+                SceneManager.MoveGameObjectToScene(monster, scene);
+                art = monster.AddComponent<BattleMonsterArtView>();
+                var catalog = Resources.Load<BattleMonsterArtCatalog>(BattleMonsterArtCatalog.ResourcePath);
+                var lanes = scene.GetRootGameObjects().Single(go => go.GetComponent<PathManager>() != null)
+                    .GetComponentsInChildren<WaypointGroup>(true).OrderBy(group => group.Lane).ToArray();
+                float[] runs = { layout.Paths[0].Max(v => v.z), layout.Paths[1].Min(v => v.z), layout.Paths[2][0].z };
+                for (int i = 0; i < runs.Length; ++i)
+                {
+                    float scale = i == 2 ? 2f : 1f;
+                    Vector3 point = new Vector3(.5f, 1.14f, runs[i]);
+                    monster.transform.position = point;
+                    Assert.True(art.Configure(catalog, i == 2 ? "WAVE_BOSS" : "NORMAL_MONSTER",
+                        scale, null, "NEPTUNE", 0f, field));
+                    art.UpdatePresentation(point, false, 1f);
+                    var rotation = BattleSpriteGeometry.ViewRotation;
+                    var contact = art.ResolveHitPoint(point);
+                    var body = art.BodyRenderer.transform.position + rotation * (Vector3.up * (.78f * scale * .52f));
+                    Assert.That(Vector3.Distance(body, contact), Is.LessThan(.001f));
+                    Assert.That(contact.z, Is.EqualTo(middle).Within(.001f));
+                    var stamp = new BattleImpactStamp { LaneCode=i+1, CanonicalRoot=point, BodyHeight=.78f*scale };
+                    Assert.True(stamp.TryProject(1, null, null, rotation, out var removed, field));
+                    Assert.That(Vector3.Distance(contact, removed), Is.LessThan(.001f));
+                    Assert.True(stamp.TryProject(2, lanes[i].Waypoints, lanes[i == 0 ? 1 : 0].Waypoints,
+                        rotation, out var swapped, field));
+                    Assert.That(swapped.z, Is.EqualTo(middle).Within(.001f));
+                    if (i < 2)
+                    {
+                        Vector3 corner = layout.Paths[i].First(p => Mathf.Approximately(p.z, runs[i]));
+                        Vector3 approach = corner + Vector3.forward * (i == 0 ? -.001f : .001f);
+                        float step = Vector3.Distance(art.ResolveHitPoint(corner), art.ResolveHitPoint(approach));
+                        Assert.That(step, Is.InRange(.0005f, .002f), "No pinning or jump at the turn.");
+                    }
+                    Assert.AreEqual(point, monster.transform.position);
+                }
+            }
+            finally
+            {
+                if (art != null) art.ReleaseArtwork();
+                field?.Dispose();
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
         }
 
         [TestCase(true)]

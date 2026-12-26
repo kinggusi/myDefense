@@ -56,7 +56,8 @@ namespace MyDefense.Battle.Presentation
             };
         }
 
-        internal void Sample(float age, float phase, BattleArtFacing facing, out Vector4 body, out Vector4 parts,
+        internal void Sample(float age, float phase, float lag, BattleArtFacing facing, bool special,
+            out Vector4 body, out Vector4 parts,
             out float strike)
         {
             // The pose is evaluated from absolute time so skipped frames never extend the recoil.
@@ -70,7 +71,7 @@ namespace MyDefense.Battle.Presentation
             }
             // A short transition and a held contact pose keep the weapon readable at phone scale.
             strike = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.24f, .67f, fire));
-            float stroke = (fire - ready * .55f - settle * .16f) * _amplitude;
+            float stroke = (fire - ready * .55f - settle * .16f) * _amplitude * (special ? 1.12f : 1f);
             // The tips of the limbs trail the main impulse, then settle before the next idle.
             float follow = t < 1f ? Pulse(t, .27f, .53f, .96f) * _amplitude : 0f;
             bool side = facing == BattleArtFacing.Side;
@@ -141,8 +142,52 @@ namespace MyDefense.Battle.Presentation
                 crown += idle * .019f;
             else
                 spread += idle * .016f;
+            // Different resonant parts settle after the torso. The foot and the aiming socket stay fixed.
+            float secondary = lag * Mathf.Clamp01(1f - fire - ready);
+            switch (_gesture)
+            {
+                case Gesture.Fins: spread += .034f * secondary; crown -= .019f * secondary; break;
+                case Gesture.TwinBlades: sweep -= .032f * secondary; spread += .018f * idle; break;
+                case Gesture.Lash: spread += .032f * secondary; sweep -= .021f * idle; break;
+                case Gesture.Spark: spread += .029f * secondary * secondary; crown += .015f * idle; break;
+                case Gesture.Bounce: crown -= .032f * secondary; spread -= .019f * idle; break;
+                case Gesture.Crystal: spread += .018f * secondary; sweep -= .020f * idle; break;
+                case Gesture.Saber: sweep -= .028f * secondary; crown += .026f * idle; break;
+                case Gesture.Flap: spread += .030f * secondary; break;
+                case Gesture.Orbit:
+                case Gesture.Crescent: crown -= .020f * secondary; sweep += .025f * idle; break;
+                case Gesture.Cast:
+                case Gesture.Tendril: sweep -= .025f * secondary; crown += .017f * idle; break;
+            }
+            // Distinguish a reach towards the camera from a rear cast, even with no strike atlas.
+            if (!side)
+            {
+                spread -= direction * .038f * stroke;
+                sweep += direction * .033f * follow;
+            }
+            else crown -= pitch * .42f * follow;
+            // Recover in two beats. Heavy frames compress as the gun resets,
+            // blades reopen after crossing, floating fins trail behind the torso.
+            float reset = t < 1f ? Pulse(t, .66f, .84f, 1f) * _amplitude : 0f;
+            bool heavy = _gesture is Gesture.Artillery or Gesture.Punch or Gesture.Slabs;
+            if (heavy)
+            {
+                crown += .031f * reset;
+                sweep -= .022f * settle;
+            }
+            else if (_gesture == Gesture.TwinBlades)
+            {
+                spread += .041f * reset;
+                roll -= .034f * reset;
+            }
+            else
+            {
+                sweep += .035f * reset;
+                crown -= .022f * settle;
+            }
             body = new Vector4(side ? lean * stroke : 0f,
-                idle * (_gesture is Gesture.Artillery or Gesture.Punch ? .019f : .031f) + lift * stroke + (side ? 0f : .030f * direction * stroke),
+                idle * (heavy ? .019f : .031f) + lift * stroke + (side ? 0f : .030f * direction * stroke)
+                    + (heavy ? -.022f : .013f) * reset,
                 side ? pitch * stroke : direction * roll, fire * .16f);
             parts = new Vector4(spread, sweep, crown, side ? 0f : direction * lean * stroke);
         }

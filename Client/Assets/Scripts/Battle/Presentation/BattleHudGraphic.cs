@@ -166,7 +166,7 @@ namespace MyDefense.Battle.Presentation
             new Vector2(r.xMin,r.yMax - cut), new Vector2(r.xMin,r.yMin + cut)
         };
 
-        // A feathered pool of light follows the tile's near edge. It never obscures the unit's face.
+        // A narrow, feathered pool of light just below the painted feet.
         private static void GradeAura(VertexHelper mesh, Rect rect, Color32 tint)
         {
             const int segments = 20;
@@ -174,14 +174,14 @@ namespace MyDefense.Battle.Presentation
             {
                 float u = i * 2f / segments - 1f;
                 float falloff = 1f - u * u;
-                float x = rect.center.x + u * .38f * rect.width;
-                float y = rect.yMin + (.11f + .062f * u * u) * rect.height;
+                float x = rect.center.x + u * .35f * rect.width;
+                float y = rect.yMin + (.307f + .032f * u * u) * rect.height;
                 int start = mesh.currentVertCount;
-                Point(-.081f, 0);
-                Point(-.032f, 44);
-                Point(0, 173);
-                Point(.035f, 54);
-                Point(.09f, 0);
+                Point(-.066f, 0);
+                Point(-.027f, 42);
+                Point(0, 142);
+                Point(.026f, 48);
+                Point(.069f, 0);
                 if (i == 0) continue;
                 for (int v = start; v < start + 4; v++)
                 {

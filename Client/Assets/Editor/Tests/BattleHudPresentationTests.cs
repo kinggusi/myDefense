@@ -58,6 +58,118 @@ namespace MyDefenseGame.Editor.Tests
         { foreach(GameObject root in _scene.GetRootGameObjects())if(root.name=="BattleHudCanvas")return root.transform; return null; }
 
         [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void InspectingASealedUnitCannotSpendAndClosesWhenItsSlotIsCleared(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var state = new BattleHudPresentation.DisplayState
+            {
+                SelectionAlienId = 35, SelectionDetail = "베노크 · 신화", SelectionDna = "독성 DNA",
+                Foundation = "공격력 100   공속 1   사거리 3.5", SelectionLocked = true, Skill = "기본 공격",
+                MutationAlienId = 29, MutationDetail = "디아드", MutationLocked = false
+            };
+            hud.Render(state);
+            var canvas = CanvasRoot();
+            var inspect = canvas.Find("InspectSelection").GetComponent<Button>();
+            Assert.That(inspect.gameObject.activeSelf, Is.True);
+            inspect.onClick.Invoke();
+            var drawer = canvas.Find("UnitUpgradeDrawer");
+            Assert.That(drawer.Find("ActiveDna").GetComponent<Text>().text, Does.Contain("봉인").And.Contain("효과 미적용"));
+            Assert.That(drawer.Find("BaseStats").GetComponent<Text>().text, Does.Contain("기본 수치"));
+            Assert.That(drawer.Find("UnitName").GetComponent<Text>().text, Does.Contain("베노크"));
+            Assert.That(drawer.Find("UnitPortrait").GetComponent<Image>().sprite, Is.Not.Null);
+            foreach (string action in new[]{"MutationAction","NormalResonance","MythicResonance"})
+                Assert.That(drawer.Find(action).gameObject.activeSelf, Is.False);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            Assert.That(drawer.gameObject.activeSelf, Is.False);
+            Assert.That(inspect.gameObject.activeSelf, Is.False);
+        }
+
+        [Test]
+        public void ChangingMutationTargetOrUpgradePriceInvalidatesTheDisplayedPurchase()
+        {
+            BattleHudPresentation.DisplayState State() => new()
+            {
+                SessionId = "test", MutationAlienId = 29, MutationType = "NONE", CanMutate = true,
+                MutationSlot = 3, MutationPrice = 300, CanNormalResonance = true, NormalPrice = 400,
+                CanMythicResonance = true, MythicPrice = 800
+            };
+            var shown = State();
+            var current = State();
+            Assert.True(current.MatchesMutation(shown));
+            current.MutationSlot++;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.MutationPrice++;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.MutationLocked = true;
+            Assert.False(current.MatchesMutation(shown));
+            current = State(); current.NormalLevel++;
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.NORMAL));
+            Assert.True(current.MatchesUpgrade(shown,CanonicalResonanceTrack.MYTHIC));
+            current.MythicPrice++;
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.MYTHIC));
+            current = State(); current.SessionId = "another";
+            Assert.False(current.MatchesUpgrade(shown,CanonicalResonanceTrack.NORMAL));
+            Assert.False(current.MatchesMutation(shown));
+        }
+
+        [TestCase("MutationAction")]
+        [TestCase("NormalResonance")]
+        [TestCase("MythicResonance")]
+        public void ASecondTouchCannotRetargetAHeldDrawerPurchase(string key)
+        {
+            BattleHudPresentation.DisplayState Offer(int revision) => new()
+            {
+                SessionId = "active", MutationAlienId = 29, MutationSlot = 3 + revision,
+                CanMutate = true, MutationPrice = 300, CanNormalResonance = true,
+                NormalPrice = 400 + revision, CanMythicResonance = true, MythicLevel = revision
+            };
+            var hud = CreateHud();
+            hud.Render(Offer(0));
+            Invoke(hud, "ToggleDrawer", key == "MutationAction");
+            var button = CanvasRoot().Find("UnitUpgradeDrawer/" + key).GetComponent<Button>();
+            int clicks = 0;
+            button.onClick.AddListener(() => clicks++);
+            var touch = new PointerEventData(_testEvents) { pointerId = 3 };
+            void Release()
+            {
+                button.OnPointerUp(touch);
+                button.OnPointerClick(touch);
+            }
+            button.OnPointerDown(touch);
+            hud.Render(Offer(1));
+            hud.Render(Offer(0)); // Switching back must not revive a cancelled press.
+            Release();
+            Assert.That(clicks, Is.Zero);
+            button.OnPointerDown(touch);
+            hud.Render(Offer(0));
+            Release();
+            Assert.That(clicks, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void WaveSignalsAreNonBlockingAndSkipRecoveredWaves()
+        {
+            var hud = CreateHud();
+            var state = new BattleHudPresentation.DisplayState { SessionId="first", Wave=1, Match=MatchState.RUNNING };
+            hud.Render(state);
+            var signal = CanvasRoot().Find("WaveSignal");
+            var label = signal.Find("Message").GetComponent<Text>();
+            Assert.True(signal.gameObject.activeSelf);
+            Assert.False(signal.GetComponent<CanvasGroup>().blocksRaycasts);
+            Assert.That(label.text, Does.Contain("전투 시작"));
+            state.SessionId="rejoin"; state.Wave=19;
+            hud.Render(state);
+            Assert.False(signal.gameObject.activeSelf);
+            state.BossActive=true; state.Wave=20; hud.Render(state);
+            Assert.That(label.text,Does.Contain("보스"));
+            state.Match=MatchState.CLEARED; hud.Render(state);
+            Assert.That(label.text,Does.Contain("클리어"));
+        }
+
+        [TestCase(320,640)]
         [TestCase(360,740)]
         [TestCase(390,844)]
         [TestCase(844,390)]

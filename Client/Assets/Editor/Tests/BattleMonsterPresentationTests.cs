@@ -55,6 +55,95 @@ namespace MyDefenseGame.Editor.Tests
         }
         private BattleMonsterArtView View(GameObject root,string id="NORMAL_MONSTER",float scale=1)
         {var view=root.AddComponent<BattleMonsterArtView>();_views.Add(view);Assert.That(view.Configure(_catalog,id,scale),Is.True);return view;}
+        [Test]
+        public void PlanetBossHitFadesBetweenShotsAndDoesNotHideTheWarning()
+        {
+            var root = Monster(out var stat);
+            var view = View(root);
+            Assert.True(view.Configure(_catalog,"WAVE_BOSS",2,null,"NEPTUNE",.5f));
+            var block = new MaterialPropertyBlock();
+            stat.ApplyNetworkState(55,100,false);
+            float end = Get<float>(view,"_flashUntil");
+            view.UpdatePresentation(root.transform.position,false,end-.045f);
+            view.BodyRenderer.GetPropertyBlock(block);
+            Assert.AreEqual(.25f,block.GetFloat("_Flash"),.01f);
+            Assert.Greater(block.GetVector("_BossCue").x,0);
+            view.UpdatePresentation(root.transform.position,false,end);
+            view.BodyRenderer.GetPropertyBlock(block);
+            Assert.AreEqual(0,block.GetFloat("_Flash"));
+            stat.ApplyNetworkState(45,100,false);
+            view.UpdatePresentation(root.transform.position,false,end+.01f);
+            view.BodyRenderer.GetPropertyBlock(block);
+            Assert.AreEqual(1,block.GetVector("_BossCue").w);
+            view.UpdatePresentation(root.transform.position,true,end+.02f);
+            view.UpdatePresentation(root.transform.position,true,end+.52f);
+            view.BodyRenderer.GetPropertyBlock(block);
+            Assert.GreaterOrEqual(block.GetVector("_BossCue").y,.49f);
+            Assert.AreEqual(0,block.GetFloat("_Flash"));
+        }
+
+        [Test]
+        public void PlanetSurfaceLivesUntilFinalViewAndHealthClearsTheBodyThroughTurns()
+        {
+            var root = Monster(out _);
+            var health = Health(root,out RectTransform canvas,out _);
+            var a = View(root);
+            var b = View(Monster(out _));
+            foreach (var view in new[]{a,b}) Assert.True(view.Configure(_catalog,"WAVE_BOSS",2,null,"URANUS"));
+            var mesh = a.BodyRenderer.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreSame(mesh,b.BodyRenderer.GetComponent<MeshFilter>().sharedMesh);
+            b.ReleaseArtwork();
+            Assert.True(mesh != null);
+            var block = new MaterialPropertyBlock();
+            float now = Time.unscaledTime;
+            a.UpdatePresentation(root.transform.position+Vector3.forward,false,now+.1f);
+            a.BodyRenderer.GetPropertyBlock(block);
+            Assert.Greater(block.GetVector("_Gait").z,0);
+            Invoke(health,"LateUpdate");
+            Assert.Greater(a.BodyRenderer.transform.InverseTransformPoint(canvas.position).y,.65f);
+            a.UpdatePresentation(root.transform.position,false,now+.2f);
+            a.UpdatePresentation(root.transform.position-Vector3.forward,false,now+.3f);
+            a.BodyRenderer.GetPropertyBlock(block);
+            Assert.Less(block.GetVector("_Gait").z,0);
+            a.ReleaseArtwork();
+            Assert.True(mesh == null);
+        }
+
+        [TestCase("NORMAL_MONSTER",0)]
+        [TestCase("ELITE_MONSTER",1)]
+        [TestCase("WAVE_BOSS",2)]
+        public void PlanetPaintIsScopedToOneViewAndRestoresNeutralDailyArt(string monsterId,int rank)
+        {
+            var root = Monster(out var stat);
+            var view = View(root,monsterId);
+            var block = new MaterialPropertyBlock();
+            var skins = new HashSet<Color>();
+            var cuts = new HashSet<Vector4>();
+            Vector3 before = root.transform.position;
+            foreach (var map in new[]{"NEPTUNE","URANUS","SATURN","JUPITER","MARS","EARTH","VENUS","MERCURY","SUN"})
+            {
+                Assert.True(view.Configure(_catalog,monsterId,1,null,map,.5f));
+                view.BodyRenderer.GetPropertyBlock(block);
+                Assert.True(skins.Add(block.GetColor("_Shell")));
+                Assert.That(block.GetVector("_Planet").y,Is.EqualTo(rank));
+                Assert.Greater(block.GetVector("_Cell").z,0);
+                Assert.AreEqual(1f,block.GetVector("_Planet").z);
+                Assert.IsTrue(cuts.Add(block.GetVector("_Cell")));
+                Assert.AreEqual("Fauna"+((skins.Count-1)/3+1),block.GetTexture("_MainTex").name);
+                Assert.Greater(view.BodyRenderer.GetComponent<MeshFilter>().sharedMesh.vertexCount,4);
+                view.UpdatePresentation(before+Vector3.right,false,Time.unscaledTime+.1f);
+                Assert.Less(view.BodyRenderer.transform.localScale.x,0);
+                view.UpdatePresentation(before,false,Time.unscaledTime+.2f);
+                Assert.Greater(view.BodyRenderer.transform.localScale.x,0);
+                Assert.AreEqual(before,root.transform.position);
+            }
+            Assert.True(view.Configure(_catalog,monsterId,1,null,"DAILY_CULTIVATION_ZONE"));
+            view.BodyRenderer.GetPropertyBlock(block);
+            Assert.AreEqual(0,block.GetVector("_Planet").x);
+            Assert.AreEqual(0,block.GetVector("_Planet").z);
+            Assert.AreEqual(100,stat.CurrentHp);
+        }
+
         private MonsterHealthView Health(GameObject root,out RectTransform canvas,out TMP_Text text)
         {
             var canvasObject=Create("Existing HP canvas",typeof(RectTransform),typeof(Canvas));canvasObject.transform.SetParent(root.transform,false);canvas=(RectTransform)canvasObject.transform;

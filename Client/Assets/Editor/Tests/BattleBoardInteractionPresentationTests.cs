@@ -236,6 +236,10 @@ namespace MyDefenseGame.Editor.Tests
                 }
                 largestLegend = Mathf.Max(largestLegend, previous);
             }
+            // Catalogue ratios are independent of the camera, the owner's side and the unit pose.
+            float[] original = { 108,112,114,114,105,109,108,106,116,111,107,112,118,109,106,112 };
+            for (int i = 0; i < original.Length; i++)
+                Assert.That(Height(29+i), Is.EqualTo(1.10f / .88f * original[i] * .0105f).Within(.0001f));
             foreach (int id in new[] {31,32})
                 Assert.Greater(Height(id), largestLegend * 1.15f, "Puppeteer " + id);
         }
@@ -440,7 +444,7 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
-        public void AllFiveGradeGlowsAreTranslucentAndFitTheBottomOfSmallTiles()
+        public void AllFiveGradeGlowsAreTranslucentAndFollowTheRaisedFootOnSmallTiles()
         {
             var graphic = Create("Grade light",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic))
                 .GetComponent<BattleHudGraphic>();
@@ -462,7 +466,9 @@ namespace MyDefenseGame.Editor.Tests
                 {
                     mesh.PopulateUIVertex(ref v,i);
                     Assert.That(v.position.x,Is.InRange(rect.xMin,rect.xMax));
-                    Assert.That(v.position.y,Is.InRange(rect.yMin,rect.yMin+rect.height*.27f));
+                    float height = (v.position.y - rect.yMin) / rect.height;
+                    Assert.That(height, Is.InRange(.23f, .42f));
+                    if (v.color.a > 130) Assert.That(height, Is.InRange(.30f, .32f));
                     Assert.AreEqual(tint.r, v.color.r);
                     Assert.AreEqual(tint.g, v.color.g);
                     Assert.AreEqual(tint.b, v.color.b);

@@ -94,6 +94,18 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
+        public void BossCueUsesTheEnabledHpPatternForItsActualWave()
+        {
+            Assert.That(Invoke<bool>("EnsureBalanceInitialized"), Is.True);
+            Assert.That(Invoke<float>("BossWarningRatio", 9), Is.Zero);
+            Assert.That(Invoke<float>("BossWarningRatio", 10), Is.EqualTo(.5f).Within(.001f));
+            var normalize = typeof(BattleBossPatternRuntime).GetMethod("NormalizeHpThreshold",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            foreach (float threshold in new[]{ .5f, 50f })
+                Assert.That(normalize.Invoke(null, new object[]{ threshold }), Is.EqualTo(.5f));
+        }
+
+        [Test]
         public void StartNextWave_SelectsRoundOneFromCatalog()
         {
             Assert.That(Invoke<bool>("TryBeginNextWave"), Is.True);

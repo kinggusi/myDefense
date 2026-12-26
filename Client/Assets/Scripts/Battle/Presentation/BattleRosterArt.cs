@@ -26,13 +26,31 @@ namespace MyDefense.Battle.Presentation
             108,112,114,114,105,109,108,106,116,111,107,112,118,109,106,112
         };
 
-        // A silhouette has one size on both boards, even when a neighbour moves or the camera flips.
-        internal static float TileRatio(long id) => id is >= 1 and <= Count ? Sizes[id - 1] * .01f : 1f;
+        // Contact patches keep their catalogue size. Only the Mythic body grows above the socket.
+        internal static float FootprintRatio(long id) => id is >= 1 and <= Count ? Sizes[id - 1] * .01f : 1f;
+        internal static float TileRatio(long id) => FootprintRatio(id) * (id is >= 29 and <= Count ? 1.05f : 1f);
+
+        // Linear light on crests and armour. Keep the eyes and dark outlines legible at 32 px.
+        internal static Vector4 RankLight(long id) => id switch
+        {
+            >= 29 and <= Count => new(1f, .34f, .69f, 1f),
+            >= 1 and <= 7 => new(.27f, 1f, .61f, .76f),
+            >= 8 and <= 14 => new(1f, .69f, .22f, .50f),
+            >= 15 and <= 21 => new(.68f, .51f, 1f, .28f),
+            _ => Vector4.zero
+        };
 
         private static readonly string[] Sheets = { "Legend", "Unique", "Epic", "Normal", "Mythic" };
         private static readonly string[] Suffixes = { "", "Side", "Rear" };
         private static readonly BattleUnitPoseArt[] Bodies = new BattleUnitPoseArt[Count];
         private static readonly BattleUnitPoseArt[] Featured = new BattleUnitPoseArt[4];
+        private static readonly BattleUnitPoseArt[] Ready = new BattleUnitPoseArt[3];
+        // Authored at 2172 x 724. Register the bottom of each silhouette against
+        // the same 6% gutter as the attack sheets. The cannon extends into cell 2.
+        private static readonly RectInt[] ReadyFrames =
+        {
+            new(42, 40, 640, 640), new(707, 16, 700, 700), new(1418, 6, 724, 712)
+        };
         private static Texture2D _portraits;
 
         public static string Label(long id) => id switch
@@ -48,7 +66,34 @@ namespace MyDefense.Battle.Presentation
         {
             System.Array.Clear(Bodies, 0, Bodies.Length);
             System.Array.Clear(Featured, 0, Featured.Length);
+            System.Array.Clear(Ready, 0, Ready.Length);
             _portraits = null;
+        }
+
+        // Front guard only. Keep the portrait, inspection and strike paths independent.
+        internal static BattleUnitPoseArt ReadyPose(long id)
+        {
+            int index = id switch { 1 => 0, 2 => 1, 30 => 2, _ => -1 };
+            if (index < 0) return null;
+            if (Ready[index]?.Pose(BattleArtPose.Idle)?.Available == true) return Ready[index];
+            var texture = Resources.Load<Texture2D>("Battle/Roster/Ready");
+            if (texture == null || texture.width < 3 || Mathf.Abs(texture.width - 3 * texture.height) > 4)
+            {
+                Debug.LogWarning("Missing or invalid Battle atlas Battle/Roster/Ready");
+                return null;
+            }
+            RectInt src = ReadyFrames[index];
+            float sx = texture.width / 2172f, sy = texture.height / 724f;
+            var rect = new RectInt(Mathf.RoundToInt(src.x * sx), Mathf.RoundToInt(src.y * sy),
+                Mathf.RoundToInt(src.width * sx), Mathf.RoundToInt(src.height * sy));
+            var anchor = new Vector3(.5f, 0f, index == 2 ? 750f * sy : rect.height);
+            var idle = BattleDirectionArt.Roster(new[] { texture, texture, texture },
+                new[] { rect, rect, rect }, new[] { anchor, anchor, anchor });
+            var shape = index switch
+            {
+                0 => BattleReliefShape.Narrow, 1 => BattleReliefShape.Pilot, _ => BattleReliefShape.Armour
+            };
+            return Ready[index] = BattleUnitPoseArt.Roster(idle, null, shape);
         }
 
         public static bool TryGet(long id, out BattleUnitPoseArt body)

@@ -151,6 +151,21 @@ namespace MyDefense.Battle
 
         public int CurrentRound => _currentRound;
         public string CurrentWaveId => _currentWaveSpec?.WaveId;
+
+        // Read only. Both peers resolve the same cue using the replicated spawn wave.
+        internal float BossWarningRatio(int wave)
+        {
+            if (wave <= 0 || _runtimeSession?.MapId?.StartsWith("DAILY_", StringComparison.Ordinal) == true) return 0f;
+            var catalog = _battleBalanceProvider?.Catalog;
+            if (catalog == null || !catalog.Waves.TryGetByRound(wave, out var entry)) return 0f;
+            var patterns = catalog.BossPatterns.GetByWave(entry.WaveId);
+            if (patterns == null) return 0f;
+            foreach (var p in patterns)
+                if (p.Enabled && p.TriggerType == BossTriggerType.HP_PERCENT &&
+                    (p.PatternType == BossPatternType.CAST_SKILL || p.PatternType == BossPatternType.SET_MOVE_SPEED_MULTIPLIER))
+                    return Mathf.Clamp01(BattleBossPatternRuntime.NormalizeHpThreshold(p.TriggerValue));
+            return 0f;
+        }
         public bool IsCurrentWaveBoss => _isCurrentWaveBoss;
         internal bool WaitingForRegularCleanup => _dailyBattlePlan == null && !_isFaulted
             && _matchState == MatchState.RUNNING && _isWaveRunning && !_isCurrentWaveBoss && !_isBossActive
