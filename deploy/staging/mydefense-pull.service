@@ -1,0 +1,15 @@
+[Unit]
+Description=Pull a verified MyDefense dev build
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mydefense-deploy
+RuntimeDirectory=mydefense-pull
+EnvironmentFile=/etc/mydefense/staging-github.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/mydefense/pull.py
+TimeoutStartSec=12min
+PrivateTmp=yes
+ProtectHome=yes
+LimitCORE=0

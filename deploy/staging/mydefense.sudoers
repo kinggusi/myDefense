@@ -1,0 +1,1 @@
+mydefense-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl start mydefense-migrate.service, /usr/bin/systemctl restart mydefense.service, /usr/bin/systemctl stop mydefense.service

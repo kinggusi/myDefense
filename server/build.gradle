@@ -58,7 +58,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-websocket'
 	implementation 'org.springframework.security:spring-security-oauth2-jose'
 	compileOnly 'org.projectlombok:lombok'
-	//runtimeOnly 'com.mysql:mysql-connector-j'
+	runtimeOnly 'com.mysql:mysql-connector-j'
 	runtimeOnly 'com.h2database:h2' // 로컬 테스트용
 	annotationProcessor 'org.projectlombok:lombok'
 	testImplementation 'org.springframework.boot:spring-boot-starter-test' // 테스트 통합 스타터
@@ -71,6 +71,7 @@ tasks.named('test') {
 }
 
 sourceSets {
+    stagingMigration
     balanceTool {
         java {
             srcDirs = ['src/balanceTool/java']
@@ -96,9 +97,28 @@ configurations {
 }
 
 dependencies {
+    stagingMigrationImplementation 'org.flywaydb:flyway-core'
+    stagingMigrationRuntimeOnly 'org.flywaydb:flyway-mysql'
+    stagingMigrationRuntimeOnly 'com.mysql:mysql-connector-j'
     balanceToolImplementation 'org.apache.poi:poi-ooxml:5.2.3'
     balanceToolTestImplementation 'org.springframework.boot:spring-boot-starter-test'
     balanceToolTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Deployment-only entry point. Do not put Flyway or migration credentials on the API classpath.
+tasks.register('stagingMigrator', org.springframework.boot.gradle.tasks.bundling.BootJar) {
+    targetJavaVersion = JavaVersion.VERSION_17
+    mainClass = 'com.denfense.migration.MigrateStaging'
+    classpath = sourceSets.stagingMigration.runtimeClasspath
+    // Local launchers pick the newest non-plain JAR under build/libs.
+    destinationDirectory = layout.buildDirectory.dir('migration')
+    archiveFileName = 'staging-migrator.jar'
+}
+
+tasks.register('stagingRelease', Sync) {
+    into layout.buildDirectory.dir('staging')
+    from(tasks.named('bootJar')) { rename { 'server.jar' } }
+    from(tasks.named('stagingMigrator'))
 }
 
 task convertBalance(type: JavaExec) {

@@ -38,7 +38,7 @@ public class GachaPurchase {
     private GachaPurchaseStatus status;
 
     @Lob
-    @Column(name = "response_json")
+    @Column(name = "response_json", length = org.hibernate.Length.LONG32)
     private String responseJson;
 
     @CreatedDate
