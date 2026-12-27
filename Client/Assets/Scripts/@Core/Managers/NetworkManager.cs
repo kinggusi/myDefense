@@ -15,9 +15,8 @@ public class NetworkManager : MonoBehaviour
     void Awake()
     {
         if (Instance != null && Instance != this) { Destroy(this); return; }
+        BaseUrl = RuntimeEnvironmentConfig.ResolveNetworkUrl(BaseUrl);
         Instance = this;
-        if (RuntimeEnvironmentConfig.HasApiBaseUrlOverride) BaseUrl = RuntimeEnvironmentConfig.ApiBaseUrl;
-        else if (string.IsNullOrWhiteSpace(BaseUrl)) BaseUrl = RuntimeEnvironmentConfig.DefaultApiBaseUrl;
         DontDestroyOnLoad(gameObject);
     }
     private void OnDestroy() { if (Instance == this) Instance = null; }

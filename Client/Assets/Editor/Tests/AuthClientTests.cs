@@ -11,6 +11,22 @@ using UnityEngine;
 
 public sealed class AuthClientTests
 {
+    [Test] public void TesterApprovalDisplaysOnlyValidatedNonSecretId()
+    {
+        var error = new AuthHttpResult { Status = 403,
+            Body = "{\"code\":\"STAGING_APPROVAL_REQUIRED\",\"message\":\"abcdefgh012345678901\"}" };
+        Assert.IsNull(AuthSession.TesterApprovalNumber(error));
+        error.Body = error.Body.Replace("abcdefgh", "abcdefab");
+        Assert.That(AuthSession.FriendlyError(error), Does.Contain("ABCD-EFAB-0123-4567-8901"));
+        error.Status = 401;
+        Assert.IsNull(AuthSession.TesterApprovalNumber(error));
+        error.Status = 403;
+        error.Body = error.Body.Replace("STAGING_APPROVAL_REQUIRED", "ACCOUNT_ACCESS_DENIED");
+        Assert.IsNull(AuthSession.TesterApprovalNumber(error));
+        error.Body = "<html>token redacted</html>";
+        Assert.That(AuthSession.FriendlyError(error), Does.Not.Contain("redacted"));
+    }
+
     [Test] public void RejectedPostIsNotReplayedAndExplicitRetryRefreshesSamePayload()
     {
         using (var fixture = new SessionFixture())
@@ -197,6 +213,55 @@ public sealed class AuthClientTests
         {
             UnityEngine.Object.DestroyImmediate(shopRoot); UnityEngine.Object.DestroyImmediate(breedingRoot);
             UnityEngine.Object.DestroyImmediate(networkRoot); NetworkManager.Instance = previousNetwork;
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void MobileGuestReopensSameAccountAfterRestart(bool refreshRejected)
+    {
+        var vault = new MobileCredentialStoreTests.TestVault();
+        string guest = null;
+        for (int run = 0; run < 2; run++)
+        {
+            using var fixture = new SessionFixture();
+            var session = fixture.Session;
+            typeof(AuthSession).GetProperty("User").SetValue(session, null);
+            fixture.Set("accessToken", null);
+            fixture.Set("credential", null);
+            fixture.Set("store", new NativeSecureCredentialStore(fixture.Endpoint, vault));
+            Assert.IsTrue(session.TryLoadCredential());
+            Assert.AreEqual(run == 1, session.HasCredential);
+            var calls = new List<string>();
+            fixture.Transport((path, method, json, bearer) =>
+            {
+                calls.Add(path);
+                if (path == "/auth/refresh")
+                {
+                    Assert.AreEqual("rotated", JsonUtility.FromJson<RefreshRequest>(json).refreshToken);
+                    if (refreshRejected) return new AuthHttpResult { Status = 401 };
+                }
+                else
+                {
+                    Assert.AreEqual("/auth/guest", path);
+                    string sent = JsonUtility.FromJson<GuestRequest>(json).guestSecret;
+                    if (run == 0) guest = sent;
+                    Assert.IsTrue(sent == guest && guest == CredentialEnvelopeCodec.Decode(vault.Stored, fixture.Endpoint).guestSecret);
+                }
+                var response = fixture.Tokens("access");
+                var tokens = JsonUtility.FromJson<AuthTokens>(response.Body);
+                tokens.user.isGuest = true;
+                response.Body = JsonUtility.ToJson(tokens);
+                return response;
+            });
+            bool ok = false;
+            Drain(run == 0 ? session.SignInGuest(v => ok = v) : session.Restore(v => ok = v));
+            Assert.IsTrue(ok);
+            Assert.IsTrue(session.User.isGuest);
+            Assert.AreEqual(7, session.User.userId);
+            CollectionAssert.AreEqual(run == 0 ? new[] { "/auth/guest" }
+                : refreshRejected ? new[] { "/auth/refresh", "/auth/guest" } : new[] { "/auth/refresh" }, calls);
+            vault = new MobileCredentialStoreTests.TestVault { Stored = vault.Stored };
         }
     }
 

@@ -15,6 +15,7 @@ import java.util.Map;
 public class AuthRequestFilter extends OncePerRequestFilter {
     private final AuthService auth;
     private final AuthEnvironment environment;
+    private final StagingTesterGate testers;
     private final ObjectMapper json;
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -30,6 +31,8 @@ public class AuthRequestFilter extends OncePerRequestFilter {
                 if (!header.startsWith("Bearer ") || header.length() > 8192 || header.length() <= 7)
                     throw AuthException.unauthorized();
                 request.setAttribute(AccountAccess.PRINCIPAL_ATTRIBUTE, auth.authenticate(header.substring(7)));
+            } else if (testers.requiresPrincipal(request.getMethod(), path)) {
+                throw AuthException.unauthorized();
             }
             chain.doFilter(request, response);
         } catch (AuthException failure) {

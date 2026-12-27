@@ -19,6 +19,12 @@ class StagingReadinessController {
     private final ApplicationAvailability availability;
     private final JdbcTemplate jdbc;
 
+    // Loopback-only Nginx auth_request probe. Builds without the tester gate have no such route.
+    @GetMapping("/internal/tester-gate")
+    ResponseEntity<Void> testerGate() {
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
     @GetMapping("/internal/ready")
     ResponseEntity<Void> ready() {
         boolean up = availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC && databaseReady();

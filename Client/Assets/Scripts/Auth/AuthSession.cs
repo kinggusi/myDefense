@@ -46,7 +46,9 @@ namespace MyDefense.Auth
             string profile = "default";
             if (Application.isEditor || Debug.isDebugBuild)
                 profile = Environment.GetEnvironmentVariable("MYDEFENSE_AUTH_PROFILE") ?? profile;
-            var credentialStore = new SecureCredentialStore(DevelopmentLoginPolicy.CredentialDirectory(Application.persistentDataPath, profile, developmentAccount), endpoint);
+            var credentialStore = SecureCredentialStoreFactory.Create(
+                DevelopmentLoginPolicy.CredentialDirectory(Application.persistentDataPath, profile, developmentAccount), endpoint,
+                SecureCredentialStoreFactory.LogicalProfile(profile, developmentAccount));
             var session = new GameObject("AuthSession").AddComponent<AuthSession>();
             session.ApiBaseUrl = endpoint;
             session.DevelopmentAccount = developmentAccount;
@@ -278,12 +280,38 @@ namespace MyDefense.Auth
                     Error = request.result == UnityWebRequest.Result.Success ? null : "요청을 완료하지 못했습니다." });
             }
         }
+        [Serializable]
+        private sealed class ApprovalResponse
+        {
+            public string code = "";
+            public string message = "";
+        }
+
+        // The tester ID is not a login secret. Never render arbitrary server text.
+        public static string TesterApprovalNumber(AuthHttpResult response)
+        {
+            if (response == null || response.Status != 403 || string.IsNullOrEmpty(response.Body)
+                || response.Body.Length > 512) return null;
+            ApprovalResponse error;
+            try { error = JsonUtility.FromJson<ApprovalResponse>(response.Body); }
+            catch (ArgumentException) { return null; }
+            if (error?.code != "STAGING_APPROVAL_REQUIRED" || error.message?.Length != 20) return null;
+            foreach (char c in error.message)
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return null;
+            return error.message.ToUpperInvariant().Insert(16, "-").Insert(12, "-").Insert(8, "-").Insert(4, "-");
+        }
+
         public static string FriendlyError(AuthHttpResult response)
         {
             if (response == null || response.Status == 0) return "서버에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도해 주세요.";
             if (response.Status == 503) return "로그인 서버 또는 계정 연동 설정이 아직 준비되지 않았습니다.";
             if (response.Status == 429) return "요청이 많습니다. 잠시 후 다시 시도해 주세요.";
             if (response.Status == 401) return "계정 확인이 필요합니다. 다시 시도해 주세요.";
+            if (response.Status == 403)
+            {
+                string number = TesterApprovalNumber(response);
+                if (number != null) return "관리자에게 테스트 승인 번호를 알려 주세요\n" + number;
+            }
             return "요청을 완료하지 못했습니다. 다시 시도해 주세요. (" + response.Status + ")";
         }
     }

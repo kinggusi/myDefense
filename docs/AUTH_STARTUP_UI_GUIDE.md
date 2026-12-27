@@ -26,7 +26,7 @@
 - Windows의 게스트 복구 키/Refresh Token은 DPAPI 암호화 파일로 보관한다. Access Token은 메모리에만 둔다. 동일 파일 동시 사용은 잠금으로 차단한다.
 - 한 PC의 두 개발 실행 계정은 시작 전 서로 다른 `MYDEFENSE_AUTH_PROFILE`을 사용한다. 이 변수는 Editor/Development 전용이다. API 주소별 저장 공간도 분리된다.
 - 파일이나 비밀 키를 삭제해 새 계정을 만드는 동작은 제공하지 않는다. 저장소 오류가 나면 기존 자료를 보존하고 중단한다.
-- **Android Keystore/iOS Keychain 구현은 아직 없다. 모바일에서는 평문으로 우회하지 않고 차단한다.** 기기 빌드 검증 전 플랫폼 저장소 구현이 필요하다.
+- Android 플레이어는 Android Keystore로 게스트 복구 키·Refresh Token을 보호한다. 앱의 백업 제외 저장소를 사용하며 앱 데이터 삭제·재설치·기기 변경 후에는 게스트 계정을 복구할 수 있다고 보장하지 않는다. 키 유실·손상 시 평문 저장이나 새 계정 덮어쓰기를 하지 않는다. iOS는 아직 미지원이다. [스테이징 빌드 및 기기 확인](test-reports/AUTH-ANDROID-STAGING.md).
 - 기본 프로필의 H2/create-drop은 영속 운영 계정 DB가 아니다. `local`은 파일 DB + `update`로 분리했다([로컬 보존 가이드](LOCAL_PERSISTENCE_GUIDE.md)). 클라이언트 복구 키가 남아 있어도 서버 DB를 지우면 계정 데이터는 복구되지 않는다.
 
 ### Editor 개발 계정 선택

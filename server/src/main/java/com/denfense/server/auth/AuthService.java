@@ -17,6 +17,7 @@ public class AuthService {
     public static final long REFRESH_SECONDS = 30L * 24 * 60 * 60;
     private final GuestAccountWriter guestWriter;
     private final GuestCredentialRepository guests;
+    private final StagingTesterGate testers;
     private final UserRepository users;
     private final RefreshSessionRepository refreshTokens;
     private final AuthSessionFamilyRepository families;
@@ -29,6 +30,7 @@ public class AuthService {
         jwt.requireAvailable();
         AuthSecrets.requireSecret(secret);
         String hash = AuthSecrets.hash(secret);
+        testers.requireGuestHash(hash);
         long userId;
         try { userId = guestWriter.findOrCreate(hash); }
         catch (DataIntegrityViolationException race) {
@@ -43,6 +45,7 @@ public class AuthService {
     public AuthDtos.SessionResponse createSession(long userId) {
         jwt.requireAvailable();
         User user = users.findById(userId).orElseThrow(AuthException::unauthorized);
+        testers.requireUser(userId);
         Instant expiresAt = Instant.now().plusSeconds(REFRESH_SECONDS);
         String familyId = UUID.randomUUID().toString();
         families.saveAndFlush(new AuthSessionFamily(familyId, user, expiresAt));
@@ -65,6 +68,7 @@ public class AuthService {
             throw AuthException.unauthorized();
         }
         if (!current.getExpiresAt().isAfter(Instant.now())) throw AuthException.unauthorized();
+        testers.requireUser(family.getUser().getId());
         current.consume();
         refreshTokens.save(current);
         return issue(family.getUser(), family.getId(), family.getExpiresAt());
@@ -86,6 +90,7 @@ public class AuthService {
         AuthSessionFamily family = families.findById(decoded.getClaimAsString("sid"))
                 .orElseThrow(AuthException::unauthorized);
         if (!family.activeAt(Instant.now()) || family.getUser().getId() != userId) throw AuthException.unauthorized();
+        testers.requireUser(userId);
         return new AccountPrincipal(userId, family.getUser().getUsername(), family.getId());
     }
 
