@@ -14,6 +14,23 @@ public sealed class LobbyBattleFlowTests
     const string Id = "01234567-89ab-cdef-0123-456789abcdef";
     const string Map = "NEPTUNE";
 
+    [Test] public void AlphaBattleRequiresLocalDevelopmentOrPinnedStagingPlayer()
+    {
+        const string host = "https://staging.example.test/api";
+        const string local = "http://localhost:8080/api";
+        Assert.True(AlphaBattleAccess.Evaluate(local, "local", true, null));
+        Assert.False(AlphaBattleAccess.Evaluate(local, "dev", false, null));
+        Assert.False(AlphaBattleAccess.Evaluate(host, "dev", true, null));
+        Assert.False(AlphaBattleAccess.Evaluate(host, "staging", true, null));
+        Assert.False(AlphaBattleAccess.Evaluate(host, "production", true, host));
+        Assert.True(AlphaBattleAccess.Evaluate(host, "staging", false, host));
+        Assert.False(AlphaBattleAccess.Evaluate(local, "staging", true, local));
+        Assert.False(AlphaBattleAccess.Evaluate("http://example.test/api", "staging", false, "http://example.test/api"));
+        Assert.False(AlphaBattleAccess.Evaluate(host + "/x", "staging", true, host));
+        Assert.False(AlphaBattleAccess.Evaluate("https://other.example.test/api", "staging", false, host));
+        Assert.False(BattleSessionRosterRegistrar.IsLocalOrDev("staging"));
+    }
+
     [Test] public void PlanetRecordRequiresCorrectUserWaveAndWholeOrderedCatalog()
     {
         var data = new Progress { userId = 6, maxWave = 80, planets = PlanetContentCatalog.CanonicalMapIds

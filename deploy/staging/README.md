@@ -11,11 +11,19 @@
 승인 파일이 없거나 잘못되면 차단한다. CI의 MYDEFENSE_TESTERS_FILE 경로 재지정은 실서버에서 사용하지 않는다.
 최초 한 번, 새 JAR 배포 후 기존 HTTPS 확인 전용 설정에서 검토한 이 디렉터리의 파일들로
 `sudo bash install-testers.sh <인증서의 IPv4>`를 실행한다. Nginx auth_request가 필요하다.
-인증·로비 정보·튜토리얼만 허용하며 SSH 제한과 요청량 제한은 그대로 유지한다.
+이미 승인제를 설치한 서버는 같은 디렉터리에서 `sudo bash update-game-routes.sh <인증서의 IPv4>`로
+기존 HTTPS 사이트만 교체한다. 설치 전 설정과 다르면 중단하며 변경 후 검사 실패 시 되돌린다.
+GAME ROUTES READY는 Nginx 경로 검사 결과다. GAME API BUILD PENDING이면 새 JAR 배포 후
+같은 명령을 다시 실행해 GAME API BUILD DETECTED를 확인한다. 이후 승인된 실기기로 검증한다.
+SSH 제한·요청량 제한·승인 파일을 유지한다. 게스트 로그인과 토큰 갱신에서도 승인을 검사한다.
+허용 대상은 로비·튜토리얼·경제·상점·유닛·행성·신화 배양·클랜·퀘스트·일일 현황·본인 정산 및
+승인된 계정 간 매칭이다. 일일 입장·소탕은 개발용 결과 제출에 의존하므로 허용하지 않는다.
+매칭은 양쪽 계정 승인을 재확인한다. 테스트 정산은 운영 전투 퀘스트·최고 웨이브에 반영하지 않는다.
+구버전 앱에서 매칭을 쓸 수 없으므로 새 스테이징 APK를 기존 앱 위에 설치한다.
 관리자는 신뢰한 기기에서 표시한 번호만 `sudo mydefense-testers approve` 프롬프트에 입력한다.
 `sudo mydefense-testers list`로 조회, `sudo mydefense-testers revoke`로 차단한다.
 차단은 이후 요청부터 적용되며 계정 삭제나 세션 폐기가 아니다. 재승인하면 유효한 이전 토큰도 동작한다.
-테스트: `python3 -B deploy/staging/test_testers.py`. 실서버에 smoke.py를 실행하지 않는다.
+테스트: `python3 -B deploy/staging/test_testers.py`, `python3 -B deploy/staging/test_game_routes.py`. 실서버에 smoke.py를 실행하지 않는다.
 
 ## 최초 설정
 
@@ -55,8 +63,8 @@ curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/internal/ready
 5. 로그에서 기대한 SHA의 Ready와 HTTP 200을 모두 확인한 후에만
    `sudo systemctl enable --now mydefense-pull.timer` 실행.
    Nginx에는 HTTPS에서 필요한 /api/ 경로만 전달하고 /internal/ready는 노출하지 않는다.
-   staging과 local/dev를 함께 켜지 않는다. 개발자 로그인, 개발용 매칭/전투 등록,
-   Quest·Daily 및 모의 광고 등 개발 전용 경로는 이 검증 범위에 포함되지 않는다.
+   staging과 local/dev를 함께 켜지 않는다. 개발자 로그인, 직접 전투 등록·임의 정산,
+   모의 광고, 개발용 재화 지급과 내부 관리 경로는 외부에 열지 않는다.
    공개 접속 전에는 인증·테스트 사용자 범위·요청 제한을 따로 검증한다.
 
 ## 검증 및 복구

@@ -19,7 +19,7 @@ import java.util.*;
 
 /** Single-process alpha only. Serialize pairing, cancellation and both ready votes with the entry charge. */
 @Service
-@Profile("(local | dev) & !prod & !production")
+@Profile("(local | dev | staging) & !prod & !production")
 @RequiredArgsConstructor
 public class AlphaMatchService {
     private static final long JOIN_MS = Duration.ofMinutes(3).toMillis();
@@ -30,7 +30,10 @@ public class AlphaMatchService {
     private final SecureRandom random = new SecureRandom();
     private final PlanetProgressionService progression;
     private final BalanceVersionRegistry versions;
-    private final BattleSessionRosterAuthorityAdapter rosters;
+    private final Optional<BattleSessionRosterAuthorityAdapter> rosters;
+    private final BattlePlanetEntryService entries;
+    private final BattleSessionRosterRegistry registry;
+    private final com.denfense.server.auth.StagingTesterGate testers;
     private final BattleEntryAttackSnapshotService catalog;
     private final BattleSettlementService settlements;
     private final BattleSettlementLookup ledger;
@@ -43,6 +46,7 @@ public class AlphaMatchService {
     }
 
     public synchronized Response start(AccountPrincipal caller, Request request) {
+        if (!testers.permitsParticipant(caller)) throw AuthException.forbidden();
         if (request == null || request.requestId() == null || request.mode() == null
                 || request.mapId() == null || request.mapId().isBlank()
                 || (request.mode() == Mode.JOIN ? !request.code().matches("[0-9]{6}") : !request.code().isEmpty())) {
@@ -67,14 +71,16 @@ public class AlphaMatchService {
         Room room = tickets.values().stream().map(Ticket::room)
                 .filter(r -> r.status == Status.WAITING && r.mapId.equals(request.mapId()))
                 .filter(r -> request.mode() != Mode.CREATE && request.code().equals(r.code))
+                .filter(this::participantsActive)
                 .findFirst().orElse(null);
         Role role;
         if (room == null) {
             if (request.mode() == Mode.JOIN) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
-            room = new Room(request.mapId(), request.mode() == Mode.CREATE ? invitation() : "", caller.username());
+            room = new Room(request.mapId(), request.mode() == Mode.CREATE ? invitation() : "", caller);
             role = Role.HOST;
         } else {
             room.client = caller.username();
+            room.clientPrincipal = caller;
             room.status = Status.MATCHED;
             role = Role.CLIENT;
         }
@@ -90,8 +96,9 @@ public class AlphaMatchService {
 
     public synchronized Response active(AccountPrincipal caller) {
         purge(System.currentTimeMillis());
-        return tickets.values().stream().filter(t -> t.occupies(caller.userId())).findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND)).response();
+        var active = tickets.values().stream().filter(t -> t.occupies(caller.userId())).findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        return owned(caller, active.request.requestId()).response();
     }
 
     public synchronized Response heartbeat(AccountPrincipal caller, UUID id) {
@@ -150,7 +157,8 @@ public class AlphaMatchService {
             room.ready.add(ticket.role);
             if (room.ready.size() < 2) return new RegisterResponse(room.session, "WAITING", 1);
             try {
-                rosters.register(canonical);
+                if (testers.enabled()) registerStaging(room, canonical);
+                else rosters.orElseThrow().register(canonical);
             } catch (RuntimeException failure) {
                 room.close(Status.CANCELLED, System.currentTimeMillis());
                 throw failure;
@@ -161,6 +169,28 @@ public class AlphaMatchService {
             room.renewHost(now);
         }
         return new RegisterResponse(room.session, "REGISTERED", 2);
+    }
+
+    // Staging publishes only the server-built pair, never a submitted or development roster.
+    private void registerStaging(Room room, RegisterRequest canonical) {
+        if (!participantsActive(room)) throw AuthException.forbidden();
+        var entry = entries.reserve(room.session, room.mapId,
+                room.hostPrincipal.userId(), room.clientPrincipal.userId());
+        try {
+            registry.registerComplete(room.session, room.mapId, canonical.balanceVersion(), canonical.contentHash(),
+                    List.of(new BattleSessionRosterRegistry.Player(1, room.host),
+                            new BattleSessionRosterRegistry.Player(2, room.client)),
+                    com.denfense.server.domain.SessionSource.LOCAL_DEVELOPMENT);
+        } catch (RuntimeException failure) {
+            if (!entry.alreadyProcessed()) {
+                try {
+                    entries.refund(room.session, com.denfense.server.domain.BattleEntryRefundReason.SESSION_FAILED);
+                } catch (RuntimeException refundFailure) {
+                    failure.addSuppressed(refundFailure);
+                }
+            }
+            throw failure;
+        }
     }
 
     public synchronized BattleAttackSnapshotDtos.Response snapshots(AccountPrincipal caller, UUID id, String playerId) {
@@ -175,6 +205,10 @@ public class AlphaMatchService {
         Room room = hostRoom(caller, id);
         if (!room.registered || body == null || !room.session.equals(body.battleSessionId())
                 || !room.mapId.equals(body.mapId())) throw new BusinessException(ErrorCode.BATTLE_ENTRY_CONFLICT);
+        if (testers.enabled() && (body.players() == null || body.players().size() != 2
+                || body.players().stream().noneMatch(p -> p != null && p.playerSlot() == 1 && room.host.equals(p.playerId()))
+                || body.players().stream().noneMatch(p -> p != null && p.playerSlot() == 2 && room.client.equals(p.playerId()))))
+            throw AuthException.forbidden();
         BattleSettlementDtos.Response result;
         try {
             result = settlements.settle(body, room.clientAbandoned ? Set.of(2) : Set.of());
@@ -191,10 +225,22 @@ public class AlphaMatchService {
                 result.rewards().stream().filter(r -> r.userId() == caller.userId()).toList());
     }
 
+    private boolean participantsActive(Room room) {
+        if (!testers.enabled()) return true;
+        if (testers.permitsParticipant(room.hostPrincipal)
+                && (room.clientPrincipal == null || testers.permitsParticipant(room.clientPrincipal))) return true;
+        if (!room.closed) room.close(Status.CANCELLED, System.currentTimeMillis());
+        return false;
+    }
+
     private Ticket owned(AccountPrincipal caller, UUID id) {
         purge(System.currentTimeMillis());
         Ticket ticket = tickets.get(id);
         if (ticket == null || ticket.userId != caller.userId()) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        if (testers.enabled()) {
+            var expected = ticket.role == Role.HOST ? ticket.room.hostPrincipal : ticket.room.clientPrincipal;
+            if (!participantsActive(ticket.room) || !caller.equals(expected)) throw AuthException.forbidden();
+        }
         return ticket;
     }
 
@@ -243,6 +289,8 @@ public class AlphaMatchService {
         final String mapId;
         final String code;
         final String host;
+        final AccountPrincipal hostPrincipal;
+        AccountPrincipal clientPrincipal;
         final Set<Role> ready = EnumSet.noneOf(Role.class);
         final Set<Role> released = EnumSet.noneOf(Role.class);
         String client = "";
@@ -254,10 +302,11 @@ public class AlphaMatchService {
         long rosterDeadline;
         long deadline;
 
-        Room(String mapId, String code, String host) {
+        Room(String mapId, String code, AccountPrincipal host) {
             this.mapId = mapId;
             this.code = code;
-            this.host = host;
+            this.hostPrincipal = host;
+            this.host = host.username();
         }
 
         void renewHost(long now) {

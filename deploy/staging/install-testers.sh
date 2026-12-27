@@ -75,7 +75,9 @@ ORIGINAL
     [[ $(probe "https://$ip/") == 200 ]]
     [[ $(probe "https://$ip/internal/tester-gate") == 404 ]]
     [[ $(probe "https://$ip/_md_tester_gate") == 404 ]]
-    [[ $(probe "https://$ip/api/shop/catalog") == 404 ]]
+    [[ $(probe "https://$ip/api/shop/catalog") == 401 ]]
+    [[ $(probe "https://$ip/api/aliens/1/upgrade-status") == 401 ]]
+    [[ $(probe "https://$ip/api/dev/balance-lab/aliens") == 404 ]]
     [[ $(probe "https://$ip/api/auth/me") == 401 ]]
     status=$(python3 -I -c 'import json,secrets; print(json.dumps({"guestSecret":secrets.token_urlsafe(32)}))' |
         probe -H 'Content-Type: application/json' --data-binary @- "https://$ip/api/auth/guest")
