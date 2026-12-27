@@ -12,7 +12,10 @@ namespace MyDefense.Battle
 
         private List<Transform> _waypoints;
         private int _targetIndex = 0;
-        private int _travelDirection = 1;
+        // BOSS_SHARED remains the single reward and health identity. Its world
+        // transform follows P1's loop. P2's body uses the same lap on the other loop.
+        internal static LaneType RouteFor(LaneType lane) =>
+            lane == LaneType.BossSharedLane ? LaneType.Player1Lane : lane;
         private bool _isInitialized = false;
         private bool _isPathCompleted = false;
         private bool _pathInitializationAttempted = false;
@@ -43,14 +46,13 @@ namespace MyDefense.Battle
                 _pathInitializationAttempted = false;
                 _invalidPathReported = false;
                 _targetIndex = 0;
-                _travelDirection = 1;
                 _waypoints = null;
             }
         }
 
         private void Start()
         {
-            if (!HasMovementAuthority()) return;
+            if (!HasMovementAuthority() || _isInitialized || _pathInitializationAttempted) return;
             InitializePath();
         }
 
@@ -100,7 +102,7 @@ namespace MyDefense.Battle
             if (PathManager.Instance == null) return;
 
             _pathInitializationAttempted = true;
-            TryInitializePath(PathManager.Instance.GetPath(_laneType));
+            TryInitializePath(PathManager.Instance.GetPath(RouteFor(_laneType)));
         }
 
         private bool TryInitializePath(List<Transform> waypoints)
@@ -124,7 +126,6 @@ namespace MyDefense.Battle
 
             transform.position = _waypoints[0].position;
             _targetIndex = 1;
-            _travelDirection = 1;
             _isInitialized = true;
             _isPathCompleted = false;
             _invalidPathReported = false;
@@ -143,28 +144,33 @@ namespace MyDefense.Battle
         {
             if (_waypoints == null || _waypoints.Count == 0) return;
 
-            // 1. 목표 지점 가져오기
-            Transform targetWaypoint = _waypoints[_targetIndex];
+            AdvanceLoop(Mathf.Max(0f, _speed) * ResolveMutationSpeedMultiplier() * Mathf.Max(0f, deltaTime), deltaTime);
+        }
 
-            // 2. 방향 계산 및 이동
-            Vector3 dir = targetWaypoint.position - transform.position;
-            transform.position = Vector3.MoveTowards(
-                transform.position,
-                targetWaypoint.position,
-                Mathf.Max(0f, _speed) * ResolveMutationSpeedMultiplier() * Mathf.Max(0f, deltaTime));
-
-            // 3. 방향 전환 (목표 노드를 바라보기)
-            if (dir != Vector3.zero)
+        // Spend the whole step on the perimeter. Switching direction early would
+        // cut a corner, where the proxy's nearest-segment projection can snap.
+        private void AdvanceLoop(float remaining, float deltaTime)
+        {
+            Vector3 position = transform.position;
+            Vector3 direction = Vector3.zero;
+            for (int i = 0; remaining > 0f && i <= _waypoints.Count; ++i)
             {
-                Quaternion targetRotation = Quaternion.LookRotation(dir);
-                transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, 10f * Mathf.Max(0f, deltaTime));
-            }
-
-            // 4. 도착 판정 (거리가 0.15보다 가까워지면 다음 목표로)
-            if ((transform.position - targetWaypoint.position).sqrMagnitude < 0.0225f)
-            {
+                Vector3 target = _waypoints[_targetIndex].position;
+                Vector3 delta = target - position;
+                float distance = delta.magnitude;
+                if (distance > .00001f) direction = delta;
+                if (remaining < distance)
+                {
+                    position += delta * (remaining / distance);
+                    break;
+                }
+                position = target;
+                remaining -= distance;
                 GetNextWaypoint();
             }
+            transform.position = position;
+            if (direction != Vector3.zero)
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(direction), 10f * deltaTime);
         }
 
         private float ResolveMutationSpeedMultiplier()
@@ -175,36 +181,8 @@ namespace MyDefense.Battle
 
         private void GetNextWaypoint()
         {
-            if (_waypoints == null || _waypoints.Count < 2) return;
-
-            if (_laneType != LaneType.BossSharedLane)
-            {
+            if (_waypoints != null && _waypoints.Count >= 2)
                 _targetIndex = (_targetIndex + 1) % _waypoints.Count;
-                return;
-            }
-
-            if (_travelDirection > 0 && _targetIndex >= _waypoints.Count - 1)
-            {
-                OnBossPathCompleted();
-            }
-            else if (_travelDirection < 0 && _targetIndex <= 0)
-            {
-                _travelDirection = 1;
-                _targetIndex = 1;
-            }
-            else
-            {
-                _targetIndex += _travelDirection;
-            }
-        }
-
-        /// <summary>
-        /// 보스가 공용 레인의 마지막 노드에 도착하면 역방향 순찰로 전환합니다.
-        /// </summary>
-        protected virtual void OnBossPathCompleted()
-        {
-            _travelDirection = -1;
-            _targetIndex = _waypoints.Count - 2;
         }
     }
 }

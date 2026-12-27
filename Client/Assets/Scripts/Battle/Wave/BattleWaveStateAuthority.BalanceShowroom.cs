@@ -37,6 +37,7 @@ namespace MyDefense.Battle
             (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot,
                 injector ? MutationStateInjector : (byte)ResolveAlienMutationState(mutation, grade == 4 && !IsOwnedMythic(player, alienId)));
             (player == 1 ? Player1BoardMutationRerollCounts : Player2BoardMutationRerollCounts).Set(slot, 0);
+            InvalidateSaleQuote(player);
             if (injector) RPC_InjectorApplied(player, slot, mutation); else RPC_KidnapApplied(player, slot, alienId);
             return true;
         }
@@ -44,11 +45,7 @@ namespace MyDefense.Battle
         {
             if (!IsBalanceShowroomFreeSession || player < 1 || player > 2 || !IsValidBoardIndex(slot)
                 || IsMythicChoiceActive(player)) return false;
-            (player == 1 ? Player1BoardOccupied : Player2BoardOccupied).Set(slot, false);
-            (player == 1 ? Player1BoardAlienIds : Player2BoardAlienIds).Set(slot, 0);
-            (player == 1 ? Player1BoardGrades : Player2BoardGrades).Set(slot, 0);
-            (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, default);
-            (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot, MutationStateNone);
+            ClearSoldSlot(player, slot);
             return true;
         }
         public bool TryBalanceShowroomDna(int player, int slot, string mutation)
@@ -60,6 +57,7 @@ namespace MyDefense.Battle
             if (active && !_executor.TryGetCanonicalMutationSpec(mutation, out _)) return false;
             (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, active ? mutation : default);
             (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot, active ? MutationStateActive : MutationStateNone);
+            InvalidateSaleQuote(player);
             RPC_MutationApplied(player, -1, slot, active ? mutation : string.Empty);
             return true;
         }

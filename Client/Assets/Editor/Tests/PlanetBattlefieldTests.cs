@@ -168,6 +168,22 @@ namespace MyDefenseGame.Editor.Tests
                 var lanes = scene.GetRootGameObjects().Single(go => go.GetComponent<PathManager>() != null)
                     .GetComponentsInChildren<WaypointGroup>(true).OrderBy(group => group.Lane).ToArray();
                 float[] runs = { layout.Paths[0].Max(v => v.z), layout.Paths[1].Min(v => v.z), layout.Paths[2][0].z };
+                var lift = typeof(PlanetBattlefieldView).GetMethod("SharedTrackWeight", BindingFlags.Instance | BindingFlags.NonPublic);
+                float Weight(float z) => (float)lift.Invoke(field, new object[] { z });
+                Assert.That(Weight(runs[0]), Is.EqualTo(1f));
+                Assert.That(Weight(runs[1]), Is.EqualTo(1f));
+                Assert.That(Weight(runs[1] + .425f), Is.EqualTo(.5f).Within(.001f));
+                Assert.That(Weight(runs[1] + 1f), Is.Zero);
+                Assert.That(Weight(runs[0] - 1f), Is.Zero);
+                var offset = typeof(PlanetBattlefieldView).GetMethod("HealthOffset", BindingFlags.Instance | BindingFlags.NonPublic);
+                Vector2 Bar(float x, int lane) => (Vector2)offset.Invoke(field,
+                    new object[] { new Vector3(x, 0, runs[0]), lane, .37f });
+                float edge = (layout.Paths[0].Max(v=>v.x) - layout.Paths[0].Min(v=>v.x)) / 2;
+                Assert.That(Bar(edge,0), Is.EqualTo(Vector2.zero));
+                Assert.That(Bar(0,1), Is.EqualTo(Vector2.zero));
+                Assert.That(Bar(0,2).y, Is.GreaterThan(.355f));
+                Assert.That(Bar(edge,1).x, Is.GreaterThan(.5f));
+                Assert.That(Bar(-edge,1).x, Is.LessThan(-.5f));
                 for (int i = 0; i < runs.Length; ++i)
                 {
                     float scale = i == 2 ? 2f : 1f;

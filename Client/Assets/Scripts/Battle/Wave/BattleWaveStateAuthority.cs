@@ -109,6 +109,8 @@ namespace MyDefense.Battle
         [Networked] public int TeamInGameGold { get; private set; }
         [Networked] public int Player1KidnapCount { get; private set; }
         [Networked] public int Player2KidnapCount { get; private set; }
+        [Networked] private int Player1SaleRevision { get; set; }
+        [Networked] private int Player2SaleRevision { get; set; }
         [Networked] public TickTimer BossTimer { get; private set; }
         [Networked] private TickTimer EmptyBoardsTimer { get; set; }
         [Networked] public PlayerRef Player1Ref { get; private set; }
@@ -134,6 +136,9 @@ namespace MyDefense.Battle
         [Networked, Capacity(24)] private NetworkArray<byte> Player2BoardMutationStates => default;
         [Networked, Capacity(24)] private NetworkArray<byte> Player1BoardMutationRerollCounts => default;
         [Networked, Capacity(24)] private NetworkArray<byte> Player2BoardMutationRerollCounts => default;
+        // Display only. Guests do not load the account's attack catalog. Store just
+        // the final damage/rate/range for occupied slots, not an attack snapshot.
+        [Networked, Capacity(48)] private NetworkArray<Vector3> BoardDisplayStats => default;
         [Networked] private NetworkBool Player1MythicChoiceActive { get; set; }
         [Networked] private NetworkBool Player2MythicChoiceActive { get; set; }
         // Board hint: 0 = awaiting entry data, 1..4 = 0..3+ battle candidates, regardless of ownership.
@@ -910,6 +915,94 @@ namespace MyDefense.Battle
             RPC_RequestMythicReroll();
         }
 
+        // A sale quote is valid only for the seller's exact board snapshot, including DNA.
+        public static int SalePrice(byte grade) => grade <= 4 ? 25 << grade : 0;
+
+        public int GetSaleRevision(int playerSlot) =>
+            playerSlot == 1 ? Player1SaleRevision : playerSlot == 2 ? Player2SaleRevision : -1;
+
+        private static int DisplayIndex(int player, int slot) => (player - 1) * 24 + slot;
+
+        private bool MatchesDisplaySlot(int player, int slot, long alienId) =>
+            IsSpawnedForAccess && Object != null && Object.IsValid && player is 1 or 2 &&
+            IsValidBoardIndex(slot) && alienId > 0 && IsBoardOccupied(player, slot) &&
+            !IsBoardInjector(player, slot) && GetBoardAlienId(player, slot) == alienId;
+
+        public bool TryGetBoardDisplayStats(int player, int slot, long alienId, out Vector3 stats)
+        {
+            stats = default;
+            if (!MatchesDisplaySlot(player, slot, alienId) || IsBoardSlotLockedForMythicChoice(player, slot)) return false;
+            stats = BoardDisplayStats[DisplayIndex(player, slot)];
+            return stats.x > 0f && stats.y > 0f && stats.z > 0f;
+        }
+
+        internal void SetBoardDisplayStats(int player, int slot, long alienId, Vector3 stats)
+        {
+            if (!MatchesDisplaySlot(player, slot, alienId) || !HasStateAuthority) return;
+            int index = DisplayIndex(player, slot);
+            if (!BoardDisplayStats[index].Equals(stats)) BoardDisplayStats.Set(index, stats);
+        }
+
+        // Clear changed cells before their view callbacks. Never present the old
+        // occupant's stats if the unit/catalog isn't ready during reconciliation.
+        private void BoardSlotsChanged(int player, int slot, int otherSlot = -1)
+        {
+            BoardDisplayStats.Set(DisplayIndex(player, slot), default);
+            if (otherSlot >= 0) BoardDisplayStats.Set(DisplayIndex(player, otherSlot), default);
+            InvalidateSaleQuote(player);
+        }
+
+        private void InvalidateSaleQuote(int playerSlot)
+        {
+            if (playerSlot == 1) Player1SaleRevision++;
+            else if (playerSlot == 2) Player2SaleRevision++;
+        }
+
+        public void RequestSale(int slotIndex, long expectedAlienId, byte expectedGrade, int expectedRevision)
+        {
+            if (!IsSpawnedForAccess || Object == null || !Object.IsValid || !IsValidBoardIndex(slotIndex)) return;
+            if (HasStateAuthority) ApplySale(Runner.LocalPlayer, slotIndex, expectedAlienId, expectedGrade, expectedRevision);
+            else RPC_RequestSale(slotIndex, expectedAlienId, expectedGrade, expectedRevision);
+        }
+
+        [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+        private void RPC_RequestSale(int slotIndex, long expectedAlienId, byte expectedGrade, int expectedRevision, RpcInfo info = default)
+        {
+            if (info.Source.IsRealPlayer) ApplySale(info.Source, slotIndex, expectedAlienId, expectedGrade, expectedRevision);
+        }
+
+        private void ApplySale(PlayerRef source, int slot, long expectedId, byte expectedGrade, int expectedRevision)
+        {
+            if (!CanProcessBoardCommand || !IsValidBoardIndex(slot) || !TryResolvePlayerSlot(source, out int player)
+                || GetPlayerConnectionState(player) != PlayerConnectionState.CONNECTED
+                || source != (player == 1 ? Player1Ref : Player2Ref)
+                || IsMythicChoiceActive(player) || expectedRevision != GetSaleRevision(player)
+                || !IsBoardOccupied(player, slot) || IsBoardInjector(player, slot)
+                || expectedId <= 0 || GetBoardAlienId(player, slot) != expectedId
+                || GetBoardGrade(player, slot) != expectedGrade) return;
+
+            LaneType lane = player == 1 ? LaneType.Player1Lane : LaneType.Player2Lane;
+            int amount = SalePrice(expectedGrade);
+            // Do not allow either counter to saturate and invalidate the settlement equation.
+            if (amount <= 0 || !IsPlayerActionAllowed(lane)
+                || GetInGameGoldForPlayerSlot(player) > int.MaxValue - amount
+                || GetInGameGoldEarnedForPlayerSlot(player) > int.MaxValue - amount
+                || !TryAwardGold(lane, amount)) return;
+
+            ClearSoldSlot(player, slot);
+        }
+
+        private void ClearSoldSlot(int player, int slot)
+        {
+            (player == 1 ? Player1BoardOccupied : Player2BoardOccupied).Set(slot, false);
+            (player == 1 ? Player1BoardAlienIds : Player2BoardAlienIds).Set(slot, 0);
+            (player == 1 ? Player1BoardGrades : Player2BoardGrades).Set(slot, 0);
+            (player == 1 ? Player1BoardMutationTypes : Player2BoardMutationTypes).Set(slot, default);
+            (player == 1 ? Player1BoardMutationStates : Player2BoardMutationStates).Set(slot, MutationStateNone);
+            (player == 1 ? Player1BoardMutationRerollCounts : Player2BoardMutationRerollCounts).Set(slot, 0);
+            BoardSlotsChanged(player, slot);
+        }
+
         public void RequestMutation(int slotIndex)
         {
             if (!IsSpawnedForAccess || Object == null || !Object.IsValid || !IsValidBoardIndex(slotIndex))
@@ -920,7 +1013,8 @@ namespace MyDefense.Battle
                     ApplyMutationRequest(playerSlot, slotIndex);
                 return;
             }
-            RPC_RequestMutation(slotIndex);
+            int local = GetNetworkedPlayerSlot(Runner.LocalPlayer);
+            if (local is 1 or 2) RPC_RequestMutation(slotIndex, GetSaleRevision(local));
         }
 
         [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
@@ -1002,6 +1096,7 @@ namespace MyDefense.Battle
             mutationRerolls.Set(sourceSlotIndex, 0);
             mutations.Set(targetSlotIndex, mutationType);
             mutationStates.Set(targetSlotIndex, MutationStateActive);
+            BoardSlotsChanged(playerSlot, sourceSlotIndex, targetSlotIndex);
             RPC_MutationApplied(playerSlot, sourceSlotIndex, targetSlotIndex, mutationType);
             Debug.Log($"[Fusion] Mutation Injector applied: player={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, mutation={mutationType}.");
         }
@@ -1026,9 +1121,13 @@ namespace MyDefense.Battle
         }
 
         [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
-        private void RPC_RequestMutation(int slotIndex, RpcInfo info = default)
+        private void RPC_RequestMutation(int slotIndex, int expectedRevision, RpcInfo info = default)
         {
-            if (TryResolvePlayerSlot(info.Source, out int playerSlot))
+            // A delayed second activation must not purchase the next, more expensive reroll.
+            if (info.Source.IsRealPlayer && TryResolvePlayerSlot(info.Source, out int playerSlot)
+                && GetPlayerConnectionState(playerSlot) == PlayerConnectionState.CONNECTED
+                && info.Source == (playerSlot == 1 ? Player1Ref : Player2Ref)
+                && expectedRevision == GetSaleRevision(playerSlot))
                 ApplyMutationRequest(playerSlot, slotIndex);
         }
 
@@ -1059,6 +1158,7 @@ namespace MyDefense.Battle
             mutations.Set(slotIndex, nextMutation);
             states.Set(slotIndex, MutationStateActive);
             rerolls.Set(slotIndex, initialActivation ? (byte)0 : (byte)Math.Min(byte.MaxValue, rerollCount + 1));
+            BoardSlotsChanged(playerSlot, slotIndex);
             RPC_MutationApplied(playerSlot, -1, slotIndex, nextMutation);
             Debug.Log($"[Fusion] Mythic Mutation {(initialActivation ? "activated" : "rerolled")}: player={playerSlot}, slot={slotIndex}, mutation={nextMutation}, cost={cost}, remaining={remainingGold}.");
         }
@@ -1105,6 +1205,7 @@ namespace MyDefense.Battle
             mutationStates.Set(fromSlotIndex, MutationStateNone);
             mutationRerolls.Set(toSlotIndex, mutationRerolls[fromSlotIndex]);
             mutationRerolls.Set(fromSlotIndex, 0);
+            BoardSlotsChanged(playerSlot, fromSlotIndex, toSlotIndex);
             RPC_BoardChanged(playerSlot, fromSlotIndex, toSlotIndex, false, alienId, grade);
         }
 
@@ -1141,6 +1242,7 @@ namespace MyDefense.Battle
             byte sourceMutationRerolls = mutationRerolls[sourceSlotIndex];
             mutationRerolls.Set(sourceSlotIndex, mutationRerolls[targetSlotIndex]);
             mutationRerolls.Set(targetSlotIndex, sourceMutationRerolls);
+            BoardSlotsChanged(playerSlot, sourceSlotIndex, targetSlotIndex);
             RPC_BoardSwapped(playerSlot, sourceSlotIndex, targetSlotIndex);
         }
 
@@ -1197,6 +1299,7 @@ namespace MyDefense.Battle
                 mutations.Set(sourceSlotIndex, default);
                 mutationStates.Set(sourceSlotIndex, MutationStateNone);
                 mutationRerolls.Set(sourceSlotIndex, 0);
+                BoardSlotsChanged(playerSlot, sourceSlotIndex, targetSlotIndex);
                 RPC_BoardChanged(playerSlot, sourceSlotIndex, targetSlotIndex, true, 0, 3);
                 Debug.Log($"[Fusion] Mythic choice opened: slot={playerSlot}, target={targetSlotIndex}, candidates={string.Join(",", candidates)}.");
                 return;
@@ -1215,6 +1318,7 @@ namespace MyDefense.Battle
             mutations.Set(targetSlotIndex, inheritedMutation);
             mutationStates.Set(targetSlotIndex, inheritedState);
             mutationRerolls.Set(targetSlotIndex, 0);
+            BoardSlotsChanged(playerSlot, sourceSlotIndex, targetSlotIndex);
             RPC_BoardChanged(playerSlot, sourceSlotIndex, targetSlotIndex, true, resultAlienId, resultGrade);
             Debug.Log($"[Fusion] Merge request authorized: slot={playerSlot}, source={sourceSlotIndex}, target={targetSlotIndex}, alienId={alienIds[targetSlotIndex]}, grade={grades[targetSlotIndex]}.");
         }
@@ -1327,6 +1431,7 @@ namespace MyDefense.Battle
                 Player2MythicChoiceActive = false;
                 Player2MythicChoiceTimer = default;
             }
+            BoardSlotsChanged(playerSlot, targetSlot);
             RPC_BoardChanged(playerSlot, targetSlot, targetSlot, true, candidates[candidateIndex], 4);
             Debug.Log($"[Fusion] Mythic choice selected: slot={playerSlot}, target={targetSlot}, alienId={candidates[candidateIndex]}.");
         }
@@ -1470,6 +1575,9 @@ namespace MyDefense.Battle
 
         private void ResetBoardOccupancy()
         {
+            BoardDisplayStats.Clear();
+            InvalidateSaleQuote(1);
+            InvalidateSaleQuote(2);
             Player1MythicChoiceActive = false;
             Player2MythicChoiceActive = false;
             Player1MythicChoiceSlot = -1;
@@ -1576,9 +1684,9 @@ namespace MyDefense.Battle
 #else
             bool resolved = _executor.TryGetCanonicalKidnapResult(identity.PlayerSlot, useCount, slotIndex, out BattleKidnapPoolResolver.KidnapResult kidnapResult);
 #endif
-            if (!resolved)
+            if (!resolved || !kidnapResult.IsValidKidnap)
             {
-                Debug.LogError("[Fusion] Kidnap rejected: STANDARD_SUMMON_POOL is unavailable.");
+                Debug.LogError("[Fusion] Kidnap rejected: expected a Normal Alien or Mutation Injector.");
                 return;
             }
 
@@ -1598,6 +1706,7 @@ namespace MyDefense.Battle
             byte gradeCode = kidnapResult.IsInjector ? byte.MaxValue : kidnapResult.GradeCode;
             if (identity.PlayerSlot == 1) Player1BoardGrades.Set(slotIndex, gradeCode);
             else Player2BoardGrades.Set(slotIndex, gradeCode);
+            BoardSlotsChanged(identity.PlayerSlot, slotIndex);
             if (kidnapResult.IsInjector) RPC_InjectorApplied(identity.PlayerSlot, slotIndex, kidnapResult.MutationType);
             else RPC_KidnapApplied(identity.PlayerSlot, slotIndex, kidnapResult.AlienId);
             Debug.Log($"[Fusion] Kidnap request authorized: slot={identity.PlayerSlot}, result={(kidnapResult.IsInjector ? kidnapResult.MutationType : kidnapResult.AlienId.ToString())}, cost={cost}, remaining={remainingGold}.");

@@ -19,6 +19,7 @@ namespace MyDefense.Battle.Presentation
         private Sprite _wakeSprite;
         private Sprite _sprite;
         private Vector3 _launchOffset;
+        private Vector3 _lastHeading;
         private float _initialDistance;
         private Renderer[] _legacy;
         private bool[] _legacyEnabled;
@@ -60,13 +61,15 @@ namespace MyDefense.Battle.Presentation
 
         private void DrawArtwork(Vector3 current,Vector3 target,Transform lockedTarget)
         {
+            Vector3 visualTarget=BattleMonsterArtView.ResolveHitPoint(lockedTarget,target);
             if (!_initialized)
             {
-                if (!InitializeArtwork(target)) return;
+                if (!InitializeArtwork(visualTarget)) return;
+                // Keep the time base in simulation space, including late first observations.
+                _initialDistance = Mathf.Max(.001f, Vector3.Distance(_shot.SimulationOrigin, target));
             }
             float remaining = Mathf.Clamp01(Vector3.Distance(current, target) / _initialDistance);
             float progress = 1f - remaining;
-            Vector3 visualTarget=BattleMonsterArtView.ResolveHitPoint(lockedTarget,target);
             // Only the sprite trajectory is adjusted. Simulation origin, locked
             // target, travel time, collisions and accepted hit remain untouched.
             Vector3 position = current + _launchOffset * remaining+(visualTarget-target)*progress;
@@ -85,7 +88,7 @@ namespace MyDefense.Battle.Presentation
                 float arc = Mathf.Sin(progress * Mathf.PI);
                 position += arc * (Vector3.up * .55f + Vector3.right * ((_shot.Pattern % 3) - 1) * .38f);
             }
-            Vector3 heading = visualTarget - position;
+            Vector3 heading = ResolveHeading(visualTarget - position);
             Camera camera = Camera.main;
             Quaternion rotation = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
             float size = _kind == BattleUnitVisual.Mecharon ? .52f
@@ -115,11 +118,18 @@ namespace MyDefense.Battle.Presentation
             if (_shot.Matches(_source)) _source.UpdateFlight(_projectileId, position);
         }
 
+        private Vector3 ResolveHeading(Vector3 delta)
+        {
+            // A zero-length final frame must not snap the blade or puppet back to the right.
+            if (delta.sqrMagnitude > .0001f) _lastHeading = delta;
+            return _lastHeading;
+        }
+
         private void DrawRoster(Vector3 position, Vector3 target, float progress)
         {
             Camera camera = Camera.main;
             Quaternion view = camera != null ? camera.transform.rotation : Quaternion.Euler(60f, 0f, 0f);
-            Vector3 delta = target - position;
+            Vector3 delta = ResolveHeading(target - position);
             float angle = Mathf.Atan2(Vector3.Dot(delta, view * Vector3.up),
                 Vector3.Dot(delta, view * Vector3.right)) * Mathf.Rad2Deg;
             Quaternion aim = view * Quaternion.Euler(0, 0, angle);
@@ -130,7 +140,8 @@ namespace MyDefense.Battle.Presentation
             _paint.transform.SetPositionAndRotation(position, aim * Quaternion.Euler(0, 0, spin));
             _paint.transform.localScale = Vector3.one * width;
             if (_wake == null) return;
-            float stretch = Mathf.SmoothStep(0f, 1f, progress * 4f);
+            float stretch = Mathf.SmoothStep(0f, 1f, progress * 4f)
+                * Mathf.SmoothStep(0f, 1f, (1f - progress) * 6f);
             Vector3 trail = _style.WakeShape(progress);
             _wake.transform.SetPositionAndRotation(position - aim * Vector3.right * (width * .46f * stretch * trail.x),
                 aim * Quaternion.Euler(0f, 0f, trail.z));
@@ -147,8 +158,9 @@ namespace MyDefense.Battle.Presentation
             Vector3 emission = _style.Active
                 ? _shot.LaunchFoot + BattleSpriteGeometry.ViewRotation * Vector3.up * (.56f * Mathf.Min(1.05f, BattleRosterArt.TileRatio(_shot.AlienSpecId)))
                 : _shot.ResolveEmissionPoint(target);
-            if (_style.Active) emission += (target - emission).normalized * .18f;
-            _initialDistance = Mathf.Max(.001f, Vector3.Distance(_shot.SimulationOrigin, target));
+            if (_style.Active) emission = Vector3.MoveTowards(emission, target,
+                Mathf.Min(.18f, Vector3.Distance(emission, target) * .45f));
+            _lastHeading = target - emission;
             _launchOffset = emission - _shot.SimulationOrigin;
             _paint.sprite = _sprite; _paint.enabled = true; _initialized = true;
             if (_style.Active)
@@ -213,6 +225,9 @@ namespace MyDefense.Battle.Presentation
     /// <summary>Short-lived, owned artwork emitted only from a real presentation event.</summary>
     public sealed class BattleArtImpact : MonoBehaviour
     {
+        internal enum Motion { Pulse, Cleave, Shock, Collapse, Airburst }
+        private Motion _motion;
+        private Quaternion _contactRotation;
         private Sprite _sprite;
         private SpriteRenderer _renderer;
         private float _started;
@@ -225,7 +240,7 @@ namespace MyDefense.Battle.Presentation
             => PlayTinted(atlas, index, position, size, life, direction, Color.white, false);
 
         internal static void PlayTinted(BattleEffectArt atlas, int index, Vector3 position, float size,
-            float life, Vector3 direction, Color tint, bool roster = true)
+            float life, Vector3 direction, Color tint, bool roster = true, Motion motion = Motion.Pulse)
         {
             Sprite sprite = roster ? RosterShotInk.Acquire(atlas, index) : atlas?.Create(index);
             if (sprite == null) return;
@@ -243,15 +258,43 @@ namespace MyDefense.Battle.Presentation
                 rotation = Quaternion.AngleAxis(Mathf.Atan2(Vector3.Dot(direction, camera.transform.up),
                     Vector3.Dot(direction, camera.transform.right)) * Mathf.Rad2Deg, camera.transform.forward) * rotation;
             root.transform.SetPositionAndRotation(position, rotation);
-            root.transform.localScale = Vector3.one * size;
+            impact._motion = motion;
+            impact._contactRotation = rotation;
+            impact.Pose(0f);
         }
 
         private void Update()
         {
             float phase = (Time.time - _started) / _life;
             if (phase >= 1f) { Destroy(gameObject); return; }
-            transform.localScale = Vector3.one * (_size * Mathf.Lerp(.70f, 1.15f, Mathf.Sqrt(phase)));
-            _renderer.color = new Color(_tint.r, _tint.g, _tint.b, 1f - phase);
+            Pose(phase);
+        }
+
+        // One visual per contact. Neither the hit count nor the damage radius follows this animation.
+        private void Pose(float phase)
+        {
+            float t = Mathf.Sqrt(Mathf.Clamp01(phase));
+            float radius = Mathf.Lerp(.70f, 1.15f, t);
+            float x = radius, y = radius, twist = 0f;
+            switch (_motion)
+            {
+                case Motion.Cleave:
+                    x = .82f + .52f*t; y = .44f + .59f*t; twist = -32f + 72f*t;
+                    break;
+                case Motion.Shock:
+                    x = .53f + .89f*t; y = .53f + .49f*t;
+                    break;
+                case Motion.Collapse:
+                    x = y = 1.13f - .68f*phase; twist = 80f*phase;
+                    break;
+                case Motion.Airburst:
+                    x = .52f + .78f*t; y = .94f + .26f*t; twist = -38f*phase;
+                    break;
+            }
+            if (_motion != Motion.Pulse)
+                transform.rotation = _contactRotation * Quaternion.Euler(0, 0, twist);
+            transform.localScale = new Vector3(x, y, 1f) * _size;
+            _renderer.color = new Color(_tint.r, _tint.g, _tint.b, _tint.a * (1f - phase));
         }
         public void ReleaseArtwork()
         {

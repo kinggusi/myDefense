@@ -158,7 +158,8 @@ namespace MyDefense.Battle.Combat
                     return;
                 }
 
-                Vector3 targetPosition = targetObject.transform.position;
+                Vector3 targetPosition = targetMonster != null
+                    ? targetMonster.AttackRoot(AttackerServerId) : targetObject.transform.position;
                 Vector3 delta = targetPosition - transform.position;
                 if (delta.sqrMagnitude <= Mathf.Max(0.05f, HitRadius) * Mathf.Max(0.05f, HitRadius))
                 {
@@ -273,9 +274,7 @@ namespace MyDefense.Battle.Combat
 
             target = targetObject.transform;
             BattleMonsterNetworkState monster = targetObject.GetComponent<BattleMonsterNetworkState>();
-            position = monster != null && monster.TryGetPresentationPosition(out Vector3 presentationPosition)
-                ? presentationPosition
-                : target.position;
+            position = monster != null ? monster.HitPresentation(AttackerServerId) : target.position;
             return true;
         }
 
@@ -322,7 +321,7 @@ namespace MyDefense.Battle.Combat
 
             bool hasNetworkState = HasValidNetworkState(monster);
             var impactStamp = hasNetworkState && monster.Object.Id == targetId && monster.BattleSessionId == BattleSessionId
-                ? BattleImpactStamp.Capture(monster) : default;
+                ? BattleImpactStamp.Capture(monster, AttackerServerId) : default;
             HitTransactionPlan transaction = ResolveHitTransaction(
                 target,
                 hasNetworkState,
@@ -454,7 +453,7 @@ namespace MyDefense.Battle.Combat
         {
             if (primary == null || SplashRadius <= 0f || SplashDamageMultiplier <= 0f)
                 return;
-            Collider[] hits = Physics.OverlapSphere(primary.transform.position, SplashRadius);
+            Collider[] hits = Physics.OverlapSphere(primary.AttackRoot(AttackerServerId), SplashRadius);
             for (int index = 0; index < hits.Length; index++)
             {
                 BattleMonsterNetworkState nearby = hits[index] == null

@@ -114,6 +114,61 @@ namespace MyDefense.Battle.Tests
             Assert.That(paths.ContainsKey(LaneType.BossSharedLane), Is.True);
         }
 
+        [TestCase(LaneType.Player1Lane, LaneType.Player2Lane)]
+        [TestCase(LaneType.Player2Lane, LaneType.Player1Lane)]
+        public void PersonalLoop_SpawnsAtOwnPortalAndCrossesEveryCornerWithoutRewritingTheRoot(
+            LaneType lane, LaneType displayed)
+        {
+            Scene scene = GetBattleScene(out bool openedByTest);
+            try
+            {
+                var groups = GetActiveGroups(scene);
+                var source = groups.Single(x => x.Lane == lane).Waypoints;
+                var target = groups.Single(x => x.Lane == displayed).Waypoints;
+                var movement = CreateMovementObject(lane);
+                var proxy = CreateObject("PresentationProxy").AddComponent<BattleMonsterNetworkState>();
+                movement.Speed = 1f;
+                Assert.True(Invoke<bool>(movement, "TryInitializePath", source));
+                Assert.That(movement.transform.position, Is.EqualTo(source[0].position));
+                Vector3 last = ProjectTwice();
+                Assert.That(Vector3.Distance(last, target[0].position), Is.LessThan(.001f));
+
+                for (int i = 0; i < source.Count; ++i)
+                {
+                    Vector3 next = source[(i + 1) % source.Count].position;
+                    Vector3 after = source[(i + 2) % source.Count].position;
+                    float distance = Vector3.Distance(movement.transform.position, next);
+                    Invoke(movement, "Move", distance - .06f);
+                    Vector3 approach = ProjectTwice();
+                    Assert.Greater(Vector3.Distance(approach, last), 1f);
+                    Invoke(movement, "Start"); // Unity may invoke Start after the first Fusion tick.
+                    Invoke(movement, "Move", .13f);
+                    Assert.That(Vector3.Distance(movement.transform.position,
+                        Vector3.MoveTowards(next, after, .07f)), Is.LessThan(.001f));
+                    last = ProjectTwice();
+                    Assert.That(Vector3.Distance(last, approach), Is.InRange(.07f, .16f));
+                }
+                Assert.That(Vector3.Distance(last, target[0].position), Is.InRange(.05f, .09f));
+
+                Vector3 ProjectTwice()
+                {
+                    Vector3 canonical = movement.transform.position;
+                    proxy.transform.position = canonical;
+                    Invoke(proxy, "SetPresentationPosition", proxy.transform.position, source, target);
+                    Assert.True(proxy.TryGetPresentationPosition(out Vector3 first));
+                    Invoke(proxy, "SetPresentationPosition", proxy.transform.position, source, target);
+                    Assert.True(proxy.TryGetPresentationPosition(out Vector3 repeated));
+                    Assert.That(repeated, Is.EqualTo(first));
+                    Assert.That(proxy.transform.position, Is.EqualTo(canonical));
+                    return repeated;
+                }
+            }
+            finally
+            {
+                if (openedByTest) EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
         [Test]
         public void RegularMonster_KeepsOriginalLaneWhileLooping()
         {
@@ -160,52 +215,37 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
-        public void Boss_LastWaypoint_ReversesDirection()
+        public void Boss_ClosesTheLoopWithoutReversingOnTheLastCorner()
         {
-            BattleMonsterMovement movement = CreateMovement(LaneType.BossSharedLane, 3);
+            var movement = CreateMovement(LaneType.BossSharedLane, 4);
             movement.Speed = 7f;
-            SetField(movement, "_targetIndex", 2);
-            SetField(movement, "_travelDirection", 1);
-
-            Invoke(movement, "GetNextWaypoint");
-
-            Assert.That(GetField(movement, "_travelDirection"), Is.EqualTo(-1));
-            Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(1));
-            Assert.That(movement.Speed, Is.EqualTo(7f));
-            Assert.That(GetField(movement, "_isPathCompleted"), Is.EqualTo(false));
-        }
-
-        [Test]
-        public void Boss_FirstWaypoint_ReversesForwardAgain()
-        {
-            BattleMonsterMovement movement = CreateMovement(LaneType.BossSharedLane, 3);
-            SetField(movement, "_targetIndex", 0);
-            SetField(movement, "_travelDirection", -1);
-
-            Invoke(movement, "GetNextWaypoint");
-
-            Assert.That(GetField(movement, "_travelDirection"), Is.EqualTo(1));
-            Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(1));
-        }
-
-        [Test]
-        public void Boss_TwoWaypointPath_PatrolsContinuously()
-        {
-            BattleMonsterMovement movement = CreateMovement(LaneType.BossSharedLane, 2);
-            movement.Speed = 6f;
-
-            for (int i = 0; i < 3; i++)
+            foreach (int expected in new[] { 2, 3, 0, 1, 2, 3, 0, 1 })
             {
-                Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(1));
                 Invoke(movement, "GetNextWaypoint");
-                Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(0));
-                Assert.That(GetField(movement, "_travelDirection"), Is.EqualTo(-1));
-                Invoke(movement, "GetNextWaypoint");
-                Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(1));
-                Assert.That(GetField(movement, "_travelDirection"), Is.EqualTo(1));
+                Assert.That(GetField(movement, "_targetIndex"), Is.EqualTo(expected));
             }
+            Assert.AreEqual(7f, movement.Speed);
+            Assert.AreEqual(false, GetField(movement, "_isPathCompleted"));
+        }
 
-            Assert.That(movement.Speed, Is.EqualTo(6f));
+        [Test]
+        public void Boss_UsesRealPerimeterAndTraversesItsClosingEdge()
+        {
+            var scene = GetBattleScene(out bool openedByTest);
+            try
+            {
+                var waypoints = GetActiveGroups(scene).Single(x => x.Lane == LaneType.Player1Lane).Waypoints;
+                var movement = CreateMovementObject(LaneType.BossSharedLane);
+                Assert.True(Invoke<bool>(movement, "TryInitializePath", waypoints));
+                movement.Speed = 1;
+                for (int i = 0; i < waypoints.Count; i++)
+                {
+                    var next = waypoints[(i + 1) % waypoints.Count].position;
+                    Invoke(movement, "Move", Vector3.Distance(waypoints[i].position, next));
+                    Assert.Less(Vector3.Distance(next, movement.transform.position), .001f);
+                }
+            }
+            finally { if (openedByTest) EditorSceneManager.CloseScene(scene, true); }
         }
 
         [Test]

@@ -44,6 +44,59 @@ namespace MyDefenseGame.Editor.Tests
             Object.FindObjectsByType<BattleArtImpact>(FindObjectsSortMode.None).Where(x => !_existing.Contains(x)).ToArray();
 
         [Test]
+        public void CompactDollFormationFollowsTheTileButLaunchKeepsTheCapturedSocket()
+        {
+            var root = Create("FusionKidnapUnit");
+            root.AddComponent<UnitData>().specId = 31;
+            var art = root.AddComponent<BattleUnitArtView>();
+            Assert.True(art.Configure(_catalog, BattleUnitVisual.Puppeteer1, true));
+            var tight = typeof(BattleUnitArtView).GetProperty("TightFormation", Private);
+            Vector3 foot = art.Foot;
+            var open = art.CaptureShot(1, false, 0);
+            tight.SetValue(art, true);
+            var squeezed = art.CaptureShot(2, false, 0);
+            var right = art.CaptureShot(3, false, 2);
+            float span = right.ResolveEmissionPoint(Vector3.one).x - squeezed.ResolveEmissionPoint(Vector3.one).x;
+            Assert.That(span, Is.InRange(.54f,.61f));
+            Assert.That(squeezed.ResolveEmissionPoint(Vector3.one).x, Is.GreaterThan(open.ResolveEmissionPoint(Vector3.one).x));
+            Vector3 before = squeezed.ResolveEmissionPoint(Vector3.one);
+            tight.SetValue(art, false);
+            var settle = typeof(BattleUnitArtView).GetMethod("SettleOnTile", Private);
+            var lift = typeof(BattleUnitArtView).GetMethod("LandingLift", Private);
+            settle.Invoke(art, new object[]{false});
+            float step = (float)lift.Invoke(art, null);
+            Assert.That(step, Is.GreaterThan(0f));
+            settle.Invoke(art, new object[]{true});
+            Assert.That((float)lift.Invoke(art, null), Is.GreaterThan(step));
+            Assert.That(art.Foot, Is.EqualTo(foot));
+            root.transform.position += Vector3.right;
+            Assert.That(squeezed.ResolveEmissionPoint(Vector3.one), Is.EqualTo(before));
+            typeof(BattleUnitArtView).GetField("_placedAt", Private).SetValue(art,Time.unscaledTime-1f);
+            Assert.That((float)lift.Invoke(art,null), Is.Zero);
+        }
+
+        [TestCase(BattleUnitVisual.Diad,"Cleave")]
+        [TestCase(BattleUnitVisual.Mecharon,"Shock")]
+        [TestCase(BattleUnitVisual.Puppeteer1,"Collapse")]
+        [TestCase(BattleUnitVisual.Puppeteer2,"Airburst")]
+        public void DedicatedSkillUsesItsOwnImpactWithoutAnExtraProjectile(BattleUnitVisual visual,string motion)
+        {
+            var at = new Vector3(1,1,-2);
+            var shot = new BattleUnitArtShot(_catalog,visual,false,29+(int)visual,Vector3.zero,Vector3.zero,1,1,null,true);
+            shot.PlayImpact(at, null);
+            var impacts = NewImpacts();
+            Assert.That(impacts.Length, Is.EqualTo(visual == BattleUnitVisual.Puppeteer2 ? 2 : 1));
+            Assert.That(impacts.Count(i=>i.transform.position==at), Is.EqualTo(1));
+            var effect = impacts.Single(i=>typeof(BattleArtImpact).GetField("_motion",Private).GetValue(i).ToString()==motion);
+            var origin = effect.transform.position;
+            var initial = effect.transform.localScale;
+            typeof(BattleArtImpact).GetMethod("Pose",Private).Invoke(effect, new object[]{.5f});
+            Assert.That(effect.transform.localScale, Is.Not.EqualTo(initial));
+            Assert.That(effect.transform.position, Is.EqualTo(origin));
+            Assert.That(effect.GetComponent<Collider>(), Is.Null);
+        }
+
+        [Test]
         public void EachBasicAttackHasDistinctPaintAndOneWakeOnAnUnchangedProjectile()
         {
             var unit = Create("FusionKidnapUnit");

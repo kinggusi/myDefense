@@ -57,6 +57,15 @@ namespace MyDefenseGame.Editor.Tests
         private Transform CanvasRoot()
         { foreach(GameObject root in _scene.GetRootGameObjects())if(root.name=="BattleHudCanvas")return root.transform; return null; }
 
+        private static BattleHudPresentation.DisplayState UnitQuote(int revision = 3) => new()
+        {
+            SessionId = "match", Match = MatchState.RUNNING, SelectionAlienId = 30,
+            SelectionDetail = "메카론 · 신화", SelectionDna = "DNA 없음", SalePlayer = 1, SaleSlot = 3,
+            SaleGrade = 4, SaleGold = 400, SaleRevision = revision, Gold = 1500,
+            Skill = "확산 미사일", SkillDetail = "재사용 7초", SelectionStats = new Vector3(100, 1, 3.5f),
+            MutationSlot = 3, MutationAlienId = 30, MutationInitial = true, MutationPrice = 300, CanMutate = true
+        };
+
         [TestCase(320,640)]
         [TestCase(390,844)]
         [TestCase(844,390)]
@@ -64,27 +73,223 @@ namespace MyDefenseGame.Editor.Tests
         {
             var hud = CreateHud();
             hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
-            var state = new BattleHudPresentation.DisplayState
-            {
-                SelectionAlienId = 35, SelectionDetail = "베노크 · 신화", SelectionDna = "독성 DNA",
-                Foundation = "공격력 100   공속 1   사거리 3.5", SelectionLocked = true, Skill = "기본 공격",
-                MutationAlienId = 29, MutationDetail = "디아드", MutationLocked = false
-            };
+            var state = UnitQuote();
+            state.SelectionLocked = true;
+            state.SelectionDna = "독성 DNA";
+            state.MutationAlienId = 29; // The bottom drawer can have another unlocked target.
             hud.Render(state);
             var canvas = CanvasRoot();
-            var inspect = canvas.Find("InspectSelection").GetComponent<Button>();
-            Assert.That(inspect.gameObject.activeSelf, Is.True);
-            inspect.onClick.Invoke();
-            var drawer = canvas.Find("UnitUpgradeDrawer");
-            Assert.That(drawer.Find("ActiveDna").GetComponent<Text>().text, Does.Contain("봉인").And.Contain("효과 미적용"));
-            Assert.That(drawer.Find("BaseStats").GetComponent<Text>().text, Does.Contain("기본 수치"));
-            Assert.That(drawer.Find("UnitName").GetComponent<Text>().text, Does.Contain("베노크"));
-            Assert.That(drawer.Find("UnitPortrait").GetComponent<Image>().sprite, Is.Not.Null);
-            foreach (string action in new[]{"MutationAction","NormalResonance","MythicResonance"})
-                Assert.That(drawer.Find(action).gameObject.activeSelf, Is.False);
+            Assert.IsNull(canvas.Find("InspectSelection"));
+            var details = canvas.Find("UnitCard/Details");
+            Assert.True(details.gameObject.activeInHierarchy);
+            Assert.That(details.Find("Effect").GetComponent<Text>().text, Does.Contain("봉인").And.Contain("효과 미적용"));
+            Assert.AreEqual("100", details.Find("Value0").GetComponent<Text>().text);
+            Assert.AreEqual("메카론", details.Find("UnitName").GetComponent<Text>().text);
+            Assert.That(details.Find("Mutation/Lock").gameObject.activeSelf);
+            Assert.False(details.Find("Mutation").GetComponent<Button>().interactable);
+            Assert.False(canvas.Find("UnitUpgradeDrawer").gameObject.activeSelf);
+            foreach (long id in new long[] { 45, 46 })
+            {
+                state.SelectionAlienId = id;
+                state.SelectionDetail = $"미스틱 {id} · 신화";
+                hud.Render(state);
+                var well = canvas.Find("TacticalFrame/SelectedUnit/PortraitWell");
+                Assert.True(well.gameObject.activeSelf);
+                Assert.That(well.Find("ReserveNumber").GetComponent<Text>().text, Is.EqualTo(id.ToString()));
+                Assert.False(well.Find("Portrait").GetComponent<Image>().enabled);
+                Assert.That(details.Find("Effect").GetComponent<Text>().text, Does.Contain("봉인"));
+            }
             hud.Render(new BattleHudPresentation.DisplayState());
-            Assert.That(drawer.gameObject.activeSelf, Is.False);
-            Assert.That(inspect.gameObject.activeSelf, Is.False);
+            Assert.False(canvas.Find("UnitCard").gameObject.activeSelf);
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void UnitSaleRequiresTheSameQuoteTwiceInTheInspector(int width,int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            hud.Render(UnitQuote());
+            var canvas = CanvasRoot();
+            var card = canvas.Find("UnitCard");
+            var sell = card.Find("SellUnit").GetComponent<Button>();
+            var label = sell.GetComponentInChildren<Text>();
+            Assert.IsNull(card.Find("Quick"));
+            Assert.True(card.Find("Details").gameObject.activeInHierarchy);
+            Assert.AreEqual("판매",label.text);
+            sell.onClick.Invoke();
+            Assert.AreEqual("+400 G",label.text);
+            hud.Render(UnitQuote(4));
+            Assert.AreEqual("판매",label.text);
+            sell.onClick.Invoke();
+            hud.Render(UnitQuote(4));
+            Assert.AreEqual("+400 G",label.text);
+            card.Find("Details/Close").GetComponent<Button>().onClick.Invoke();
+            Assert.False(card.gameObject.activeSelf);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            hud.Render(UnitQuote(4));
+            Assert.True(card.Find("Details").gameObject.activeInHierarchy);
+            Assert.AreEqual("판매",label.text);
+            sell.onClick.Invoke();
+            sell.onClick.Invoke();
+            Assert.False(card.gameObject.activeSelf);
+            var spectator = UnitQuote();
+            spectator.IsSpectating = true;
+            hud.Render(spectator);
+            Assert.False(sell.gameObject.activeInHierarchy);
+            Assert.False(spectator.CanSell);
+            var pending = UnitQuote();
+            pending.ChoiceActive = true;
+            Assert.False(pending.CanSell);
+            var otherSlot = UnitQuote();
+            otherSlot.SaleSlot = 1;
+            Assert.False(UnitQuote().SameSale(otherSlot));
+            Assert.False(otherSlot.CanMutateUnit);
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        [TestCase(1170,2532)]
+        public void UnitCardStacksInfoAndKeepsBothActionsOnTheSameRow(int width,int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var canvas = CanvasRoot();
+            var card = (RectTransform)canvas.Find("UnitCard");
+            var details = card.Find("Details");
+            var sale = (RectTransform)card.Find("SellUnit");
+            var mutation = (RectTransform)details.Find("Mutation");
+            var area = hud.Layout.World;
+            for(int i=0; i<24; ++i)
+            {
+                var state=UnitQuote();
+                state.MutationSlot=state.SaleSlot=i;
+                state.SelectionBounds=new Rect(area.x+area.width*(i%6)/6f,
+                    area.y+area.height*(i/6)*.10f,area.width/6f,area.height*.10f);
+                hud.Render(state);
+                Assert.True(details.gameObject.activeInHierarchy);
+                Assert.That(card.anchoredPosition.x,Is.GreaterThanOrEqualTo(area.xMin));
+                Assert.That(card.anchoredPosition.x+card.rect.width*card.localScale.x,Is.LessThanOrEqualTo(area.xMax+.1f));
+                Assert.That(card.anchoredPosition.y,Is.GreaterThanOrEqualTo(area.yMin));
+                Assert.That(card.anchoredPosition.y+card.rect.height*card.localScale.y,Is.LessThanOrEqualTo(area.yMax+.1f));
+                Assert.AreEqual(sale.anchoredPosition.y,mutation.anchoredPosition.y);
+                Assert.Less(sale.anchoredPosition.x+sale.rect.width,mutation.anchoredPosition.x);
+                Assert.Greater(((RectTransform)details.Find("Skill")).anchoredPosition.y,((RectTransform)details.Find("Dna")).anchoredPosition.y);
+                Assert.Greater(((RectTransform)details.Find("Dna")).anchoredPosition.y,mutation.anchoredPosition.y);
+                Assert.True(BattleHudPresentation.BlocksWorldInput(card.anchoredPosition + card.rect.size*card.localScale.x*.5f));
+            }
+        }
+
+        [Test]
+        public void PendingUnitMutationKeepsTheSameQuoteDisabledUntilReplyOrTimeout()
+        {
+            var hud = CreateHud();
+            var sent = UnitQuote();
+            hud.Render(sent);
+            var card = CanvasRoot().Find("UnitCard");
+            var button = card.Find("Details/Mutation").GetComponent<Button>();
+            var unchanged = UnitQuote();
+            unchanged.HoldPendingMutation(sent);
+            hud.Render(unchanged);
+            Assert.False(button.interactable);
+            Assert.False(unchanged.CanMutateUnit);
+            Assert.False(unchanged.MatchesMutation(sent));
+            var retry = UnitQuote();
+            retry.HoldPendingMutation(null);
+            hud.Render(retry);
+            Assert.True(button.interactable);
+            var next = UnitQuote();
+            next.MutationPrice = 600;
+            next.MutationInitial = false;
+            next.HoldPendingMutation(sent);
+            Assert.True(next.CanMutateUnit);
+            var other = UnitQuote();
+            other.MutationSlot = other.SaleSlot = 9;
+            other.HoldPendingMutation(sent);
+            Assert.True(other.CanMutateUnit);
+        }
+
+        [Test]
+        public void UnitMutationSingleTapRejectsHeldStaleTargetsAndUnaffordableRerolls()
+        {
+            var hud=CreateHud();
+            hud.Render(UnitQuote());
+            var card=CanvasRoot().Find("UnitCard");
+            var action=card.Find("Details/Mutation").GetComponent<Button>();
+            int clicks=0;
+            action.onClick.AddListener(()=>clicks++);
+            var tap=new PointerEventData(_testEvents){pointerId=2};
+            action.OnPointerDown(tap);
+            hud.Render(UnitQuote(4));
+            action.OnPointerUp(tap); action.OnPointerClick(tap);
+            Assert.Zero(clicks);
+            action.OnPointerDown(tap);action.OnPointerUp(tap);action.OnPointerClick(tap);
+            Assert.AreEqual(1,clicks);
+            var roll=UnitQuote(5);
+            roll.MutationPrice=1200;roll.MutationInitial=false;roll.Gold=600;
+            hud.Render(roll);
+            Assert.False(action.interactable);
+            Assert.AreEqual("재변이",action.transform.Find("Action").GetComponent<Text>().text);
+            Assert.AreEqual("1,200",action.transform.Find("Cost").GetComponent<Text>().text);
+            roll.Gold=1300;roll.MutationSlot=7;
+            hud.Render(roll);
+            Assert.False(action.interactable);
+            roll.MutationSlot=3;roll.SaleGrade=0;
+            hud.Render(roll);
+            Assert.False(action.interactable);
+            Assert.AreEqual("신화 전용",action.transform.Find("Action").GetComponent<Text>().text);
+        }
+
+        [Test]
+        public void SelectionOpensDetailsWithoutExtraInputAndSwitchesOnTheFirstRender()
+        {
+            var hud = CreateHud();
+            var card = CanvasRoot().Find("UnitCard");
+            var details = card.Find("Details");
+            Assert.IsNull(card.Find("Quick"));
+            hud.Render(UnitQuote());
+            Assert.True(details.gameObject.activeInHierarchy);
+            Assert.AreEqual("메카론", details.Find("UnitName").GetComponent<Text>().text);
+            Assert.True(card.Find("SellUnit").gameObject.activeInHierarchy);
+            Assert.True(details.Find("Mutation").gameObject.activeInHierarchy);
+            var other = UnitQuote();
+            other.SaleSlot = 4;
+            other.SelectionAlienId = 29;
+            other.SelectionDetail = "디아드 · 신화";
+            hud.Render(other);
+            Assert.True(details.gameObject.activeInHierarchy);
+            Assert.AreEqual("디아드", details.Find("UnitName").GetComponent<Text>().text);
+            hud.Render(other);
+            Assert.True(card.gameObject.activeInHierarchy);
+            hud.Render(new BattleHudPresentation.DisplayState());
+            Assert.False(card.gameObject.activeSelf);
+        }
+
+        [Test]
+        public void ReserveNumbersDoNotReplaceTheNextMutationPortrait()
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(320,640,new Rect(0,0,320,640),null);
+            BattleHudPresentation.DisplayState State(long alien) => new()
+            {
+                SessionId = "reserved", MutationAlienId = alien, MutationSlot = 4, MutationLocked = true
+            };
+            hud.Render(State(45));
+            Invoke(hud, "ToggleDrawer", true);
+            var drawer = CanvasRoot().Find("UnitUpgradeDrawer");
+            var well = drawer.Find("ReserveWell");
+            var portrait = drawer.Find("UnitPortrait").GetComponent<Image>();
+            foreach (long id in new long[]{45,46,29,45,32})
+            {
+                hud.Render(State(id));
+                bool reserve = id == 45 || id == 46;
+                Assert.AreEqual(reserve,well.gameObject.activeInHierarchy);
+                Assert.AreEqual(reserve ? id.ToString() : "",well.Find("ReserveNumber").GetComponent<Text>().text);
+                Assert.AreEqual(!reserve,portrait.enabled);
+                Assert.False(drawer.Find("MutationAction").GetComponent<Button>().interactable);
+            }
         }
 
         [Test]
@@ -147,6 +352,117 @@ namespace MyDefenseGame.Editor.Tests
             hud.Render(Offer(0));
             Release();
             Assert.That(clicks, Is.EqualTo(1));
+        }
+
+        [TestCase(MatchState.CLEARED)]
+        [TestCase(MatchState.FAILED)]
+        public void WaveAndBossSignalsUseTheSelectionStripAndOnlyResultsUseTheField(MatchState result)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(390,844,new Rect(0,28,390,790),null);
+            var state = new BattleHudPresentation.DisplayState { SessionId="planet", Wave=1, Match=MatchState.RUNNING };
+            var signal = (RectTransform)CanvasRoot().Find("WaveSignal");
+            void AssertStrip()
+            {
+                Assert.True(signal.gameObject.activeSelf);
+                Assert.AreEqual(hud.Layout.Selection.center, signal.anchoredPosition);
+                Assert.LessOrEqual(signal.rect.width, hud.Layout.Selection.width);
+                Assert.LessOrEqual(signal.rect.height, hud.Layout.Selection.height);
+                Assert.False(signal.GetComponent<CanvasGroup>().blocksRaycasts);
+                foreach (var graphic in signal.GetComponentsInChildren<Graphic>())
+                    Assert.False(graphic.raycastTarget);
+            }
+            hud.Render(state);
+            AssertStrip();
+            state.Wave = 79;
+            hud.Render(state);
+            AssertStrip();
+            state.Wave = 80;
+            state.BossActive = true;
+            hud.Render(state);
+            Assert.That(signal.Find("Message").GetComponent<Text>().text, Does.Contain("보스"));
+            AssertStrip();
+            hud.ApplyLayoutForScreen(844,390,new Rect(32,12,790,374),null);
+            AssertStrip();
+            state.Match = result;
+            hud.Render(state);
+            Assert.True(signal.gameObject.activeSelf);
+            Assert.AreEqual(hud.Layout.World.center, signal.anchoredPosition);
+            hud.ApplyLayoutForScreen(320,640,new Rect(0,0,320,640),null);
+            Assert.AreEqual(hud.Layout.World.center, signal.anchoredPosition);
+        }
+
+        [TestCase(320,640)]
+        [TestCase(390,844)]
+        [TestCase(844,390)]
+        public void SharedBossGaugeNeedsLiveHpAndLeavesRoomForTheTimer(int width, int height)
+        {
+            var hud = CreateHud();
+            hud.ApplyLayoutForScreen(width,height,new Rect(0,0,width,height),null);
+            var state = new BattleHudPresentation.DisplayState
+                { SessionId="boss", Wave=80, Match=MatchState.RUNNING, BossActive=true, Status="BOSS 100% · 30초" };
+            var header = CanvasRoot().Find("MissionHeader");
+            var meter = header.Find("BossHealth").GetComponent<BattleHudMeter>();
+            var time = (RectTransform)header.Find("BattleStatus");
+            hud.Render(state);
+            Assert.False(meter.gameObject.activeSelf);
+            state.BossHpPercent = 100;
+            hud.Render(state);
+            Assert.True(meter.gameObject.activeSelf);
+            Assert.False(meter.raycastTarget);
+            Assert.AreEqual(1f,meter.Fraction);
+            Assert.LessOrEqual(meter.rectTransform.anchoredPosition.y + meter.rectTransform.rect.height,
+                time.anchoredPosition.y + .01f);
+            state.BossHpPercent = 17;
+            hud.Render(state);
+            Assert.That(meter.Fraction,Is.EqualTo(.17f).Within(.001f));
+            state.BossActive = false;
+            hud.Render(state);
+            Assert.False(meter.gameObject.activeSelf);
+            Invoke(hud,"ToggleDrawer",false);
+            state.BossActive = true;
+            state.Match = MatchState.CLEARED;
+            hud.Render(state);
+            Assert.False(meter.gameObject.activeSelf);
+            Assert.False(CanvasRoot().Find("UnitUpgradeDrawer").gameObject.activeSelf);
+            Assert.True(CanvasRoot().Find("WaveSignal").gameObject.activeSelf);
+            state.SelectionAlienId = 30;
+            state.SelectionDetail = "메카론";
+            hud.Render(state);
+            Assert.False(CanvasRoot().Find("UnitCard").gameObject.activeSelf);
+            Invoke(hud,"ToggleDrawer",true);
+            Assert.False(CanvasRoot().Find("UnitCard").gameObject.activeSelf);
+            Assert.False(CanvasRoot().Find("UnitUpgradeDrawer").gameObject.activeSelf);
+        }
+
+        [TestCase("selection")]
+        [TestCase("notice")]
+        [TestCase("drawer")]
+        [TestCase("augment")]
+        public void BusySelectionStripDismissesAndNeverReplaysBossSignal(string owner)
+        {
+            var hud = CreateHud();
+            var state = new BattleHudPresentation.DisplayState { SessionId="planet", Wave=79, Match=MatchState.RUNNING };
+            var signal = CanvasRoot().Find("WaveSignal").gameObject;
+            hud.Render(state);
+            state.Wave = 80;
+            state.BossActive = true;
+            hud.Render(state);
+            Assert.True(signal.activeSelf);
+            if (owner == "drawer") Invoke(hud, "ToggleDrawer", true);
+            else
+            {
+                if (owner == "selection") state.SelectionDetail = "디아드";
+                if (owner == "notice") state.SelectionAction = "요청 처리 중";
+                if (owner == "augment") state.ChoiceActive = true;
+                hud.Render(state);
+            }
+            Assert.False(signal.activeSelf);
+            if (owner == "drawer") Invoke(hud, "ToggleDrawer", true);
+            state.SelectionDetail = state.SelectionAction = "";
+            state.ChoiceActive = false;
+            hud.Render(state);
+            Assert.False(signal.activeSelf);
         }
 
         [Test]
@@ -221,6 +537,20 @@ namespace MyDefenseGame.Editor.Tests
             state.SelectionAlienId = 32;
             hud.Render(state);
             Assert.AreNotEqual(formation, portrait.sprite.rect);
+            var reserve = card.Find("PortraitWell/ReserveNumber").GetComponent<Text>();
+            foreach (long id in new long[]{45, 46})
+            {
+                state.SelectionAlienId = id;
+                hud.Render(state);
+                Assert.That(reserve.text, Is.EqualTo(id.ToString()));
+                Assert.True(reserve.transform.parent.gameObject.activeSelf);
+                Assert.False(portrait.enabled);
+                Assert.False(reserve.raycastTarget);
+            }
+            state.SelectionAlienId = 30;
+            hud.Render(state);
+            Assert.True(portrait.enabled);
+            Assert.That(reserve.text, Is.Empty);
             state.SelectionAlienId = 0;
             hud.Render(state);
             Assert.IsNull(portrait.sprite);
@@ -361,6 +691,9 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(Read("Choice2/Order").text, Does.Contain("변이 미해금"));
             Assert.That(Read("Choice2/Name").text, Is.EqualTo("미스틱 46"));
             Assert.That(Read("Choice2/Emblem").text, Is.EqualTo("46"));
+            Assert.True(modal.Find("Choice2/ReserveWell").gameObject.activeSelf);
+            Assert.False(modal.Find("Choice0/ReserveWell").gameObject.activeSelf);
+            Assert.That(Read("Choice2/Concept").text, Is.EqualTo("단일 타격"));
             Assert.That(Read("Reroll/Label").text, Does.Contain("100 G"));
             Assert.That(Read("Gold").text, Does.Contain("100 G"));
             card.OnPointerDown(touch);

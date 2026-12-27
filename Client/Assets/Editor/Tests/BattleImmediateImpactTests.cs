@@ -192,7 +192,9 @@ namespace MyDefenseGame.Editor.Tests
             var expected = _catalog.Effects(visual).Create(expectedFrame);
             try
             {
-                var point = Vector3.one + Vector3.up * (layers == 2 ? .6f : .1f);
+                // Every strike is anchored to the supplied socket. Airburst adds an airborne bloom.
+                Assert.That(effects.Count(e => Vector3.Distance(e.transform.position, Vector3.one) < .001f), Is.EqualTo(1));
+                var point = Vector3.one + Vector3.up * (layers == 2 ? .6f : 0f);
                 var body = effects.Single(e => Vector3.Distance(e.transform.position, point) < .001f);
                 var actual = body.GetComponent<SpriteRenderer>().sprite;
                 Assert.That(actual.texture, Is.SameAs(expected.texture));

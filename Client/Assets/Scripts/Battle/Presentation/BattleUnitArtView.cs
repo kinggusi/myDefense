@@ -53,6 +53,22 @@ namespace MyDefense.Battle.Presentation
         private float _watchUntil = -1f;
         private float _watchBearing, _guardLean;
         private int _shotPattern;
+        internal bool TightFormation { get; set; }
+        private float _placedAt = float.NegativeInfinity;
+        private bool _mergeLanding;
+
+        internal void SettleOnTile(bool merged)
+        {
+            _placedAt = Time.unscaledTime;
+            _mergeLanding = merged;
+        }
+
+        private float LandingLift()
+        {
+            float t = (Time.unscaledTime - _placedAt) / (_mergeLanding ? .22f : .15f);
+            if (t < 0f || t >= 1f) return 0f;
+            return (_mergeLanding ? .067f : .038f) * (1f - t) * Mathf.Cos(t * Mathf.PI * 1.45f);
+        }
         private bool _strongShot;
         private float _idlePhase;
         private bool _released;
@@ -169,6 +185,8 @@ namespace MyDefense.Battle.Presentation
             _catalog = catalog; _kind = kind; _darkBold = darkBold;
             _profile = profile;
             _roster = roster;
+            TightFormation = false;
+            _placedAt = float.NegativeInfinity;
             _featuredBody = roster == null && profile == null ? BattleRosterArt.FeaturedUnit(kind) : null;
             _featuredDoll = _featuredBody != null && kind >= BattleUnitVisual.Puppeteer1
                 ? BattleRosterArt.FeaturedDoll : null;
@@ -238,7 +256,7 @@ namespace MyDefense.Battle.Presentation
 
         public BattleUnitArtShot CaptureShot(ulong projectileId, bool isSpecial = false, int pattern = -1)
             => new(_catalog, _kind, _darkBold, BoundSpecId, Foot, transform.position + Vector3.up,
-                ++ObservedShotOrdinal, ShotGeneration, _profile, isSpecial, projectileId, pattern);
+                ++ObservedShotOrdinal, ShotGeneration, _profile, isSpecial, projectileId, pattern, TightFormation);
 
         public void ResetShotHistory()
         {
@@ -295,9 +313,11 @@ namespace MyDefense.Battle.Presentation
         }
 
         internal const float BoardDollHeight = .383f;
-        internal static Vector3 DollRestOffset(BattleUnitVisual kind, int index, bool boardArt)
+        internal static Vector3 DollRestOffset(BattleUnitVisual kind, int index, bool boardArt, bool tight = false)
         {
             int lane = index - (kind == BattleUnitVisual.Puppeteer1 ? 1 : 0);
+            if (boardArt && tight && kind == BattleUnitVisual.Puppeteer1)
+                return new Vector3(lane * .287f, lane == 0 ? .094f : .182f, -.14f);
             return boardArt ? new Vector3(lane * .344f, .135f, -.148f) : new Vector3(lane * .36f, .055f, -.31f);
         }
 
@@ -356,6 +376,7 @@ namespace MyDefense.Battle.Presentation
                 float lag = Mathf.Sin(phase - 1.08f);
                 _rosterMotion.Sample(age, breath, lag, facing, _strongShot, out var body, out var parts, out float strike);
                 body.x += .028f * _guardLean;
+                body.y += LandingLift();
                 body.z -= .024f * _guardLean;
                 var art = quarter ? _readyBody : _roster;
                 Show(_body, art, BattleArtPose.Idle, facing, Foot, BodyHeight, mirror,
@@ -404,6 +425,13 @@ namespace MyDefense.Battle.Presentation
             motion.x += .023f * _guardLean;
             motion.z -= .018f * _guardLean;
             var featuredParts = FeaturedMotion(phase, wind, release);
+            if (_featuredBody != null)
+            {
+                motion.y += LandingLift();
+                if (_featuredDoll != null && TightFormation)
+                    featuredParts.x -= .063f;
+                if (_strongShot) motion.w += release * .24f;
+            }
             if (_featuredBody != null && age > attackEnd && age < recoverEnd)
             {
                 float settle = Mathf.Sin(Mathf.PI * (age - attackEnd) / (recoverEnd - attackEnd));
@@ -422,7 +450,7 @@ namespace MyDefense.Battle.Presentation
                 foreach (var flight in _flights)
                     if (flight.Value.doll == i)
                     { flying = true; flyingPoint = flight.Value.position; }
-                Vector3 at = Foot + DollRestOffset(_kind, i, _featuredDoll != null);
+                Vector3 at = Foot + DollRestOffset(_kind, i, _featuredDoll != null, TightFormation);
                 float returnPhase = (Time.time - _returnStarted) / .36f;
                 bool returning = !flying && _kind == BattleUnitVisual.Puppeteer2 && returnPhase >= 0f && returnPhase < 1f;
                 if (returning)
@@ -454,8 +482,10 @@ namespace MyDefense.Battle.Presentation
                     .013f * lag, -.04f * release),
                 BattleUnitVisual.Mecharon => new(.008f * lag - .042f * release, -.025f * release,
                     .009f * lag + .023f * wind, .053f * release),
-                _ => new(.014f * lag + .029f * wind, .026f * lag + .046f * release,
-                    -.014f * lag, -.019f * release)
+                BattleUnitVisual.Puppeteer1 => new(.014f * lag + .029f * wind, .026f * lag + .046f * release,
+                    -.014f * lag, -.019f * release),
+                _ => new(.012f * lag - .038f * release, .020f * lag - .056f * release,
+                    .022f * wind, .045f * release)
             };
         }
 
@@ -467,12 +497,13 @@ namespace MyDefense.Battle.Presentation
             {
                 bool grounded = Grounded;
                 float hover = UsesBoardSheet && !grounded ? Mathf.Clamp01(.46f + 6f * lift) : 0f;
-                _shadow.color = new Color(1, 1, 1, _previewDim * (1f - hover * .38f));
+                float landing = UsesBoardSheet ? Mathf.Max(0f, LandingLift()) : 0f;
+                _shadow.color = new Color(1, 1, 1, _previewDim * (1f - hover * .38f) * (1f - landing * 3f));
                 float inset = UsesBoardSheet ? .068f + hover * .04f : 0f;
                 _shadow.transform.SetPositionAndRotation(Foot + new Vector3(.026f, .003f, inset), Quaternion.Euler(90f, 0f, 0f));
                 _shadow.transform.localScale = grounded || _kind == BattleUnitVisual.Mecharon ? new Vector3(1.14f, .61f, 1f)
                     : new Vector3(.985f - .14f * hover, .53f - .07f * hover, 1f);
-                if (UsesBoardSheet) _shadow.transform.localScale *= Mathf.Clamp(BattleRosterArt.FootprintRatio(BoardArtId), .65f, 1.12f);
+                if (UsesBoardSheet) _shadow.transform.localScale *= Mathf.Clamp(BattleRosterArt.FootprintRatio(BoardArtId), .65f, 1.12f) * (1f - landing * 1.9f);
             }
         }
 

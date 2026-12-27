@@ -81,6 +81,25 @@ namespace MyDefense.Battle.Presentation
             return content != null ? content.ActiveBattlefield : null;
         }
 
+        // At the inner turns let the nearer bar slide towards the rim, away from
+        // the oncoming silhouette. Only the other bar needs an additional row.
+        internal Vector2 HealthOffset(Vector3 position, int lane, float topAboveContact)
+        {
+            if (lane == 0) return default;
+            float weight = SharedTrackWeight(position.z);
+            // The HUD prefab's bar and its number occupy .355 world units in total.
+            if (lane == 2) return Vector2.up * (weight * Mathf.Max(.40f, .89f - topAboveContact));
+            float corner = Mathf.SmoothStep(1f, 0f, Mathf.Abs(Mathf.Abs(position.x) - _side) / .93f);
+            return Vector2.right * (Mathf.Sign(position.x) * .62f * corner * weight);
+        }
+
+        internal float SharedTrackWeight(float z)
+        {
+            if (_nearEnd >= _nearTurn || _farEnd <= _farTurn) return 0f;
+            float distance = Mathf.Max(0f, Mathf.Max(_nearTurn - z, z - _farTurn));
+            return Mathf.SmoothStep(1f, 0f, distance / .85f);
+        }
+
         // The two closed simulation loops have different inner turns. Draw their
         // horizontal runs on one centreline, after the local player's lane swap.
         // Stretch the vertical approaches continuously, including the closing edge.

@@ -18,6 +18,7 @@ namespace MyDefense.Battle.Presentation
         private readonly Dictionary<BattleMonsterNetworkState,BattleMonsterArtView> _views=new();
         private readonly List<(int Owner, Vector3 Position)> _watchPoints = new(64);
         private float _nextWatch;
+        private bool _crowded;
         private readonly List<PendingSpawn> _spawns=new();
         private readonly List<PendingMerge> _merges=new();
         private readonly BattlePresentationEventGate _gate=new();
@@ -31,6 +32,19 @@ namespace MyDefense.Battle.Presentation
         private bool _perspectiveSearched;
         public int SpawnEffectCount {get;private set;}
         public int MergeEffectCount {get;private set;}
+
+        internal int BossHealthPercent(string session, int wave)
+        {
+            // Do not reuse the previous wave's life bar during despawn, rejoin or scene changes.
+            if (string.IsNullOrEmpty(session) || _session != session || _context != _lifecycle?.SessionContext) return -1;
+            foreach (var state in _views.Keys)
+            {
+                if (state == null || state.Object == null || !state.Object.IsValid || !state.IsBoss ||
+                    state.SpawnWave != wave || state.IsDead || state.MaxHp <= 0f || state.CurrentHp <= 0f) continue;
+                return Mathf.Clamp(Mathf.CeilToInt(100f * state.CurrentHp / state.MaxHp), 1, 100);
+            }
+            return -1;
+        }
         public void Initialize(BattleRunnerLifecycle lifecycle,FusionKidnapBoardView board)
         {
             if (_board != null) _board.MythicRevealed -= RevealMythic;
@@ -118,9 +132,14 @@ namespace MyDefense.Battle.Presentation
                 var field = PlanetBattlefieldView.ForSession(_lifecycle);
                 if(!view.Configure(_catalog,state.MonsterId.ToString(),state.PresentationScale,state,_context?.MapId,warning,field))
                     Debug.LogWarning("[BattlePresentation] No authored Monster mapping for "+state.MonsterId);
-                else _views.Add(state,view);
+                else
+                {
+                    view.SetCrowded(_crowded);
+                    _views.Add(state,view);
+                }
                 _ready.Remove(state);
             }
+            UpdateHealthDensity();
             UpdateWatchDirections();
             for(int i=_spawns.Count-1;i>=0;i--)
             {
@@ -137,6 +156,9 @@ namespace MyDefense.Battle.Presentation
                 if(decision==BattleVisualReadiness.Wait)continue;
                 if(decision==BattleVisualReadiness.Skip){_spawns.RemoveAt(i);continue;}
                 PresentSpawn(lane, anchor, pending.Sequence, _views[state], age, Time.unscaledTime);
+                if (state.SharedBoss && _views[state].OtherBody != null &&
+                    TryLaneAnchor(LaneType.Player2Lane, out var upper))
+                    PresentSpawn(LaneType.Player2Lane, upper, pending.Sequence, _views[state].OtherBody, age, Time.unscaledTime);
                 _spawns.RemoveAt(i);
             }
             for(int i=_merges.Count-1;i>=0;i--)
@@ -172,6 +194,15 @@ namespace MyDefense.Battle.Presentation
                     size, 1f - Mathf.SmoothStep(.08f, 1f, t));
             }
         }
+        // Hysteresis keeps the HUD steady while new arrivals replace defeated monsters.
+        private void UpdateHealthDensity()
+        {
+            bool crowded = _crowded ? _views.Count > 24 : _views.Count >= 32;
+            if (crowded == _crowded) return;
+            _crowded = crowded;
+            foreach (var view in _views.Values) if (view != null) view.SetCrowded(crowded);
+        }
+
         // A local glance at nearby movement, independent of the combat target and attack schedule.
         // Use the already remapped view positions and never face the other player's private lane.
         private void UpdateWatchDirections()
@@ -183,6 +214,7 @@ namespace MyDefense.Battle.Presentation
             _watchPoints.Clear();
             var p1 = authority.Player1UserId;
             var p2 = authority.Player2UserId;
+            int local = authority.Runner != null ? authority.GetNetworkedPlayerSlot(authority.Runner.LocalPlayer) : 0;
             foreach (var pair in _views)
             {
                 var state = pair.Key;
@@ -196,7 +228,17 @@ namespace MyDefense.Battle.Presentation
                     else if (id.Equals(p2)) owner = 2;
                     else continue;
                 }
-                _watchPoints.Add((owner, pair.Value.ResolveHitPoint(pair.Value.transform.position)));
+                // Only the distant player's HP takes the outer row. The two paths stay coincident.
+                pair.Value.HealthLane = owner != 0 && (local is 1 or 2) && p2.Length > 0
+                    ? (owner == local ? 1 : 2) : 0;
+                state.TryGetPresentationPosition(out var localRoot);
+                if (state.SharedBoss && local is 1 or 2)
+                {
+                    _watchPoints.Add((local, pair.Value.ResolveHitPoint(localRoot)));
+                    _watchPoints.Add((3 - local, pair.Value.ResolveHitPoint(BattleMonsterNetworkState.OtherBossRoot(localRoot))));
+                    continue;
+                }
+                _watchPoints.Add((owner, pair.Value.ResolveHitPoint(localRoot)));
             }
             if (_watchPoints.Count == 0) return;
             var units = _board.VisibleUnits;
@@ -241,6 +283,11 @@ namespace MyDefense.Battle.Presentation
                 else if(owner==authority.Player2UserId.ToString())ownerSlot=2;else return false;
             }
             if(!BattlePresentationReadiness.TryLane(local,_perspective!=null&&_perspective.IsApplied,state.LanePolicy,ownerSlot,out lane))return false;
+            return TryLaneAnchor(lane, out anchor);
+        }
+        private bool TryLaneAnchor(LaneType lane, out Vector3 anchor)
+        {
+            anchor = default;
             var path=PathManager.Instance==null?null:PathManager.Instance.GetPath(lane);
             if(path==null||path.Count<2)return false;
             anchor=new Vector3(path[0].position.x,.027f,path[0].position.z);
@@ -283,6 +330,7 @@ namespace MyDefense.Battle.Presentation
             _gate.Clear();_ready.Clear();_spawns.Clear();_merges.Clear();
             _watchPoints.Clear();
             _nextWatch = 0f;
+            _crowded = false;
             foreach(var view in _views.Values)if(view!=null){view.ReleaseArtwork();view.enabled=false;}_views.Clear();
             foreach(var portal in _portals.Values)portal.Dispose();_portals.Clear();
             foreach(var slot in _mergePool)slot.Dispose();_mergePool.Clear();
@@ -364,7 +412,7 @@ namespace MyDefense.Battle.Presentation
         public static bool TryLane(int local,bool perspective,BattleMonsterLanePolicy policy,int owner,out LaneType lane)
         {
             lane=LaneType.BossSharedLane;if(local!=1&&local!=2||local==2&&!perspective)return false;
-            if(policy==BattleMonsterLanePolicy.BOSS_SHARED)return true;
+            if(policy==BattleMonsterLanePolicy.BOSS_SHARED){lane=LaneType.Player1Lane;return true;}
             if(owner!=1&&owner!=2)return false;
             int displayed=local==2?3-owner:owner;lane=displayed==1?LaneType.Player1Lane:LaneType.Player2Lane;return true;
         }

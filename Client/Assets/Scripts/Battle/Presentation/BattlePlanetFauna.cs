@@ -60,7 +60,8 @@ namespace MyDefense.Battle.Presentation
             // Keep the lane and the hit socket readable even for long tails and spread wings.
             float aspect = width / height;
             float fit = Mathf.Min(1f, (key % 3 == 2 ? 1.14f : 1.25f) / aspect);
-            float bottom = (1f - fit) * .20f;
+            // Compress around the same point used by the live and despawned projectile sockets.
+            float bottom = (1f - fit) * BattleMonsterArtView.ContactFraction;
             Top = bottom + fit;
             const int columns = 16, rows = 12, stride = columns + 1;
             var points = new Vector3[stride * (rows + 1)];

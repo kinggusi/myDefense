@@ -14,151 +14,152 @@ namespace MyDefense.Battle
         [SerializeField] private Slider _hpSlider;
         [SerializeField] private float _worldYOffset = 0.25f;
 
-        private Camera _mainCamera;
         private Vector3 _initialMonsterLossyScale = Vector3.one;
         private Vector3 _initialCanvasLocalScale = Vector3.one;
         private bool _presentationDead;
+        private bool _compact;
+        private bool _restoreLabel;
         private int _lastHpInt=int.MinValue,_lastMaxInt=int.MinValue;
         public int TextRefreshCount {get;private set;}
         private float _artTop;
+        internal Vector2 SharedTrackOffset { get; set; }
         public Renderer SetPresentationRenderer(Renderer renderer, float artTop = 0f)
         {
+            SetCompact(false);
             Renderer previous = _monsterRenderer;
             _monsterRenderer = renderer;
             _artTop = artTop;
+            SharedTrackOffset = default;
             return previous;
         }
-        public void SetPresentationDead(bool dead){_presentationDead=dead;if(_healthCanvasRoot!=null)_healthCanvasRoot.gameObject.SetActive(!dead);}
+        public void SetPresentationDead(bool dead)
+        {
+            if (_presentationDead == dead) return;
+            _presentationDead = dead;
+            ApplyVisibility();
+        }
+
+        private void ApplyVisibility()
+        {
+            bool visible = !_presentationDead && (!_compact || _monsterStat == null ||
+                           (_monsterStat.CurrentHp > 0f && _monsterStat.CurrentHp < _monsterStat.MaxHp));
+            if (_healthCanvasRoot != null && _healthCanvasRoot.gameObject.activeSelf != visible)
+                _healthCanvasRoot.gameObject.SetActive(visible);
+        }
+
+        internal void SetCompact(bool compact)
+        {
+            // A text-only legacy view has no bar to fall back to.
+            compact &= _hpSlider != null && _monsterStat != null;
+            if (_compact == compact) return;
+            _compact = compact;
+            if (compact)
+            {
+                _restoreLabel = _hpText != null && _hpText.enabled;
+                if (_restoreLabel) _hpText.enabled = false;
+            }
+            else
+            {
+                if (_restoreLabel && _hpText != null) _hpText.enabled = true;
+                _restoreLabel = false;
+                if (_monsterStat != null) UpdateHpUI(_monsterStat.CurrentHp, _monsterStat.MaxHp);
+            }
+            ApplyVisibility();
+        }
 
         private void Awake()
         {
-            if (_monsterStat == null)
-            {
-                _monsterStat = GetComponentInParent<MonsterStat>();
-            }
+            if (_monsterStat == null) _monsterStat = GetComponentInParent<MonsterStat>();
+            if (_monsterStat != null) _initialMonsterLossyScale = _monsterStat.transform.lossyScale;
+            if (_healthCanvasRoot != null) _initialCanvasLocalScale = _healthCanvasRoot.localScale;
+            BindWidgets();
+        }
 
-            if (_monsterRenderer == null && _monsterStat != null)
-            {
-                _monsterRenderer = _monsterStat.GetComponent<Renderer>();
-            }
+        // A legacy prefab may have just a label, just a slider, or neither. Rebind
+        // when its children change rather than searching for missing controls each frame.
+        private void OnTransformChildrenChanged() => BindWidgets();
 
+        private void BindWidgets()
+        {
             if (_healthCanvasRoot == null)
             {
                 var canvas = GetComponentInChildren<Canvas>(true);
-                if (canvas != null)
-                {
-                    _healthCanvasRoot = canvas.GetComponent<RectTransform>();
-                }
+                if (canvas == null) return;
+                _healthCanvasRoot = canvas.GetComponent<RectTransform>();
+                _initialCanvasLocalScale = _healthCanvasRoot.localScale;
             }
-
             if (_hpText == null)
             {
                 _hpText = GetComponentInChildren<TMP_Text>(true);
+                _lastHpInt = _lastMaxInt = int.MinValue;
             }
-
-            if (_hpSlider == null)
-            {
-                _hpSlider = GetComponentInChildren<Slider>(true);
-            }
-
-            _mainCamera = Camera.main;
-
-            if (_monsterStat != null)
-            {
-                _initialMonsterLossyScale = _monsterStat.transform.lossyScale;
-            }
-
-            if (_healthCanvasRoot != null)
-            {
-                _initialCanvasLocalScale = _healthCanvasRoot.localScale;
-            }
+            if (_hpSlider == null) _hpSlider = GetComponentInChildren<Slider>(true);
+            ApplyVisibility();
+            if (_monsterStat != null) UpdateHpUI(_monsterStat.CurrentHp, _monsterStat.MaxHp);
         }
 
         private void OnEnable()
         {
             if (_monsterStat != null)
             {
-                _monsterStat.OnHpChanged += HandleHpChanged;
-                _monsterStat.OnHpInitialized += HandleHpInitialized;
-
-                UpdateHpUI(_monsterStat.CurrentHp, _monsterStat.MaxHp);
+                _monsterStat.OnHpChanged += UpdateHpUI;
+                _monsterStat.OnHpInitialized += UpdateHpUI;
+                _presentationDead = _monsterStat.IsDead;
             }
+            BindWidgets();
         }
 
         private void OnDisable()
         {
-            if (_monsterStat != null)
-            {
-                _monsterStat.OnHpChanged -= HandleHpChanged;
-                _monsterStat.OnHpInitialized -= HandleHpInitialized;
-            }
+            if (_monsterStat == null) return;
+            _monsterStat.OnHpChanged -= UpdateHpUI;
+            _monsterStat.OnHpInitialized -= UpdateHpUI;
         }
 
         private void LateUpdate()
         {
-            if (_healthCanvasRoot == null)
+            if (_healthCanvasRoot == null) BindWidgets();
+            if (_presentationDead || _healthCanvasRoot == null || !_healthCanvasRoot.gameObject.activeSelf) return;
+            if (_monsterRenderer == null)
             {
-                var canvas = GetComponentInChildren<Canvas>(true);
-                if (canvas != null)
-                {
-                    _healthCanvasRoot = canvas.GetComponent<RectTransform>();
-                    _initialCanvasLocalScale = _healthCanvasRoot.localScale;
-                }
+                _monsterRenderer = _monsterStat == null ? GetComponent<Renderer>() : _monsterStat.GetComponent<Renderer>();
+                _artTop = 0f;
+                if (_monsterRenderer == null) return;
             }
+            AlignCanvas(Camera.main);
+        }
 
-            if (_hpText == null)
+        private void AlignCanvas(Camera camera)
+        {
+            Vector3 position;
+            if (_artTop > 0f)
             {
-                _hpText = GetComponentInChildren<TMP_Text>(true);
-            }
-
-            if (_hpSlider == null)
-            {
-                _hpSlider = GetComponentInChildren<Slider>(true);
-            }
-
-            if (_monsterRenderer == null && _monsterStat != null)
-            {
-                _monsterRenderer = _monsterStat.GetComponent<Renderer>();
-            }
-
-            if (_healthCanvasRoot != null && _monsterRenderer != null)
-            {
-                _healthCanvasRoot.gameObject.SetActive(!_presentationDead);
-                Vector3 center = _monsterRenderer.bounds.center;
-                // A world-Y offset alone projects through a billboard in the overhead camera.
-                // The authored top excludes transparent padding and shader culling margins.
+                // Culling bounds include transparent margins. The authored top follows
+                // the billboard even as the two tracks converge on the shared lane.
                 var body = _monsterRenderer.transform;
-                _healthCanvasRoot.position = _artTop > 0f
-                    ? body.TransformPoint(0f, _artTop, 0f) + body.up * .115f
-                    : new Vector3(center.x, _monsterRenderer.bounds.max.y + _worldYOffset, center.z);
-
-                if (_mainCamera != null)
-                {
-                    _healthCanvasRoot.LookAt(_healthCanvasRoot.position + _mainCamera.transform.rotation * Vector3.forward,
-                                            _mainCamera.transform.rotation * Vector3.up);
-                }
-
-                Vector3 currentLossy = _monsterStat.transform.lossyScale;
-                if (currentLossy.x > 0.0001f && currentLossy.y > 0.0001f && currentLossy.z > 0.0001f &&
-                    _initialMonsterLossyScale.x > 0.0001f && _initialMonsterLossyScale.y > 0.0001f && _initialMonsterLossyScale.z > 0.0001f)
-                {
-                    _healthCanvasRoot.localScale = new Vector3(
-                        _initialCanvasLocalScale.x * (_initialMonsterLossyScale.x / currentLossy.x),
-                        _initialCanvasLocalScale.y * (_initialMonsterLossyScale.y / currentLossy.y),
-                        _initialCanvasLocalScale.z * (_initialMonsterLossyScale.z / currentLossy.z)
-                    );
-                }
+                position = body.TransformPoint(0f, _artTop, 0f) + body.up * (.115f + SharedTrackOffset.y)
+                    + body.right * SharedTrackOffset.x;
             }
-        }
-
-        private void HandleHpInitialized(float currentHp, float maxHp)
-        {
-            UpdateHpUI(currentHp, maxHp);
-        }
-
-        private void HandleHpChanged(float currentHp, float maxHp)
-        {
-            UpdateHpUI(currentHp, maxHp);
+            else
+            {
+                Bounds bounds = _monsterRenderer.bounds;
+                position = bounds.center + Vector3.up * (bounds.extents.y + _worldYOffset);
+            }
+            if (_healthCanvasRoot.position != position) _healthCanvasRoot.position = position;
+            if (camera != null)
+            {
+                Quaternion rotation = camera.transform.rotation;
+                if (_healthCanvasRoot.rotation != rotation) _healthCanvasRoot.rotation = rotation;
+            }
+            if (_monsterStat == null) return;
+            Vector3 current = _monsterStat.transform.lossyScale;
+            Vector3 initial = _initialMonsterLossyScale;
+            if (current.x <= .0001f || current.y <= .0001f || current.z <= .0001f ||
+                initial.x <= .0001f || initial.y <= .0001f || initial.z <= .0001f) return;
+            Vector3 scale = Vector3.Scale(_initialCanvasLocalScale, new Vector3(
+                initial.x / current.x, initial.y / current.y, initial.z / current.z));
+            if (_compact) { scale.x *= .48f; scale.y *= .68f; }
+            if (_healthCanvasRoot.localScale != scale) _healthCanvasRoot.localScale = scale;
         }
 
         private void UpdateHpUI(float currentHp, float maxHp)
@@ -166,7 +167,8 @@ namespace MyDefense.Battle
             int curInt = Mathf.RoundToInt(currentHp);
             int maxInt = Mathf.RoundToInt(maxHp);
 
-            if (_hpText != null && (_lastHpInt!=curInt||_lastMaxInt!=maxInt))
+            if (_compact) ApplyVisibility();
+            if (!_compact && _hpText != null && (_lastHpInt!=curInt||_lastMaxInt!=maxInt))
             {
                 _hpText.text = $"{curInt} / {maxInt}";
                 _lastHpInt=curInt;_lastMaxInt=maxInt;TextRefreshCount++;

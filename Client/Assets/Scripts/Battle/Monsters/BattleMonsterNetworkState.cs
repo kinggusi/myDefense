@@ -65,6 +65,8 @@ namespace MyDefense.Battle
             _presentationReady=false;
             _presentationIdentity=default;
             _hasPresentationPosition = false;
+            _waveAuthority = null;
+            _presentationMappingReported = false;
             _networkTransform = GetComponent<NetworkTransform>();
             _monsterStat = GetComponent<MonsterStat>();
             if (_monsterStat == null)
@@ -233,7 +235,8 @@ namespace MyDefense.Battle
         /// </summary>
         private void LateUpdate()
         {
-            if (HasStateAuthority || LanePolicy != BattleMonsterLanePolicy.EACH_FIELD)
+            _hasPresentationPosition = false;
+            if (Object == null || !Object.IsValid || HasStateAuthority || LanePolicy != BattleMonsterLanePolicy.EACH_FIELD)
                 return;
 
             if (_waveAuthority == null)
@@ -266,20 +269,15 @@ namespace MyDefense.Battle
             if (sourcePath == null || targetPath == null || sourcePath.Count < 2 || targetPath.Count < 2)
                 return;
 
-            // Read the canonical interpolated snapshot directly. The root Transform
-            // is overwritten below for Player 2 presentation, so using its current
-            // value as the next canonical sample can intermittently freeze or fold
-            // the proxy path when Fusion does not write a new Transform that frame.
+            // Fusion owns the root. Writing the lower lane back to the upper one
+            // can project the entire left edge onto a single corner on the next frame.
             if (!TryGetCanonicalRenderPosition(out Vector3 canonicalPosition))
                 return;
 
             // Regular lanes are closed loops. Include the last-to-first segment;
             // omitting it pins the remapped proxy to a corner while the authority
             // monster traverses that closing edge.
-            float progress = ProjectProgress(canonicalPosition, sourcePath, true);
-            _lastPresentationPosition = EvaluateProgress(targetPath, progress, true);
-            _hasPresentationPosition = true;
-            transform.position = _lastPresentationPosition;
+            SetPresentationPosition(canonicalPosition, sourcePath, targetPath);
             if (!_presentationMappingReported)
             {
                 _presentationMappingReported = true;
@@ -287,6 +285,13 @@ namespace MyDefense.Battle
                 if (ReportedPresentationMappings.Add(mappingKey))
                     Debug.Log($"[BattleMonsterNetworkState] Local lane presentation remapped: source={sourceLane}, target={targetLane}.");
             }
+        }
+
+        private void SetPresentationPosition(Vector3 canonical, IReadOnlyList<Transform> source, IReadOnlyList<Transform> target)
+        {
+            float progress = ProjectProgress(canonical, source, true);
+            _lastPresentationPosition = EvaluateProgress(target, progress, true);
+            _hasPresentationPosition = true;
         }
 
         private bool TryGetCanonicalRenderPosition(out Vector3 position)
@@ -315,8 +320,9 @@ namespace MyDefense.Battle
                 return true;
             }
 
+            // The root stays canonical even when interpolation buffers are unavailable.
             position = transform.position;
-            return false;
+            return true;
         }
 
         public static Vector3 InterpolateCanonicalPosition(Vector3 from, Vector3 to, float alpha)
@@ -332,6 +338,39 @@ namespace MyDefense.Battle
 
             position = transform.position;
             return false;
+        }
+
+        // One replicated boss, two synchronized targets. The authority stores
+        // its P1 root. A second NetworkObject would double the kill and loot.
+        internal bool SharedBoss => Object != null && Object.IsValid && IsBoss &&
+            LanePolicy == BattleMonsterLanePolicy.BOSS_SHARED;
+
+        internal static Vector3 OtherBossRoot(Vector3 root)
+        {
+            var paths = PathManager.Instance;
+            if (paths == null) return root;
+            var near = paths.GetPath(LaneType.Player1Lane);
+            var far = paths.GetPath(LaneType.Player2Lane);
+            if (near == null || far == null || near.Count < 2 || far.Count < 2) return root;
+            return EvaluateProgress(far, ProjectProgress(root, near, true), true);
+        }
+
+        internal Vector3 AttackRoot(long attacker)
+            => (attacker >> 32) == 2 && SharedBoss ? OtherBossRoot(transform.position) : transform.position;
+
+        internal Vector3 HitPresentation(long attacker)
+        {
+            if (!SharedBoss) return _hasPresentationPosition ? _lastPresentationPosition : transform.position;
+            int local = 1;
+            if (!HasStateAuthority && Runner != null)
+            {
+                if (_waveAuthority == null) _waveAuthority = FindFirstObjectByType<BattleWaveStateAuthority>();
+                if (_waveAuthority != null && _waveAuthority.IsSpawnedForAccess && _waveAuthority.Runner == Runner)
+                    local = _waveAuthority.GetNetworkedPlayerSlot(Runner.LocalPlayer);
+            }
+            // The lower body belongs to the viewer, even when the viewer is P2.
+            return (attacker >> 32) == (local == 2 ? 1 : 2)
+                ? OtherBossRoot(transform.position) : transform.position;
         }
 
         public static float ResolvePresentationScale(float replicatedScale)
