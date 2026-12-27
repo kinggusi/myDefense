@@ -25,10 +25,9 @@ export STAGING_KEYSTORE_PASSWORD
 unset STAGING_KEYSTORE_PASSWORD
 unlink "$key"
 trap - EXIT
-# Match all signer digests as one value so additional signers fail closed.
-cert=$("$tools/apksigner" verify --print-certs "$out" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')
-[[ "$cert" == 931f99c8e7b1f8218f27d9990286588479c8f3f9b8a8acc35fd3d5e17a46b989 ]] ||
-  { echo 'Staging signing certificate mismatch'; exit 1; }
+# pipefail requires both APK signature verification and the single-certificate pin.
+"$tools/apksigner" verify --print-certs "$out" 2>/dev/null | python3 -I deploy/android/verify_apk.py --signer ||
+  { echo 'Staging APK signature or certificate verification failed' >&2; exit 1; }
 package=$("$tools/aapt" dump badging "$out" | sed -n '1p')
 [[ "$package" == "package: name='com.mydefensegame.staging' versionCode='${VERSION_CODE:?}' "* ]] ||
   { echo 'Wrong package or version'; exit 1; }
