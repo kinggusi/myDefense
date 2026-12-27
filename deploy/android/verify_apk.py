@@ -1,8 +1,30 @@
 """Fail before publishing an APK built for the wrong host or missing gameplay data."""
 import os
 from pathlib import Path
+import re
 import sys
 import zipfile
+
+
+STAGING_SHA256 = "931f99c8e7b1f8218f27d9990286588479c8f3f9b8a8acc35fd3d5e17a46b989"
+
+
+def verify_signer(output):
+    """Accept a single Build Tools 36 or 37 signer, never a mixed or partial identity."""
+    signer = None
+    fields = {}
+    for line in output.splitlines():
+        match = re.fullmatch(
+            r"(Signer #1|V3\.0 Signer:) certificate (DN|SHA-256 digest|SHA-1 digest|MD5 digest): (.+)", line)
+        if not match or line.count(" certificate ") != 1:
+            raise ValueError("Unexpected signer output")
+        prefix, field, value = match.groups()
+        if (signer is not None and prefix != signer) or field in fields:
+            raise ValueError("Ambiguous signer output")
+        signer = prefix
+        fields[field] = value
+    if fields.get("SHA-256 digest") != STAGING_SHA256:
+        raise ValueError("Staging signing certificate mismatch")
 
 
 def verify(apk, url):
@@ -29,4 +51,10 @@ def verify(apk, url):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1], os.environ["API_URL"])
+    if sys.argv[1:] == ["--signer"]:
+        try:
+            verify_signer(sys.stdin.read())
+        except ValueError:
+            sys.exit(1)
+    else:
+        verify(sys.argv[1], os.environ["API_URL"])
