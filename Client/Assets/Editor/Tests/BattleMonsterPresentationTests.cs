@@ -55,6 +55,112 @@ namespace MyDefenseGame.Editor.Tests
         }
         private BattleMonsterArtView View(GameObject root,string id="NORMAL_MONSTER",float scale=1)
         {var view=root.AddComponent<BattleMonsterArtView>();_views.Add(view);Assert.That(view.Configure(_catalog,id,scale),Is.True);return view;}
+        private static readonly string[] Planets =
+            { "NEPTUNE","URANUS","SATURN","JUPITER","MARS","EARTH","VENUS","MERCURY","SUN" };
+
+        [TestCase("NORMAL_MONSTER")]
+        [TestCase("ELITE_MONSTER")]
+        [TestCase("WAVE_BOSS")]
+        public void PlanetCornerBankBridgesNetworkTicksAndLevelsOutWithoutSliding(string monsterId)
+        {
+            var root = Monster(out _);
+            var view = View(root);
+            var block = new MaterialPropertyBlock();
+            var origin = root.transform.position;
+            foreach (string map in Planets)
+            {
+                Assert.True(view.Configure(_catalog, monsterId, 1, null, map));
+                float start = Time.unscaledTime;
+                Vector4 Move(Vector3 offset, float at)
+                {
+                    view.UpdatePresentation(origin + offset, false, start + at);
+                    view.BodyRenderer.GetPropertyBlock(block);
+                    return block.GetVector("_Gait");
+                }
+                var corner = Vector3.right + Vector3.forward;
+                Move(Vector3.right, .1f);
+                Assert.Less(view.BodyRenderer.transform.localScale.x, 0f, map);
+                var moving = Move(corner, .2f);
+                Assert.Greater(moving.z, 0f, map);
+                var gap = Move(corner, .24f);
+                Assert.GreaterOrEqual(gap.z, moving.z, map);
+                var settling = Move(corner, .32f);
+                Assert.That(settling.z, Is.GreaterThan(0f).And.LessThan(gap.z), map);
+                var still = Move(corner, .51f);
+                Assert.AreEqual(0f, still.z, map);
+                Assert.AreEqual(moving.x, still.x, map);
+                Assert.Less(Move(Vector3.right, .61f).z, 0f, map);
+                Move(Vector3.zero, .71f);
+                Assert.Greater(view.BodyRenderer.transform.localScale.x, 0f, map);
+                Assert.AreEqual(origin, root.transform.position, map);
+            }
+        }
+
+        [Test]
+        public void SharedPaintRetainsIndependentHitsWarningsAndTexturesUntilFinalRelease()
+        {
+            var a = View(Monster(out var stat));
+            var b = View(Monster(out _));
+            Assert.True(a.Configure(_catalog, "WAVE_BOSS", 2, null, "NEPTUNE", .5f));
+            Assert.True(b.Configure(_catalog, "NORMAL_MONSTER", 1, null, "EARTH"));
+            var material = a.BodyRenderer.sharedMaterial;
+            Assert.AreSame(material, b.BodyRenderer.sharedMaterial);
+            stat.ApplyNetworkState(55, 100, false);
+            float now = Get<float>(a, "_flashUntil") - .045f;
+            a.UpdatePresentation(a.transform.position, false, now);
+            b.UpdatePresentation(b.transform.position, false, now);
+            var props = new MaterialPropertyBlock();
+            a.BodyRenderer.GetPropertyBlock(props);
+            Assert.Greater(props.GetFloat("_Flash"), 0f);
+            Assert.Greater(props.GetVector("_BossCue").x, 0f);
+            var texture = props.GetTexture("_MainTex");
+            b.BodyRenderer.GetPropertyBlock(props);
+            Assert.AreNotSame(texture, props.GetTexture("_MainTex"));
+            Assert.AreEqual(0f, props.GetFloat("_Flash"));
+            Assert.AreEqual(Vector4.zero, props.GetVector("_BossCue"));
+            // A pooled controller must not carry a prior life's cues into the daily atlas.
+            Assert.True(a.Configure(_catalog, "ELITE_MONSTER", 1));
+            a.BodyRenderer.GetPropertyBlock(props);
+            Assert.AreEqual(Vector4.zero, props.GetVector("_BossCue"));
+            Assert.AreEqual(0f, props.GetFloat("_Flash"));
+            Assert.AreSame(material, a.BodyRenderer.sharedMaterial);
+            a.ReleaseArtwork();
+            a.ReleaseArtwork();
+            Assert.True(material != null);
+            Assert.AreSame(material, b.BodyRenderer.sharedMaterial);
+            b.ReleaseArtwork();
+            Assert.True(material == null);
+        }
+
+        [Test]
+        public void BossWarningIncludesUpperEdgeAndHandsOffToThresholdThenDeath()
+        {
+            var view = View(Monster(out var stat));
+            Assert.True(view.Configure(_catalog, "WAVE_BOSS", 2, null, "SUN", .5f));
+            var props = new MaterialPropertyBlock();
+            float now = Time.unscaledTime;
+            Vector4 Cue(float hp, float at, bool dead = false)
+            {
+                stat.ApplyNetworkState(hp, 100, dead);
+                view.UpdatePresentation(view.transform.position, dead, now + at);
+                view.BodyRenderer.GetPropertyBlock(props);
+                return props.GetVector("_BossCue");
+            }
+            Assert.AreEqual(0f, Cue(62.1f, .1f).x);
+            Assert.Greater(Cue(62f, .2f).x, 0f);
+            Assert.Greater(Cue(50.1f, .3f).x, .98f);
+            var threshold = Cue(50, .4f);
+            Assert.AreEqual(0f, threshold.x);
+            Assert.AreEqual(1f, threshold.w);
+            Cue(0, .5f, true);
+            var death = Cue(0, 1f, true);
+            Assert.AreEqual(0f, death.x);
+            Assert.AreEqual(.5f, death.y, .001f);
+            Assert.AreEqual(0f, death.w);
+            Assert.AreEqual(0f, props.GetFloat("_Flash"));
+            Assert.AreEqual(0f, props.GetVector("_Gait").w);
+        }
+
         [Test]
         public void PlanetBossHitFadesBetweenShotsAndDoesNotHideTheWarning()
         {
@@ -91,6 +197,10 @@ namespace MyDefenseGame.Editor.Tests
             var b = View(Monster(out _));
             foreach (var view in new[]{a,b}) Assert.True(view.Configure(_catalog,"WAVE_BOSS",2,null,"URANUS"));
             var mesh = a.BodyRenderer.GetComponent<MeshFilter>().sharedMesh;
+            var fauna = Get<object>(a,"_fauna");
+            float top = (float)fauna.GetType().GetField("Top", Hidden | BindingFlags.Public).GetValue(fauna);
+            float fit = 1.14f * 301f / 664f;
+            Assert.That(top - fit + fit * .52f, Is.EqualTo(.52f).Within(.002f), "A wide boss must keep its hit socket on its body.");
             Assert.AreSame(mesh,b.BodyRenderer.GetComponent<MeshFilter>().sharedMesh);
             b.ReleaseArtwork();
             Assert.True(mesh != null);
@@ -120,7 +230,7 @@ namespace MyDefenseGame.Editor.Tests
             var skins = new HashSet<Color>();
             var cuts = new HashSet<Vector4>();
             Vector3 before = root.transform.position;
-            foreach (var map in new[]{"NEPTUNE","URANUS","SATURN","JUPITER","MARS","EARTH","VENUS","MERCURY","SUN"})
+            foreach (var map in Planets)
             {
                 Assert.True(view.Configure(_catalog,monsterId,1,null,map,.5f));
                 view.BodyRenderer.GetPropertyBlock(block);
@@ -150,6 +260,146 @@ namespace MyDefenseGame.Editor.Tests
             var label=Create("HP",typeof(RectTransform),typeof(CanvasRenderer),typeof(TextMeshProUGUI));label.transform.SetParent(canvas,false);text=label.GetComponent<TMP_Text>();
             var health=root.AddComponent<MonsterHealthView>();Set(health,"_monsterStat",root.GetComponent<MonsterStat>());Set(health,"_monsterRenderer",root.GetComponent<Renderer>());
             Set(health,"_healthCanvasRoot",canvas);Set(health,"_hpText",text);Invoke(health,"Awake");Invoke(health,"OnEnable");_health.Add(health);return health;
+        }
+
+        [Test]
+        public void HealthDensityUsesSeparateThresholdsAndClearsOnSessionReset()
+        {
+            var coordinator = Create("crowd").AddComponent<BattleMonsterPresentationCoordinator>();
+            _coordinators.Add(coordinator);
+            var views = Get<Dictionary<BattleMonsterNetworkState,BattleMonsterArtView>>(coordinator,"_views");
+            var entries = new Stack<BattleMonsterNetworkState>();
+            void Check(int count, bool expected)
+            {
+                while (entries.Count < count)
+                {
+                    var entry = Create("entry").AddComponent<BattleMonsterNetworkState>();
+                    entries.Push(entry);
+                    views.Add(entry,null);
+                }
+                while (entries.Count > count) views.Remove(entries.Pop());
+                Invoke(coordinator,"UpdateHealthDensity");
+                Assert.AreEqual(expected,Get<bool>(coordinator,"_crowded"));
+            }
+            Check(31,false);
+            Check(32,true);
+            Check(25,true);
+            Check(24,false);
+            Check(32,true);
+            coordinator.ClearSession();
+            Assert.False(Get<bool>(coordinator,"_crowded"));
+        }
+
+        [Test]
+        public void CrowdedLaneShowsOnlyDamagedBarsThenRestoresCurrentNumbersAndScale()
+        {
+            var root = Monster(out var stat);
+            var health = Health(root,out var canvas,out var label);
+            var slider = Create("HP bar", typeof(RectTransform),typeof(UnityEngine.UI.Slider)).GetComponent<UnityEngine.UI.Slider>();
+            slider.transform.SetParent(canvas,false);
+            Set(health,"_hpSlider",slider);
+            var view = View(root);
+            Assert.True(view.Configure(_catalog,"ELITE_MONSTER",1,null,"NEPTUNE"));
+            Invoke(health,"LateUpdate");
+            var normalScale = canvas.localScale;
+            Invoke(view,"SetCrowded",true);
+            Assert.False(canvas.gameObject.activeSelf);
+            Assert.False(label.enabled);
+            int changes = health.TextRefreshCount;
+            stat.ApplyNetworkState(31,100,false);
+            Invoke(health,"LateUpdate");
+            Assert.True(canvas.gameObject.activeSelf);
+            Assert.Less(canvas.localScale.x,normalScale.x*.6f);
+            Assert.AreEqual(31,slider.value);
+            Assert.AreEqual(changes,health.TextRefreshCount);
+            stat.ApplyNetworkState(100,100,false);
+            Assert.False(canvas.gameObject.activeSelf);
+            stat.ApplyNetworkState(27,100,false);
+            Invoke(view,"SetCrowded",false);
+            Invoke(health,"LateUpdate");
+            Assert.AreEqual("27 / 100",label.text);
+            Assert.True(label.enabled);
+            Assert.AreEqual(normalScale,canvas.localScale);
+
+            Invoke(view,"SetCrowded",true);
+            stat.ApplyNetworkState(0,100,true);
+            Invoke(view,"LateUpdate");
+            Assert.False(canvas.gameObject.activeSelf);
+            stat.ApplyNetworkState(100,100,false);
+            Assert.True(view.Configure(_catalog,"WAVE_BOSS",2,null,"NEPTUNE",.5f));
+            Invoke(view,"SetCrowded",true);
+            Invoke(health,"LateUpdate");
+            Assert.True(canvas.gameObject.activeSelf);
+            Assert.AreEqual(normalScale,canvas.localScale);
+            Assert.True(label.enabled);
+            Assert.AreEqual("100 / 100",label.text);
+        }
+
+        [Test]
+        public void CrowdedModeNeverHidesTheOnlyHealthIndicator()
+        {
+            var root = Monster(out _);
+            var health = Health(root,out var canvas,out var label);
+            var view = View(root);
+            Assert.True(view.Configure(_catalog,"NORMAL_MONSTER",1,null,"MARS"));
+            Invoke(view,"SetCrowded",true);
+            Invoke(health,"LateUpdate");
+            Assert.True(canvas.gameObject.activeSelf && label.enabled);
+        }
+
+        [Test]
+        public void HealthBillboardTracksCameraSharedLaneScaleAndReactivationWithoutIdleWrites()
+        {
+            var root = Monster(out var stat);
+            var health = Health(root, out var canvas, out _);
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            var view = View(root);
+            Assert.True(view.Configure(_catalog, "NORMAL_MONSTER", 1, null, "EARTH"));
+            var a = Create("First camera", typeof(Camera)).GetComponent<Camera>();
+            var b = Create("Second camera", typeof(Camera)).GetComponent<Camera>();
+            a.transform.rotation = Quaternion.Euler(60, 10, 0);
+            b.transform.rotation = Quaternion.Euler(45, -20, 0);
+            Invoke(health, "AlignCanvas", a);
+            Assert.True(canvas.rotation == a.transform.rotation);
+            var initial = canvas.position;
+            var scale = canvas.localScale;
+            canvas.hasChanged = false;
+            Invoke(health, "AlignCanvas", a);
+            Assert.False(canvas.hasChanged, "A still canvas should not dirty its transform every frame.");
+            typeof(MonsterHealthView).GetProperty("SharedTrackOffset", Hidden)
+                .SetValue(health, new Vector2(.24f, .16f));
+            Invoke(health, "AlignCanvas", b);
+            Assert.True(canvas.rotation == b.transform.rotation);
+            var body = view.BodyRenderer.transform;
+            Assert.Less(Vector3.Distance(canvas.position, initial + body.right * .24f + body.up * .16f), .0001f);
+            root.transform.localScale *= 2f;
+            Invoke(health, "AlignCanvas", b);
+            Assert.Less(Vector3.Distance(canvas.localScale, scale * .5f), .0001f);
+            stat.ApplyNetworkState(0, 100, true);
+            Invoke(view, "LateUpdate");
+            Assert.False(canvas.gameObject.activeSelf);
+            stat.ApplyNetworkState(100, 100, false);
+            Assert.True(view.Configure(_catalog, "ELITE_MONSTER", 1, null, "SUN"));
+            Invoke(health, "LateUpdate");
+            Assert.True(canvas.gameObject.activeSelf);
+            Assert.False(view.IsDying);
+            Assert.AreEqual(0, view.HitFlashCount);
+        }
+
+        [Test]
+        public void HealthWithoutStatsUsesLegacyBoundsAndToleratesMissingCamera()
+        {
+            var root = Monster(out var stat);
+            Object.DestroyImmediate(stat);
+            var health = Health(root, out var canvas, out _);
+            var legacy = root.GetComponent<Renderer>();
+            Invoke(health, "AlignCanvas", (object)null);
+            Assert.That(canvas.position.y, Is.EqualTo(legacy.bounds.max.y + .25f).Within(.001f));
+            health.SetPresentationDead(true);
+            Invoke(health, "LateUpdate");
+            Assert.False(canvas.gameObject.activeSelf);
+            health.SetPresentationDead(false);
+            Assert.True(canvas.gameObject.activeSelf);
         }
 
         [Test]
@@ -269,10 +519,11 @@ namespace MyDefenseGame.Editor.Tests
                 Vector3 targetRoot=target.transform.position;Invoke(painted,"PrepareArtwork",art,shot,73UL);
                 Invoke(painted,"DrawArtwork",shot.SimulationOrigin,targetRoot,target.transform);
                 SpriteRenderer paint=Get<SpriteRenderer>(painted,"_paint");
-                Assert.That(Vector3.Distance(paint.transform.position,shot.ResolveEmissionPoint(targetRoot)),Is.LessThan(.0001),"Monster height correction must be zero at launch.");
+                var muzzle = shot.ResolveEmissionPoint(monster.ResolveHitPoint(targetRoot));
+                Assert.That(Vector3.Distance(paint.transform.position,muzzle),Is.LessThan(.0001),"The muzzle aims at the painted monster from the first frame.");
                 Vector3 current=Vector3.Lerp(shot.SimulationOrigin,targetRoot,.5f);
                 Invoke(painted,"DrawArtwork",current,targetRoot,target.transform);
-                Vector3 expected=current+(shot.ResolveEmissionPoint(targetRoot)-shot.SimulationOrigin)*.5f+(monster.ResolveHitPoint(targetRoot)-targetRoot)*.5f;
+                Vector3 expected=current+(muzzle-shot.SimulationOrigin)*.5f+(monster.ResolveHitPoint(targetRoot)-targetRoot)*.5f;
                 if(visual>=BattleUnitVisual.Puppeteer1)expected+=Vector3.up*(visual==BattleUnitVisual.Puppeteer2?.38f:.16f);
                 Assert.That(Vector3.Distance(paint.transform.position,expected),Is.LessThan(.0001),"Visual correction blends along the unchanged logical flight.");
                 // A proxy can supply its remapped lane position before the painted Monster's later update.
@@ -470,7 +721,11 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(BattlePresentationReadiness.TryLane(2,true,BattleMonsterLanePolicy.EACH_FIELD,1,out var remote),Is.True);Assert.That(remote,Is.EqualTo(LaneType.Player2Lane));
             Assert.That(BattlePresentationReadiness.TryLane(2,true,BattleMonsterLanePolicy.EACH_FIELD,2,out var local),Is.True);Assert.That(local,Is.EqualTo(LaneType.Player1Lane));
             Assert.That(BattlePresentationReadiness.TryLane(1,false,BattleMonsterLanePolicy.EACH_FIELD,1,out var soloBoss),Is.True);Assert.That(soloBoss,Is.EqualTo(LaneType.Player1Lane));
-            Assert.That(BattlePresentationReadiness.TryLane(1,false,BattleMonsterLanePolicy.BOSS_SHARED,0,out var shared),Is.True);Assert.That(shared,Is.EqualTo(LaneType.BossSharedLane));
+            foreach (int viewer in new[]{ 1, 2 })
+            {
+                Assert.True(BattlePresentationReadiness.TryLane(viewer,true,BattleMonsterLanePolicy.BOSS_SHARED,0,out var shared));
+                Assert.AreEqual(LaneType.Player1Lane,shared);
+            }
         }
     }
 }

@@ -213,6 +213,25 @@ namespace MyDefenseGame.Editor.Tests
             var positions = monsters.Select(m => m.transform.position).ToArray();
             var bodies = monsters.Select(m => m.GetComponent<BattleMonsterArtView>()).ToArray();
             Assert.That(bodies.All(v => v != null && v.BodyRenderer != null), Is.True);
+            BattleMonsterArtView upper = null;
+            if (bosses > 0)
+            {
+                var boss = monsters.Single();
+                var path = PathManager.Instance.GetPath(LaneType.Player1Lane);
+                var remote = PathManager.Instance.GetPath(LaneType.Player2Lane);
+                Assert.That(Vector3.Distance(boss.transform.position, path[0].position), Is.LessThan(1f));
+                var views = boss.GetComponentsInChildren<BattleMonsterArtView>();
+                Assert.AreEqual(2, views.Length);
+                upper = views.Single(body => body != bodies[0]);
+                Assert.AreEqual(1, boss.GetComponentsInChildren<BattleMonsterNetworkState>().Length);
+                Assert.AreEqual(1, boss.GetComponentsInChildren<MonsterStat>().Length);
+                var aim = typeof(BattleMonsterNetworkState).GetMethod("AttackRoot",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var remotePosition = (Vector3)aim.Invoke(boss, new object[] { (2L << 32) | 1 });
+                Assert.Less(Vector3.Distance(remotePosition, remote[0].position), 1f);
+                Assert.Greater(Vector3.Distance(remotePosition, boss.transform.position), 5f);
+                Assert.Greater(upper.BodyRenderer.transform.position.z, bodies[0].BodyRenderer.transform.position.z);
+            }
             int frames = 0;
             double start = Time.realtimeSinceStartupAsDouble;
             while (Time.realtimeSinceStartupAsDouble - start < 1)
@@ -239,6 +258,7 @@ namespace MyDefenseGame.Editor.Tests
                 stat.ApplyDamage(hit);
                 Assert.That(m.CurrentHp, Is.EqualTo(before - 1).Within(.01f));
                 Assert.That(bodies[i].HitFlashCount, Is.EqualTo(1));
+                if (bosses > 0) Assert.AreEqual(1,upper.HitFlashCount);
                 hit.Amount = m.CurrentHp;
                 stat.ApplyDamage(hit);
             }
@@ -253,6 +273,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(ids.Any(id => runner.TryFindObject(id, out NetworkObject obj) && obj != null), Is.False,
                 "Dead monsters must leave the Fusion registry.");
             Assert.That(bodies.All(v => v == null), Is.True, "Painted bodies must disappear with their owners.");
+            Assert.True(upper == null);
             presentation.Suspend();
             Assert.That(BattlePresentationFrameCache.Count, Is.EqualTo(previousFrames), "Artwork leases must return to the pre-session baseline.");
             TestContext.WriteLine($"W{wave:D3} verified | spawned={expected} kills={authority.KillAuditRecords.Count} remaining={executor.SpawnedMonsterCount}");

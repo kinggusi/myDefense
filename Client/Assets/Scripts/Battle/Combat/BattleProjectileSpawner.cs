@@ -16,13 +16,14 @@ namespace MyDefense.Battle.Combat
         public float BodyHeight;
         public int LaneCode; // zero means no verified authority sample
 
-        internal static BattleImpactStamp Capture(BattleMonsterNetworkState monster)
+        internal static BattleImpactStamp Capture(BattleMonsterNetworkState monster, long attacker = 0)
         {
             if (!monster.TryGetComponent(out BattleMonsterMovement movement)) return default;
-            var lane = monster.LanePolicy == BattleMonsterLanePolicy.BOSS_SHARED
-                ? LaneType.BossSharedLane : movement.Lane;
+            var lane = monster.SharedBoss
+                ? ((attacker >> 32) == 2 ? LaneType.Player2Lane : LaneType.Player1Lane)
+                : movement.Lane;
             return new BattleImpactStamp {
-                CanonicalRoot = monster.transform.position, LaneCode = (int)lane + 1,
+                CanonicalRoot = monster.AttackRoot(attacker), LaneCode = (int)lane + 1,
                 BodyHeight = BattleMonsterArtView.BodyHeight(monster.MonsterId.ToString(),
                     BattleMonsterNetworkState.ResolvePresentationScale(monster.PresentationScale))
             };
@@ -176,7 +177,7 @@ namespace MyDefense.Battle.Combat
                     // A reused NetworkId must never qualify as a removed target.
                     if (!target.TryGetComponent(out BattleMonsterNetworkState monster) || !monster.IsInitialized ||
                         !MatchesPresentationHitIdentity(hit.Session, hit.Runtime, monster.BattleSessionId.ToString(), monster.RuntimeMonsterId)) continue;
-                    Vector3 local = monster.TryGetPresentationPosition(out Vector3 position) ? position : target.transform.position;
+                    Vector3 local = monster.HitPresentation(hit.Attacker);
                     DispatchImpact(hit.Projectile, hit.Attacker, hit.Species, hit.Special, BattleMonsterArtView.ResolveHitPoint(target.transform, local), false);
                     continue;
                 }

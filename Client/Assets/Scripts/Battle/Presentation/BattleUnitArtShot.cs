@@ -18,6 +18,7 @@ namespace MyDefense.Battle.Presentation
         public bool IsSpecial { get; }
         public int Pattern { get; }
         private readonly ulong _projectileId;
+        private readonly bool _tightFormation;
         private readonly float _capturedAt;
         private readonly Playback _playback;
 
@@ -33,7 +34,8 @@ namespace MyDefense.Battle.Presentation
 
         public BattleUnitArtShot(BattleUnitArtCatalog catalog, BattleUnitVisual visual, bool darkBold,
             long alienSpecId, Vector3 launchFoot, Vector3 simulationOrigin, int ordinal, uint generation,
-            UnitPresentationProfile profile = null, bool isSpecial = false, ulong projectileId = 0, int pattern = -1)
+            UnitPresentationProfile profile = null, bool isSpecial = false, ulong projectileId = 0, int pattern = -1,
+            bool tightFormation = false)
         {
             Catalog = catalog; Visual = visual; DarkBold = darkBold;
             AlienSpecId = alienSpecId; LaunchFoot = launchFoot; SimulationOrigin = simulationOrigin; Ordinal = ordinal;
@@ -42,6 +44,7 @@ namespace MyDefense.Battle.Presentation
             IsSpecial = isSpecial;
             Pattern = pattern >= 0 ? pattern : Mathf.Max(0, ordinal - 1);
             _projectileId = projectileId;
+            _tightFormation = tightFormation;
             _capturedAt = Time.unscaledTime;
             _playback = new Playback();
         }
@@ -79,7 +82,7 @@ namespace MyDefense.Battle.Presentation
         public Vector3 ResolveEmissionPoint(Vector3 localTarget)
             => Visual == BattleUnitVisual.Puppeteer1
                 ? LaunchFoot + BattleUnitArtView.DollRestOffset(Visual, Pattern % 3,
-                    Profile == null && BattleRosterArt.FeaturedDoll != null) + Vector3.up * .165f
+                    Profile == null && BattleRosterArt.FeaturedDoll != null, _tightFormation) + Vector3.up * .165f
                 : Profile != null ? Profile.Muzzle(LaunchFoot, localTarget)
                 : BattleUnitArtView.ResolveEmissionPoint(Visual, LaunchFoot, localTarget);
 
@@ -88,8 +91,16 @@ namespace MyDefense.Battle.Presentation
             bool airburst = IsSpecial && Visual == BattleUnitVisual.Puppeteer2;
             int frame = Visual >= BattleUnitVisual.Puppeteer1 && !IsSpecial ? 2 : 4;
             if (airburst) BattleArtImpact.Play(Effects, 0, position, 1.05f, .25f);
-            BattleArtImpact.Play(Effects, frame, position + Vector3.up * (airburst ? .6f : .1f),
-                IsSpecial ? 1.3f : .72f, IsSpecial ? .40f : .30f);
+            var motion = !IsSpecial || Profile != null ? BattleArtImpact.Motion.Pulse : Visual switch
+            {
+                BattleUnitVisual.Diad => BattleArtImpact.Motion.Cleave,
+                BattleUnitVisual.Mecharon => BattleArtImpact.Motion.Shock,
+                BattleUnitVisual.Puppeteer1 => BattleArtImpact.Motion.Collapse,
+                _ => BattleArtImpact.Motion.Airburst
+            };
+            var heading = motion == BattleArtImpact.Motion.Cleave && Ordinal > 0 ? position - LaunchFoot : Vector3.zero;
+            BattleArtImpact.PlayTinted(Effects, frame, position + (airburst ? Vector3.up * .6f : Vector3.zero),
+                IsSpecial ? 1.3f : .72f, IsSpecial ? .40f : .30f, heading, Color.white, false, motion);
             if (removed)
             {
                 EndFlight(source);

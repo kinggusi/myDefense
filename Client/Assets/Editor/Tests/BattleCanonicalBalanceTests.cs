@@ -131,6 +131,44 @@ namespace MyDefense.Battle.Tests
         }
 
         [Test]
+        public void Kidnap_OnlySelectsNormalAliensAndKeepsTheSeparateInjectorRoll()
+        {
+            var pools = new Dictionary<string, CanonicalSummonPool>();
+            var normal = new CanonicalSummonPoolEntry("NORMAL", 1, new long[] { 22, 28 });
+            var higher = new CanonicalSummonPoolEntry("MYTHIC", 9999, new long[] { 29 });
+            pools["test"] = new CanonicalSummonPool("test", "test", true, new[] { higher, normal });
+            var injectors = LoadProduction().Bundle.InjectorPool;
+            for (ulong seed = 1; seed <= 64; seed++)
+            {
+                Assert.True(BattleKidnapPoolResolver.TrySelect(pools, "test", seed, out long id, out byte grade));
+                Assert.That(id, Is.EqualTo(22L).Or.EqualTo(28L));
+                Assert.AreEqual(0, grade);
+                Assert.True(BattleKidnapPoolResolver.TrySelect(pools, "test", injectors, seed, out var result));
+                Assert.True(result.IsValidKidnap);
+                if (!result.IsInjector) Assert.That(result.AlienId, Is.EqualTo(22L).Or.EqualTo(28L));
+            }
+            // Seed zero lands in the separate item branch of the production resolver.
+            Assert.True(BattleKidnapPoolResolver.TrySelect(pools, "test", injectors, 0, out var injector));
+            Assert.True(injector.IsInjector && injector.IsValidKidnap);
+            Assert.False(new BattleKidnapPoolResolver.KidnapResult(29, 4, null).IsValidKidnap);
+            Assert.False(new BattleKidnapPoolResolver.KidnapResult(29, 4, "GIANT").IsValidKidnap);
+        }
+
+        [TestCase("MYTHIC", 29)]
+        [TestCase("NORMAL", 1)]
+        [TestCase("NORMAL", 999999)]
+        public void Kidnap_RejectsHigherGradesAndMislabeledIds(string grade, long id)
+        {
+            var entry = new CanonicalSummonPoolEntry(grade, 10000, new[] { id });
+            var pools = new Dictionary<string, CanonicalSummonPool>
+            {
+                ["test"] = new CanonicalSummonPool("test", "test", true, new[] { entry })
+            };
+            Assert.False(BattleKidnapPoolResolver.TrySelect(pools, "test", 12345UL, out long selected, out _));
+            Assert.AreEqual(0L, selected);
+        }
+
+        [Test]
         public void ManifestHashMismatch_IsRejected()
         {
             Dictionary<string, byte[]> files = LoadProductionFiles();

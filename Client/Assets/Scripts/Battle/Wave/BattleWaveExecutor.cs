@@ -2092,7 +2092,13 @@ namespace MyDefense.Battle
                     return false;
                 }
 
-                NetworkObject networkObject = runner.Spawn(prefab, _spawnPoint.position, Quaternion.identity);
+                // A proxy can receive the very first snapshot before any movement tick.
+                // Its position and lane must agree even during that snapshot.
+                var path = PathManager.Instance != null
+                    ? PathManager.Instance.GetPath(BattleMonsterMovement.RouteFor(lane)) : null;
+                Vector3 start = path != null && path.Count >= 2 ? path[0].position : _spawnPoint.position;
+                NetworkObject networkObject = runner.Spawn(prefab, start, Quaternion.identity,
+                    onBeforeSpawned: (_, instance) => instance.GetComponent<BattleMonsterMovement>().Lane = lane);
                 spawnedInstance = networkObject != null ? networkObject.gameObject : null;
             }
             else
@@ -2327,7 +2333,8 @@ namespace MyDefense.Battle
                 return false;
             }
 
-            movements[0].Lane = lane;
+            // Spawned may already have initialized the path on the authority.
+            if (movements[0].Lane != lane) movements[0].Lane = lane;
             movements[0].Speed = speed;
             return true;
         }

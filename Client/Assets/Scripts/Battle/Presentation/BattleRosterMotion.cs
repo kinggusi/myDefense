@@ -8,7 +8,7 @@ namespace MyDefense.Battle.Presentation
         private enum Gesture
         {
             Tendril, Flap, Cast, Crystal, Orbit, Spark, Bounce, TwinBlades, Slabs,
-            Artillery, Lash, Crescent, Fins, Punch, Saber
+            Artillery, Lash, Crescent, Fins, Punch, Saber, Spore, Spindle, Sunrise, Dive
         }
         private readonly Gesture _gesture;
         private readonly float _duration;
@@ -42,14 +42,14 @@ namespace MyDefense.Battle.Presentation
             {
                 33 => new(Gesture.Cast, .34f, .98f),
                 34 => new(Gesture.Orbit, .37f, .95f),
-                35 => new(Gesture.Cast, .42f, 1.03f),
-                36 => new(Gesture.Orbit, .32f, 1.1f),
+                35 => new(Gesture.Spore, .42f, 1.03f),
+                36 => new(Gesture.Spindle, .32f, 1.1f),
                 37 => new(Gesture.Punch, .45f, 1.03f),
                 38 => new(Gesture.Slabs, .35f, .95f),
                 39 => new(Gesture.Tendril, .42f, .97f),
                 40 => new(Gesture.Flap, .46f, 1.05f),
-                41 => new(Gesture.Flap, .35f, 1.1f),
-                42 => new(Gesture.Crystal, .38f, .93f),
+                41 => new(Gesture.Dive, .35f, 1.1f),
+                42 => new(Gesture.Sunrise, .38f, .93f),
                 43 => new(Gesture.Crescent, .36f, .92f),
                 44 => new(Gesture.Artillery, .38f, 1.15f),
                 _ => throw new System.ArgumentOutOfRangeException(nameof(species))
@@ -110,6 +110,26 @@ namespace MyDefense.Battle.Presentation
                     sweep = .016f * phase - .091f * follow;
                     spread = .036f * stroke; roll = .118f * stroke;
                     break;
+                case Gesture.Spore: // Venok compresses the hood before the delayed release.
+                    lean = .032f; lift = -.036f;
+                    crown = -.057f * stroke + .052f * follow + .014f * lag;
+                    spread = .065f * follow; sweep = -.043f * stroke;
+                    break;
+                case Gesture.Spindle: // Blade ring sweeps past the core and recoils.
+                    lean = .046f; pitch = -.086f;
+                    roll = .129f * stroke - .062f * follow;
+                    sweep = -.082f * stroke + .023f * phase; spread = .054f * follow;
+                    break;
+                case Gesture.Dive:
+                    lean = .089f; lift = -.052f; pitch = -.091f;
+                    spread = .041f * phase - .069f * stroke + .062f * follow;
+                    sweep = .093f * stroke - .071f * follow;
+                    break;
+                case Gesture.Sunrise:
+                    lean = .029f; lift = .058f; pitch = .037f;
+                    crown = .064f * stroke + .019f * lag;
+                    spread = .082f * follow; roll = -.079f * stroke;
+                    break;
                 case Gesture.Fins:
                     lean = .058f; lift = .046f; pitch = .042f;
                     sweep = .011f * phase - .071f * follow;
@@ -126,13 +146,13 @@ namespace MyDefense.Battle.Presentation
                     sweep = .012f * phase - .073f * stroke + .042f * follow;
                     roll = .113f * stroke - .063f * follow;
                     break;
-                case Gesture.Tendril: lift = .049f; spread = .038f * stroke; sweep = -.056f * stroke; break;
-                case Gesture.Flap: sweep = -.084f * stroke + phase * .012f; spread = .033f * stroke; break;
+                case Gesture.Tendril: lift = .049f; spread = .038f * stroke - .054f * follow; sweep = -.056f * stroke; break;
+                case Gesture.Flap: sweep = -.084f * stroke + phase * .012f; spread = .033f * stroke + .041f * follow; break;
                 case Gesture.Cast: sweep = .068f * stroke; pitch = .04f; crown = .031f * stroke; break;
                 case Gesture.Crystal: lean = .028f; spread = .044f * stroke; crown = .034f * stroke; break;
-                case Gesture.Orbit: pitch = -.074f; crown = .048f * stroke; sweep = .032f * stroke; break;
-                case Gesture.Spark: crown = .076f * stroke; spread = -.029f * stroke; break;
-                case Gesture.Bounce: lift = .073f; spread = -.047f * stroke; break;
+                case Gesture.Orbit: pitch = -.074f; crown = .048f * stroke; sweep = .032f * stroke; roll = .08f * follow; break;
+                case Gesture.Spark: crown = .076f * stroke; spread = -.029f * stroke + .053f * follow; pitch = -.061f; break;
+                case Gesture.Bounce: lift = .073f; spread = -.047f * stroke; sweep = .048f * follow; pitch = .055f; break;
             }
             // The outer fins and crests unfold against the breathing torso, without lateral drift.
             float idle = phase * Mathf.Clamp01(1f - Mathf.Abs(stroke) - follow);

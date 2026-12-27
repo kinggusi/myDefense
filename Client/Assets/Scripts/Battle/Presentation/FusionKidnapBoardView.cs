@@ -586,6 +586,14 @@ namespace MyDefense.Battle.Presentation
                 ApplyAttackSnapshot(unit, playerSlot, alienId);
                 UnitViewChanged?.Invoke(unit);
             }
+            else if (attack != null && attack.enabled && _authority.IsAuthoritative &&
+                !_authority.IsBoardSlotLockedForMythicChoice(playerSlot, slotIndex) &&
+                !_authority.TryGetBoardDisplayStats(playerSlot, slotIndex, alienId, out _))
+            {
+                // A slot can be refilled with the very same species and DNA between
+                // frames, or an Injector can replace DNA with the same type.
+                ApplyAttackSnapshot(unit, playerSlot, alienId);
+            }
         }
 
         private static bool ApplyAuthoritativeUnitState(
@@ -653,29 +661,61 @@ namespace MyDefense.Battle.Presentation
         public static string GradeNameForPresentation(byte grade)=>GradeName(grade);
         public void SelectMythicIfApplicable(int player,int slot){if(IsSelectableMythic(player,slot))_selectedLocalMythicSlot=slot;}
 
-        public bool TryFindNearestSlot(int playerSlot, Vector3 worldPosition, int excludeSlotIndex, out int slotIndex)
+        private const float MinimumDropProgress = 0.70f;
+
+        public bool TryFindNearestSlot(int playerSlot, Vector3 worldPosition, int sourceSlotIndex, out int slotIndex)
         {
             slotIndex = -1;
+            if (playerSlot is not (1 or 2)) return false;
             Transform grid = GetGrid(playerSlot);
-            if (grid == null) return false;
+            Transform source = ResolveTile(grid, sourceSlotIndex);
+            if (source == null) return false;
 
-            float bestDistance = float.MaxValue;
-            for (int candidate = 0; candidate < 24; candidate++)
+            // The source wins ties. Pick one destination before testing progress so a
+            // short diagonal drag cannot fall through to a different neighbour.
+            Vector2 start = Ground(source.position);
+            Vector2 release = Ground(worldPosition);
+            float bestSquared = (release - start).sqrMagnitude;
+            int nearest = sourceSlotIndex;
+            Vector2 target = start;
+            for (int i = 0; i < 24; i++)
             {
-                if (candidate == excludeSlotIndex) continue;
-                Transform tile = ResolveTile(grid, candidate);
+                if (i == sourceSlotIndex) continue;
+                Transform tile = ResolveTile(grid, i);
                 if (tile == null) continue;
-                float distance = Vector2.Distance(
-                    new Vector2(worldPosition.x, worldPosition.z),
-                    new Vector2(tile.position.x, tile.position.z));
-                if (distance < bestDistance)
+                Vector2 center = Ground(tile.position);
+                float squared = (release - center).sqrMagnitude;
+                if (squared < bestSquared)
                 {
-                    bestDistance = distance;
-                    slotIndex = candidate;
+                    nearest = i;
+                    bestSquared = squared;
+                    target = center;
                 }
             }
 
-            return slotIndex >= 0 && bestDistance < 2.5f;
+            if (nearest == sourceSlotIndex) return false;
+            Vector2 path = target - start;
+            // Only movement towards the target counts. Allow for camera ray rounding at 70%.
+            float progress = Vector2.Dot(release - start, path) / path.sqrMagnitude;
+            if (progress < MinimumDropProgress - 0.00001f) return false;
+
+            // Beyond the outer rim the closest tile would otherwise accept drops at any distance.
+            int columnNeighbour = nearest % 6 == 5 ? nearest - 1 : nearest + 1;
+            int rowNeighbour = nearest / 6 == 3 ? nearest - 6 : nearest + 6;
+            if (!WithinHalfPitch(columnNeighbour) || !WithinHalfPitch(rowNeighbour)) return false;
+
+            slotIndex = nearest;
+            return true;
+
+            static Vector2 Ground(Vector3 p) => new(p.x, p.z);
+
+            bool WithinHalfPitch(int neighbour)
+            {
+                Transform other = ResolveTile(grid, neighbour);
+                if (other == null) return false;
+                Vector2 step = Ground(other.position) - target;
+                return Mathf.Abs(Vector2.Dot(release - target, step)) <= 0.5f * step.sqrMagnitude;
+            }
         }
 
         public void SnapUnitToSlot(GameObject unit, int playerSlot, int slotIndex)
@@ -711,6 +751,8 @@ namespace MyDefense.Battle.Presentation
                     ApplyGradeVisual(targetUnit, resultGrade, resultAlienId);
                     ApplyInitialActiveMutationVisual(targetUnit.gameObject);
                     UnitViewChanged?.Invoke(targetUnit.gameObject);
+                    if (targetUnit.TryGetComponent<BattleUnitArtView>(out var resultArt))
+                        resultArt.SettleOnTile(true);
                     if (fromSlotIndex == toSlotIndex && resultGrade == 4)
                         MythicRevealed?.Invoke(playerSlot, toSlotIndex);
                 }
@@ -732,6 +774,7 @@ namespace MyDefense.Battle.Presentation
                 toSlotIndex,
                 _authority.GetBoardAlienId(playerSlot, toSlotIndex));
             RegisterUnit(sourceUnit.gameObject,playerSlot,toSlotIndex);
+            if (sourceUnit.TryGetComponent<BattleUnitArtView>(out var moved)) moved.SettleOnTile(false);
             Interaction?.Acknowledge(sourceUnit.gameObject,playerSlot,fromSlotIndex,toSlotIndex);
             Debug.Log($"[FusionKidnapBoardView] move slot={playerSlot} source={fromSlotIndex} target={toSlotIndex}.");
         }
@@ -759,6 +802,8 @@ namespace MyDefense.Battle.Presentation
                 _authority.GetBoardAlienId(playerSlot, targetSlotIndex));
             RegisterUnit(sourceUnit.gameObject,playerSlot,targetSlotIndex);
             RegisterUnit(targetUnit.gameObject,playerSlot,sourceSlotIndex);
+            if (sourceUnit.TryGetComponent<BattleUnitArtView>(out var first)) first.SettleOnTile(false);
+            if (targetUnit.TryGetComponent<BattleUnitArtView>(out var second)) second.SettleOnTile(false);
             Interaction?.Acknowledge(sourceUnit.gameObject,playerSlot,sourceSlotIndex,targetSlotIndex);
             SyncUnitRuntimeState(
                 targetUnit.gameObject,
@@ -1017,7 +1062,8 @@ namespace MyDefense.Battle.Presentation
                 return;
             for (int slot = 0; slot < 24; slot++)
             {
-                Transform unit = ResolveTile(grid, slot)?.Find("FusionKidnapUnit");
+                // The unit can be temporarily parented to the grid during a drag.
+                Transform unit = UnitAt(playerSlot, slot);
                 UnitData data = unit == null ? null : unit.GetComponent<UnitData>();
                 if (data != null && data.specId > 0)
                     ApplyAttackSnapshot(unit.gameObject, playerSlot, data.specId);
@@ -1070,19 +1116,24 @@ namespace MyDefense.Battle.Presentation
             if (unit == null) return false;
             UnitData data = unit.GetComponent<UnitData>();
             UnitAttack attack = unit.GetComponent<UnitAttack>();
-            if (data == null || attack == null)
+            if (data == null || attack == null || !TryDecodeUnitServerId(data.serverId, out int owner, out int slot)
+                || owner != playerSlot || data.specId != alienId)
                 return false;
             BattleAlienAttackSnapshotJson entry = null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (UsesBalanceShowroomStats)
-                entry = BalanceShowroomStats?.Invoke(playerSlot, (int)((uint)data.serverId - 1), alienId);
+                entry = BalanceShowroomStats?.Invoke(playerSlot, slot, alienId);
             else
 #endif
             if (_attackCatalogs.TryGetValue(playerSlot, out Dictionary<long, BattleAlienAttackSnapshotJson> catalog))
                 catalog.TryGetValue(alienId, out entry);
             if (entry == null)
             {
-                if (_authority != null && _authority.IsSpawnedForAccess && _authority.IsAuthoritative) attack.enabled = false;
+                if (_authority != null && _authority.IsSpawnedForAccess && _authority.IsAuthoritative)
+                {
+                    attack.enabled = false;
+                    _authority.SetBoardDisplayStats(playerSlot, slot, alienId, default);
+                }
                 return false;
             }
             attack.enabled = true;
@@ -1093,7 +1144,7 @@ namespace MyDefense.Battle.Presentation
                 entry.attackRate,
                 entry.range,
                 data.activeMutationType);
-            byte grade = _authority.GetBoardGrade(playerSlot, (int)((uint)data.serverId - 1));
+            byte grade = _authority.GetBoardGrade(playerSlot, slot);
             if (_authority?.Executor != null)
                 _authority.Executor.TryApplyCanonicalResonance(
                     grade,
@@ -1110,6 +1161,14 @@ namespace MyDefense.Battle.Presentation
                 && executor.TryApplyActiveDailyBattleStatus(snapshot, out AlienAttackSnapshot dailySnapshot))
                 snapshot = dailySnapshot;
             attack.ApplyAttackSnapshot(snapshot);
+            if (_authority.IsAuthoritative)
+            {
+                // Publish the final battle values, never a locally reconstructed estimate.
+                var stats = IsFinitePositive(snapshot.Damage) && IsFinitePositive(snapshot.AttackRate)
+                    && IsFinitePositive(snapshot.Range)
+                    ? new Vector3(snapshot.Damage, snapshot.AttackRate, snapshot.Range) : default;
+                _authority.SetBoardDisplayStats(playerSlot, slot, alienId, stats);
+            }
             return true;
         }
 

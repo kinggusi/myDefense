@@ -24,6 +24,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
     private AlienAttackSnapshot attackSnapshot;
     private bool hasAttackSnapshot;
     private BattleWaveStateAuthority battleAuthority;
+    private bool boardBound;
     // Unity treats a destroyed authority as null. Retain that binding so a network unit
     // cannot switch to local projectile simulation while its runner is shutting down.
     private bool HasFusionBinding => !ReferenceEquals(battleAuthority, null);
@@ -50,7 +51,11 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
     // The owning board calls this when it creates or reconciles an occupied slot.
     internal bool BindBoardAuthority(BattleWaveStateAuthority authority)
     {
-        if (authority == null || ReferenceEquals(battleAuthority, authority)) return false;
+        if (authority == null) return false;
+        // Free-standing lab attackers have no slot. The live board binds even
+        // if Awake already found this authority.
+        boardBound = true;
+        if (ReferenceEquals(battleAuthority, authority)) return false;
         battleAuthority = authority;
         projectileSpawner = null;
         hasAttackSnapshot = false;
@@ -124,7 +129,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         {
             if (!HasLiveBattleAuthority || !battleAuthority.IsAuthoritative ||
                 battleAuthority.MatchState != MatchState.RUNNING || !IsSnapshotValid() ||
-                IsAttackSuppressedByMythicChoice())
+                (boardBound && !OccupiesCurrentSlot()) || IsAttackSuppressedByMythicChoice())
             {
                 target = null;
                 return;
@@ -144,7 +149,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         float currentRange = Mathf.Max(0f, IsSnapshotValid() ? attackSnapshot.Range : range);
         if (target != null)
         {
-            if (!IsTargetAlive(target) || Vector3.Distance(transform.position, target.position) > currentRange)
+            if (!IsTargetAlive(target) || Vector3.Distance(transform.position, AimPoint(target)) > currentRange)
             {
                 target = null;
             }
@@ -188,6 +193,21 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
         return shots;
     }
 
+    // A sold unit's GameObject may survive until the end of this frame.
+    internal bool OccupiesCurrentSlot()
+    {
+        if (!HasLiveBattleAuthority || cachedUnitData == null) return false;
+        int player = (int)(cachedUnitData.serverId >> 32);
+        int slot = (int)((cachedUnitData.serverId & uint.MaxValue) - 1L);
+        return player is 1 or 2 && slot is >= 0 and < 24 && battleAuthority.IsBoardOccupied(player, slot)
+            && !battleAuthority.IsBoardInjector(player, slot)
+            && battleAuthority.GetBoardAlienId(player, slot) == cachedUnitData.specId;
+    }
+
+    private Vector3 AimPoint(Transform candidate)
+        => HasLiveBattleAuthority && candidate.TryGetComponent(out BattleMonsterNetworkState monster)
+            ? monster.AttackRoot(cachedUnitData.serverId) : candidate.position;
+
     internal bool IsAttackSuppressedByMythicChoice()
     {
         if (cachedUnitData == null || !HasLiveBattleAuthority)
@@ -220,7 +240,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
                     || monster.BattleSessionId.ToString() != casterSession) continue;
             }
 
-            float distanceToEnemy = Vector3.Distance(transform.position, enemy.transform.position);
+            float distanceToEnemy = Vector3.Distance(transform.position, AimPoint(enemy.transform));
             if (distanceToEnemy < shortestDistance)
             {
                 shortestDistance = distanceToEnemy;
@@ -341,8 +361,8 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
                 if (left.transform == lockedPrimary && right.transform != lockedPrimary) return -1;
                 if (right.transform == lockedPrimary && left.transform != lockedPrimary) return 1;
             }
-            int distance = (left.transform.position - transform.position).sqrMagnitude.CompareTo(
-                (right.transform.position - transform.position).sqrMagnitude);
+            int distance = (left.AttackRoot(cachedUnitData.serverId) - transform.position).sqrMagnitude.CompareTo(
+                (right.AttackRoot(cachedUnitData.serverId) - transform.position).sqrMagnitude);
             return distance != 0 ? distance : left.RuntimeMonsterId.CompareTo(right.RuntimeMonsterId);
         });
         foreach (BattleMonsterNetworkState monster in castTargets)
@@ -356,7 +376,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
             => monster != null && monster.Object != null && monster.Object.IsValid && monster.Runner == battleAuthority.Runner
                 && monster.IsInitialized && monster.BattleSessionId.ToString() == casterSession
                 && !monster.IsDead && IsTargetAlive(monster.transform)
-                && (monster.transform.position - transform.position).sqrMagnitude <= radius * radius;
+                && (monster.AttackRoot(cachedUnitData.serverId) - transform.position).sqrMagnitude <= radius * radius;
 
         bool SpawnAt(BattleMonsterNetworkState monster)
         {
@@ -364,7 +384,7 @@ public class UnitAttack : MonoBehaviour, IAlienAttackSnapshotConsumer
             // shot advances its caster's sequence; a special, another unit, or a late join cannot shift it.
             byte pattern = special ? (byte)(fired % 3) : nextBasicPattern;
             if (!IsCandidate(monster) || !projectileSpawner.TrySpawnFromAttackSnapshot(
-                    cast.Projectile, shot, casterSession, origin, (monster.transform.position - origin).normalized,
+                    cast.Projectile, shot, casterSession, origin, (monster.AttackRoot(cachedUnitData.serverId) - origin).normalized,
                     monster.Object.Id, out _, casterSpecies, special, pattern)) return false;
             if (!special) nextBasicPattern = (byte)((nextBasicPattern + 1) % 6);
             return true;

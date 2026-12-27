@@ -24,7 +24,7 @@ namespace MyDefense.Battle.Presentation
         private bool _reportedInput;
         private bool _reportedReject;
         private Plane _dragPlane;
-        private Vector3 _previewPosition,_grabOffset;
+        private Vector3 _grabOffset;
 
         private const float DragThresholdPixels = 12f;
 
@@ -105,10 +105,12 @@ namespace MyDefense.Battle.Presentation
 
         private void TryBeginDrag(Vector2 screenPosition)
         {
-            if (BattleHudPresentation.BlocksWorldInput(screenPosition)) { CancelPointer(); return; }
             if (_dragging || !_pointerPressed) return;
             if ((screenPosition - _pointerDownScreenPosition).sqrMagnitude < DragThresholdPixels * DragThresholdPixels)
                 return;
+            // The press began on a unit. Let a fast upward drag cross its transient menu.
+            BattleHudPresentation.DismissDragCard(gameObject.scene);
+            if (BattleHudPresentation.BlocksWorldInput(screenPosition)) { CancelPointer(); return; }
             BeginDrag();
         }
 
@@ -120,7 +122,7 @@ namespace MyDefense.Battle.Presentation
             _dragging = true;
             _originalParent = null; // Logical root, collider and attack origin stay in the authoritative slot.
             _dragPlane = new Plane(Vector3.up, transform.position);
-            _previewPosition=transform.position;_grabOffset=Vector3.zero;
+            _grabOffset = Vector3.zero;
             if(Camera.main!=null&&_dragPlane.Raycast(Camera.main.ScreenPointToRay(_pointerDownScreenPosition),out float pickDistance))
                 _grabOffset=transform.position-Camera.main.ScreenPointToRay(_pointerDownScreenPosition).GetPoint(pickDistance);
             if(_view.Interaction!=null&&!_view.Interaction.BeginPreview(this)){_dragging=false;return;}
@@ -141,22 +143,28 @@ namespace MyDefense.Battle.Presentation
             ContinueDrag(pointerPosition);
         }
 
+        private bool TryDragPosition(Vector2 screenPosition, out Vector3 position)
+        {
+            position = default;
+            Camera camera = Camera.main;
+            if (camera == null) return false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_authority != null && _authority.IsBalanceShowroomSession && !camera.pixelRect.Contains(screenPosition))
+                return false;
+#endif
+            if (_view?.Interaction != null && !_view.Interaction.CanManipulate(_playerSlot)) return false;
+            if (BattleHudPresentation.BlocksWorldInput(screenPosition)) return false;
+            Ray ray = camera.ScreenPointToRay(screenPosition);
+            if (!_dragPlane.Raycast(ray, out float distance)) return false;
+            position = ray.GetPoint(distance) + _grabOffset;
+            return true;
+        }
+
         private void ContinueDrag(Vector2 screenPosition)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (_authority != null && _authority.IsBalanceShowroomSession && (Camera.main == null || !Camera.main.pixelRect.Contains(screenPosition))) { CancelPointer(); return; }
-#endif
-            if(_view?.Interaction!=null&&!_view.Interaction.CanManipulate(_playerSlot)){CancelPointer();return;}
-            if (BattleHudPresentation.BlocksWorldInput(screenPosition)) { CancelPointer(); return; }
-            if (!_dragging || Camera.main == null)
-                return;
-
-            Ray ray = Camera.main.ScreenPointToRay(screenPosition);
-            if (_dragPlane.Raycast(ray, out float distance))
-            {
-                _previewPosition=ray.GetPoint(distance)+_grabOffset;
-                _view.Interaction?.MovePreview(this,_previewPosition);
-            }
+            if (!_dragging) return;
+            if (!TryDragPosition(screenPosition, out Vector3 position)) { CancelPointer(); return; }
+            _view.Interaction?.MovePreview(this, position);
         }
 
         private void OnMouseUp()
@@ -167,15 +175,11 @@ namespace MyDefense.Battle.Presentation
         private void EndDrag(Vector2 screenPosition)
         {
             if (!_dragging) return;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (_authority != null && _authority.IsBalanceShowroomSession && (Camera.main == null || !Camera.main.pixelRect.Contains(screenPosition))) { CancelPointer(); return; }
-#endif
-            if(_view?.Interaction!=null&&!_view.Interaction.CanManipulate(_playerSlot)){CancelPointer();return;}
-            if (BattleHudPresentation.BlocksWorldInput(screenPosition))
-            { CancelPointer(); return; }
+            // Pointer-up can differ from the last drag event, including a retreat to the source.
+            if (!TryDragPosition(screenPosition, out Vector3 release)) { CancelPointer(); return; }
             _dragging = false;
             _pointerPressed = false;
-            if (_view.TryFindNearestSlot(_playerSlot, _previewPosition, _slotIndex, out int targetSlot))
+            if (_view.TryFindNearestSlot(_playerSlot, release, _slotIndex, out int targetSlot))
             {
                 _view.Interaction?.Await(this,targetSlot); // Register before a Host request can acknowledge synchronously.
                 if (_authority.IsBoardInjector(_playerSlot, _slotIndex) && _authority.IsBoardOccupied(_playerSlot, targetSlot))

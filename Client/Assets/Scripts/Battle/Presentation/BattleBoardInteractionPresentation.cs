@@ -21,6 +21,7 @@ namespace MyDefense.Battle.Presentation
         private const float TileWidth = 1.02f;
         private const float RootHeight = .735f;
         private SelectionLight _light;
+        private BattleGradeFootlights _footlights;
         private int _pickFrame=-1;
         private Vector2 _pickPosition;
         private FusionKidnapUnitDrag _picked;
@@ -38,6 +39,7 @@ namespace MyDefense.Battle.Presentation
         public string SelectionAction {get;private set;}="";
         private float _timedOutUntil;
         public bool HasPending=>_preview!=null&&_preview.Pending;
+        internal bool HasPreview => _preview != null;
         public Vector3 PreviewPosition=>_preview==null?Vector3.zero:_preview.Position;
 
         public void Initialize(FusionKidnapBoardView view,BattleWaveStateAuthority authority)
@@ -49,6 +51,7 @@ namespace MyDefense.Battle.Presentation
             if(_view!=null){_view.UnitViewChanged-=UnitChanged;_view.UnitViewChanged+=UnitChanged;}
             if(_canvas==null)
             {
+                _footlights = BattleGradeFootlights.Create(transform);
                 var go=new GameObject("Battle grade and merge hints",typeof(RectTransform),typeof(Canvas));
                 go.transform.SetParent(transform,false);_canvas=go.GetComponent<Canvas>();_canvas.renderMode=RenderMode.ScreenSpaceOverlay;_canvas.sortingOrder=55;
                 _canvas.gameObject.SetActive(false);
@@ -66,6 +69,7 @@ namespace MyDefense.Battle.Presentation
             if (_view != null) _view.UnitViewChanged -= UnitChanged;
             if (_authority != null) _authority.LocalMythicMergeRejected -= RejectMythic;
             CancelAll();
+            _footlights?.Hide();
             if (_canvas != null) _canvas.gameObject.SetActive(false);
         }
         private void OnDestroy()
@@ -73,9 +77,16 @@ namespace MyDefense.Battle.Presentation
             CancelAll();
             _light?.Dispose();
             _light = null;
+            _footlights?.Dispose();
+            _footlights = null;
             BattleSpriteGeometry.Release(_canvas == null ? null : _canvas.gameObject);
         }
-        private void SessionReset(BattleProjectileSpawner sender){if(sender!=null&&sender.gameObject.scene==gameObject.scene)CancelAll();}
+        private void SessionReset(BattleProjectileSpawner sender)
+        {
+            if (sender == null || sender.gameObject.scene != gameObject.scene) return;
+            CancelAll();
+            _footlights?.Hide();
+        }
 
         private bool LocalActive(out int player)
         {
@@ -94,9 +105,11 @@ namespace MyDefense.Battle.Presentation
             if(!LocalActive(out int player))
             { if(_preview!=null||_selectedSlot>=0)CancelAll(); return; }
             TickPreview(Time.unscaledTime);
-            if(!HasPending&&Mouse.current!=null&&Mouse.current.leftButton.wasPressedThisFrame)
+            var touch = Touchscreen.current?.primaryTouch;
+            bool touchDown = touch != null && touch.press.wasPressedThisFrame;
+            if (!HasPending && (touchDown || Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame))
             {
-                Vector2 position = Mouse.current.position.ReadValue();
+                Vector2 position = touchDown ? touch.position.ReadValue() : Mouse.current.position.ReadValue();
                 if (BattleHudPresentation.BlocksWorldInput(position)) return;
                 FusionKidnapUnitDrag pick=Pick(position);
                 SelectUnit(pick, player);
@@ -261,6 +274,7 @@ namespace MyDefense.Battle.Presentation
             if (!isActiveAndEnabled || _view == null || _authority == null || !_authority.IsSpawnedForAccess || camera == null)
             {
                 _light?.Hide();
+                _footlights?.Hide();
                 _canvas.gameObject.SetActive(false);
                 return;
             }
@@ -269,13 +283,26 @@ namespace MyDefense.Battle.Presentation
             bool canAct=LocalActive(out int local);int partners=0;
             int mythics = canAct ? _authority.MythicChoicesForHint(local) : -1;
             _drawPass++;
+            _footlights?.Begin();
             foreach(GameObject unit in _view.VisibleUnits)
             {
                 if(unit==null || !unit.activeInHierarchy)continue;
                 var drag=unit.GetComponent<FusionKidnapUnitDrag>();if(drag==null)continue;
-                if(!_badges.TryGetValue(unit,out Badge badge)){badge=new Badge(_canvas.transform,unit.GetComponent<UnitData>());_badges.Add(unit,badge);}
-                badge.LastDrawPass = _drawPass;
                 int p=drag.PlayerSlot,slot=drag.SlotIndex;byte grade=_authority.GetBoardGrade(p,slot);
+                if (!_authority.IsBoardOccupied(p,slot)) continue;
+                if (!_badges.TryGetValue(unit, out Badge badge))
+                {
+                    badge = new Badge(_canvas.transform, unit.GetComponent<UnitData>(), _footlights);
+                    _badges.Add(unit, badge);
+                }
+                badge.LastDrawPass = _drawPass;
+                if (grade == 4 && (_authority.GetBoardAlienId(p, slot) is 31 or 32) &&
+                    unit.TryGetComponent<BattleUnitArtView>(out var troupe))
+                {
+                    // Reversed boards have the same horizontal neighbours. Never wrap across rows.
+                    troupe.TightFormation = (slot % 6 > 0 && _authority.IsBoardOccupied(p,slot-1))
+                        || (slot % 6 < 5 && _authority.IsBoardOccupied(p,slot+1));
+                }
                 bool selected=canAct&&p==local&&p==_selectedPlayer&&slot==_selectedSlot;
                 bool partner=false;
                 if(p==local&&_selectedPlayer==local&&_selectedSlot>=0)
@@ -298,6 +325,7 @@ namespace MyDefense.Battle.Presentation
                     lit = true;
                 }
             }
+            _footlights?.End();
             // The board can clear its list on reset before Unity actually destroys the units.
             _stale.Clear();
             foreach (var pair in _badges)
@@ -313,7 +341,7 @@ namespace MyDefense.Battle.Presentation
                 bool injector = _authority.IsBoardInjector(local, _selectedSlot);
                 long id = _authority.GetBoardAlienId(local, _selectedSlot);
                 byte grade = _authority.GetBoardGrade(local, _selectedSlot);
-                string name = BattleRosterArt.Label(id) ?? $"왹져 #{id}";
+                string name = BattleRosterArt.Label(id) ?? (grade == 4 ? $"미스틱 {id}" : $"왹져 #{id}");
                 string rank = grade switch { 0 => "노말", 1 => "에픽", 2 => "유니크", 3 => "레전더리", 4 => "신화", _ => "" };
                 SelectionAlienId = injector ? 0 : id;
                 SelectionDetail = injector ? "변이 인젝터" : $"{name} · {rank}";
@@ -331,6 +359,36 @@ namespace MyDefense.Battle.Presentation
                 SelectionAlienId = 0;
                 SelectionDetail = SelectionAction = SelectionDna = "";
                 ActiveDnaType = null;
+            }
+        }
+
+        // Use the painted silhouette for height. Keep the pointer centred on the occupied tile,
+        // even when weapons extend to one side. Other occupied rows stay accessible for merging.
+        internal void MeasureSelection(int player, int slot, out Rect bounds, out float clearance)
+        {
+            bounds = default;
+            clearance = 0;
+            Camera camera = Camera.main;
+            var unit = _view.UnitAt(player, slot);
+            if (unit == null || camera == null) return;
+            bounds = TileRect(camera, unit.position);
+            bounds.yMax = BodyTop(unit, bounds);
+            clearance = bounds.yMax;
+            foreach (var view in _view.VisibleUnits)
+            {
+                if (view == null || view.transform == unit || !view.activeInHierarchy ||
+                    !view.TryGetComponent(out FusionKidnapUnitDrag drag) || drag.PlayerSlot != player) continue;
+                Rect other = TileRect(camera, view.transform.position);
+                if (other.yMin <= bounds.yMin + other.height * .5f ||
+                    Mathf.Abs(bounds.center.x - other.center.x) > other.width * 2.9f) continue;
+                clearance = Mathf.Max(clearance, BodyTop(view.transform, other));
+            }
+
+            float BodyTop(Transform item, Rect tile)
+            {
+                if (!item.TryGetComponent(out BattleUnitArtView art) || !art.TryGetBodyBounds(out var body))
+                    return tile.yMax;
+                return Mathf.Clamp(ScreenRect(camera, body).yMax, tile.center.y, tile.yMax + tile.height);
             }
         }
 
@@ -410,17 +468,19 @@ namespace MyDefense.Battle.Presentation
 
         private sealed class Badge
         {
-            private readonly RectTransform _root;
+            private readonly BattleGradeFootlights _lights;
+            private BattleUnitArtView _art;
             public uint LastDrawPass;
             private readonly UnitData _data;
             private readonly BattleHudGraphic _aura, _icon;
             private BattleHudGraphic _focus;
 
-            public Badge(Transform parent, UnitData data)
+            public Badge(Transform parent, UnitData data, BattleGradeFootlights lights)
             {
                 _data = data;
-                _aura = Indicator(parent, "Grade aura");
-                _root = _aura.rectTransform;
+                _lights = lights;
+                // Only devices without the world shader need the old canvas glow.
+                if (lights == null) _aura = Indicator(parent, "Grade aura");
                 // Keep the legacy badge object for showroom consumers. No letter or DNA label.
                 _icon = Indicator(parent, "Grade badge");
                 _icon.enabled = false;
@@ -446,7 +506,7 @@ namespace MyDefense.Battle.Presentation
                 Vector3 screen = camera.WorldToScreenPoint(foot);
                 bool visible = screen.z > 0 && camera.pixelRect.Contains(screen);
                 bool injector = grade > 4;
-                _root.gameObject.SetActive(visible && !injector);
+                if (_aura != null) _aura.gameObject.SetActive(visible && !injector);
                 if (!visible)
                 {
                     _icon.enabled = false;
@@ -454,10 +514,26 @@ namespace MyDefense.Battle.Presentation
                     return false;
                 }
 
-                Rect tile = TileRect(camera, root);
-                if (!injector)
+                if (!injector && _lights != null)
                 {
-                    Place(_root, tile);
+                    // The board root stays put during a drag. Only the render ghost and light travel.
+                    if (_art == null && _data != null) _data.TryGetComponent(out _art);
+                    if (_art != null && _art.isActiveAndEnabled && _art.IsArtworkActive)
+                        _lights.Add(_art.Foot, root - _art.transform.position, grade);
+                    else
+                        _lights.Add(foot - Vector3.forward * .24f, Vector3.zero, grade);
+                }
+                // Ordinary resting units have no screen-space geometry to lay out.
+                if (!activeDna && !selected && !partner && _aura == null)
+                {
+                    if (_icon.enabled) _icon.enabled = false;
+                    HideFocus();
+                    return false;
+                }
+                Rect tile = TileRect(camera, root);
+                if (!injector && _aura != null)
+                {
+                    Place(_aura.rectTransform, tile);
                     _aura.SetGradeAura(GradeColor(grade));
                 }
                 // The board already normalizes the networked DNA into UnitData during reconciliation.
@@ -477,7 +553,7 @@ namespace MyDefense.Battle.Presentation
                 }
                 if (_focus == null)
                 {
-                    _focus = Indicator(_root.parent, "Tile focus");
+                    _focus = Indicator(_icon.transform.parent, "Tile focus");
                     _focus.transform.SetAsFirstSibling();
                 }
                 Place(_focus.rectTransform, tile);
@@ -488,10 +564,14 @@ namespace MyDefense.Battle.Presentation
 
             public void Dispose()
             {
-                _icon.enabled = _aura.enabled = false;
+                _icon.enabled = false;
                 HideFocus();
                 BattleSpriteGeometry.Release(_icon.gameObject);
-                BattleSpriteGeometry.Release(_root.gameObject);
+                if (_aura != null)
+                {
+                    _aura.enabled = false;
+                    BattleSpriteGeometry.Release(_aura.gameObject);
+                }
                 if (_focus != null) BattleSpriteGeometry.Release(_focus.gameObject);
             }
             private static void Place(RectTransform rect,Rect value)

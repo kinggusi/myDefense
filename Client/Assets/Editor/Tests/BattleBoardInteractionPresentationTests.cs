@@ -70,6 +70,50 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(BattleBoardInteractionPresentation.IsMergePartner(0,1,true,true,source,target,(byte)sg,(byte)tg,true,false,false,true),Is.False);
         }
 
+        [TestCase(0, 1, .12f, false)]
+        [TestCase(0, 1, .51f, false)]
+        [TestCase(0, 1, .699f, false)]
+        [TestCase(0, 1, .70f, true)]
+        [TestCase(1, 0, .70f, true)]
+        [TestCase(6, 0, .699f, false)]
+        [TestCase(6, 0, .70f, true)]
+        [TestCase(4, 10, .70f, true)]
+        [TestCase(7, 14, .699f, false)]
+        [TestCase(7, 14, .70f, true)]
+        [TestCase(23, 16, .70f, true)]
+        [TestCase(1, 21, 1f, true)]
+        public void DropUsesCenterProgressForBothFieldOrientations(int from, int to, float fraction, bool accepted)
+        {
+            foreach (int player in new[] { 1, 2 })
+            {
+                Set(_board, "_player1Grid", player == 1 ? _grid : null);
+                Set(_board, "_player2Grid", player == 2 ? _grid : null);
+                _grid.rotation = Quaternion.Euler(0, player == 1 ? 0 : 180, 0);
+                _grid.localScale = new Vector3(1.25f, 1f, .86f);
+                var source = _board.TileAt(player, from).position;
+                var target = _board.TileAt(player, to).position;
+                var released = Vector3.Lerp(source, target, fraction) + .8f * Vector3.up;
+                Assert.AreEqual(accepted, _board.TryFindNearestSlot(player, released, from, out int slot));
+                Assert.AreEqual(accepted ? to : -1, slot);
+            }
+        }
+
+        [Test]
+        public void SidewaysMotionAndReleasesOutsideTheGridDoNotCountAsProgress()
+        {
+            Vector3 source = _board.TileAt(1, 0).position;
+            Vector3 step = _board.TileAt(1, 1).position - source;
+            Vector3 down = _board.TileAt(1, 6).position - source;
+            // Longer than 70% overall, but only 65% along the axis of the nearest tile.
+            Assert.False(_board.TryFindNearestSlot(1, source + step * .65f + down * .4f, 0, out int miss));
+            Assert.AreEqual(-1, miss);
+            Assert.True(_board.TryFindNearestSlot(1, source + step * .70f + down * .4f, 0, out int hit));
+            Assert.AreEqual(1, hit);
+            Assert.False(_board.TryFindNearestSlot(1, source - step * .6f, 1, out _));
+            Assert.False(_board.TryFindNearestSlot(1, source - down * .6f, 6, out _));
+            Assert.False(_board.TryFindNearestSlot(1, source, -1, out _));
+        }
+
         [Test]
         public void RenderOnlyDropAwaitKeepsRootDataColliderAndProjectileEmissionAtAuthoritativeOrigin()
         {
@@ -355,17 +399,17 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
-        public void SelectedAndMergeBadgesReuseOneNonInteractiveMarkerWithinTheTile()
+        public void FallbackGradeAndMergeBadgesReuseOneNonInteractiveMarkerWithinTheTile()
         {
             Canvas canvas=_host.GetComponentInChildren<Canvas>(true);canvas.gameObject.SetActive(true);
             Type type=typeof(BattleBoardInteractionPresentation).GetNestedType("Badge",BindingFlags.NonPublic);
             GameObject unit=Unit(0);Vector3 original=unit.transform.position;
             var data = unit.GetComponent<UnitData>();
-            object badge=Activator.CreateInstance(type,new object[]{canvas.transform,data});
+            object badge=Activator.CreateInstance(type,new object[]{canvas.transform,data,null});
             Vector3 position=_camera.ViewportToWorldPoint(new Vector3(.5f,.5f,12))+Vector3.up*.735f;
             bool Draw(byte g, bool selected, bool partner, bool activeDna=false) =>
                 (bool)type.GetMethod("Draw").Invoke(badge,new object[]{_camera,position,g,selected,partner,activeDna});
-            var grade=(RectTransform)type.GetField("_root",Hidden).GetValue(badge);
+            var grade=((BattleHudGraphic)type.GetField("_aura",Hidden).GetValue(badge)).rectTransform;
             BattleHudGraphic Focus() => (BattleHudGraphic)type.GetField("_focus",Hidden).GetValue(badge);
             BattleHudGraphic marker = null;
             try
@@ -444,7 +488,7 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
-        public void AllFiveGradeGlowsAreTranslucentAndFollowTheRaisedFootOnSmallTiles()
+        public void AllFiveFallbackGradeGlowsAreTranslucentAndFollowTheRaisedFootOnSmallTiles()
         {
             var graphic = Create("Grade light",typeof(RectTransform),typeof(CanvasRenderer),typeof(BattleHudGraphic))
                 .GetComponent<BattleHudGraphic>();
@@ -513,12 +557,66 @@ namespace MyDefenseGame.Editor.Tests
         }
 
         [Test]
+        public void BothFullBoardsShareOneFootlightMeshAndReleaseItOnTeardown()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Footlight rendering needs a graphics device.");
+            var batch = typeof(BattleBoardInteractionPresentation).GetField("_footlights", Hidden).GetValue(_interaction);
+            Assert.NotNull(batch);
+            var renderer = _host.transform.Find("Grade footlights").GetComponent<MeshRenderer>();
+            var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+            var material = renderer.sharedMaterial;
+            Assert.False(renderer.enabled);
+            Assert.True(material.shader.isSupported);
+            Assert.False(UnityEditor.ShaderUtil.ShaderHasError(material.shader));
+            Assert.AreSame(Resources.Load<Shader>("Battle/Presentation/GradeFootlight"), material.shader);
+            Assert.IsNull(renderer.GetComponent<Collider>());
+            var type = batch.GetType();
+            void Fill(int count, int shift)
+            {
+                type.GetMethod("Begin").Invoke(batch, null);
+                for (int i = 0; i < count; i++)
+                    type.GetMethod("Add").Invoke(batch, new object[] {
+                        new Vector3(i % 6, 0, i / 6), Vector3.zero, (byte)((i + shift) % 5) });
+                type.GetMethod("End").Invoke(batch, null);
+            }
+            Fill(48, 0);
+            Assert.True(renderer.enabled);
+            Assert.AreEqual(192, mesh.vertexCount);
+            Assert.AreEqual(288, mesh.GetIndexCount(0));
+            var colors = mesh.colors;
+            var grades = mesh.uv2;
+            var distinct = new System.Collections.Generic.HashSet<Color>();
+            for (int i = 0; i < 48; ++i)
+            {
+                Assert.AreEqual(i % 5, grades[4 * i].x);
+                distinct.Add(colors[4 * i]);
+            }
+            Assert.AreEqual(5, distinct.Count);
+            Fill(48, 1);
+            Assert.AreEqual(colors[1 * 4], mesh.colors[0]);
+            Fill(1, 0);
+            Assert.AreEqual(4, mesh.vertexCount);
+            Assert.AreEqual(6, mesh.GetIndexCount(0));
+            Fill(0, 0);
+            Assert.False(renderer.enabled);
+            Fill(48, 0);
+            Assert.AreSame(mesh, renderer.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreSame(material, renderer.sharedMaterial);
+            Assert.True(renderer.enabled);
+            Invoke(_interaction, "LateUpdate");
+            Assert.False(renderer.enabled, "No active authority");
+            Invoke(_interaction, "OnDestroy");
+            Assert.True(mesh == null && renderer == null && material == null);
+        }
+
+        [Test]
         public void OneFloorLightTracksThePreviewDimsForDnaAndReleasesItsResources()
         {
             Type type=typeof(BattleBoardInteractionPresentation).GetNestedType("SelectionLight",BindingFlags.NonPublic);
             var light=Activator.CreateInstance(type,new object[]{_host.transform});
             Set(_interaction,"_light",light);
-            var renderer=_host.GetComponentInChildren<MeshRenderer>();
+            var renderer=_host.transform.Find("Selected tile light").GetComponent<MeshRenderer>();
             Assert.NotNull(renderer);
             var material=renderer.sharedMaterial;
             var mesh=renderer.GetComponent<MeshFilter>().sharedMesh;

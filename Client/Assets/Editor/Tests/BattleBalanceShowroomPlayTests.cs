@@ -246,6 +246,236 @@ namespace MyDefenseGame.Editor.Tests
             }
         }
 
+        [UnityTest] public IEnumerator GradeFootlightsTrackBothBoardsDragMergeAndSale()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Footlight rendering needs a graphics device.");
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double deadline = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.True(v.Free, v.Status);
+            var a = v.Authority;
+            var hints = v.Board.Interaction;
+            v.enabled = false;
+            v.Board.GetComponent<BattleDevelopmentArtOverride>().enabled = true;
+            Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 7, 22, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 9, 22, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 10, 0, "SWIFT", true));
+            Assert.True(a.TryBalanceShowroomSpawn(2, 7, 30, "NONE"));
+            yield return null;
+            yield return null;
+            var camera = Camera.main;
+            camera.pixelRect = new Rect(0, 0, 390, 844);
+            camera.orthographic = true;
+            camera.orthographicSize = 16;
+            Vector3 center = (v.Board.TileAt(1, 7).position + v.Board.TileAt(2, 7).position) * .5f;
+            camera.transform.position = center - camera.transform.forward * 30;
+            var redraw = typeof(BattleBoardInteractionPresentation).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+            var lights = hints.transform.Find("Grade footlights").GetComponent<MeshRenderer>();
+            Assert.False(ShaderUtil.ShaderHasError(lights.sharedMaterial.shader));
+            Assert.IsNull(lights.GetComponent<Collider>());
+            var mesh = lights.GetComponent<MeshFilter>().sharedMesh;
+            void Check(int count)
+            {
+                redraw.Invoke(hints, null);
+                Assert.AreEqual(count != 0, lights.enabled);
+                if (count == 0) return;
+                Assert.AreSame(mesh, lights.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreEqual(4 * count, mesh.vertexCount);
+                Assert.AreEqual(6 * count, mesh.GetIndexCount(0));
+                Assert.False(hints.GetComponentsInChildren<BattleHudGraphic>().Any(x => x.name == "Grade aura"));
+            }
+            void At(int player, int slot, int grade, Vector3 offset = default)
+            {
+                var art = v.Board.UnitAt(player, slot).GetComponent<BattleUnitArtView>();
+                var expected = art.Foot + offset + new Vector3(0, .005f, .061f);
+                var vertices = mesh.vertices;
+                var grades = mesh.uv2;
+                var match = Enumerable.Range(0, mesh.vertexCount / 4).Single(i =>
+                    Vector3.Distance(expected, lights.transform.TransformPoint(vertices[i * 4])
+                        - new Vector3(-.52f, 0, -.29f)) < .001f);
+                Assert.AreEqual(grade, grades[match * 4].x);
+            }
+
+            Check(3);
+            At(2, 7, 4);
+            At(1, 7, 0);
+            var drag = v.Board.UnitAt(1, 7).GetComponent<FusionKidnapUnitDrag>();
+            Assert.True(hints.BeginPreview(drag));
+            Vector3 step = Vector3.right * .73f;
+            hints.MovePreview(drag, drag.transform.position + step);
+            Check(3);
+            At(1, 7, 0, step);
+            hints.CancelPreview(drag);
+            Check(3);
+            At(1, 7, 0);
+
+            a.RequestMergeOrSwap(7, 9);
+            yield return null;
+            Check(2);
+            At(1, 9, 1);
+            a.RequestSale(9, a.GetBoardAlienId(1, 9), 1, a.GetSaleRevision(1));
+            yield return null;
+            Check(1);
+            At(2, 7, 4);
+            hints.enabled = false;
+            Assert.False(lights.enabled);
+            hints.enabled = true;
+            Check(1);
+            Assert.True(a.TryBalanceShowroomRemove(2, 7));
+            yield return null;
+            Check(0);
+        }
+
+        [UnityTest] public IEnumerator UnitDropChecksTheFinalPointerForMoveSwapMergeAndInjector()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double deadline = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.True(v.Free, v.Status);
+            var a = v.Authority;
+            Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 7, 22, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 9, 23, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 10, 22, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 14, 0, "SWIFT", true));
+            yield return null;
+
+            void Drop(int from, int to, float preview, float release)
+            {
+                Physics.SyncTransforms();
+                var unit = v.Board.UnitAt(1, from);
+                var drag = unit.GetComponent<FusionKidnapUnitDrag>();
+                var camera = Camera.main;
+                // The editor lab can reserve nearly the whole Game view for its control panels.
+                // Exercise the actual 12 px drag threshold in the portrait battle viewport.
+                camera.pixelRect = new Rect(0, 0, 390, 844);
+                Vector3 origin = unit.position;
+                Vector3 delta = v.Board.TileAt(1, to).position - v.Board.TileAt(1, from).position;
+                // Grab away from the center. Only the travel of the unit itself should count.
+                Vector3 grab = origin + delta * .08f;
+                Vector2 ScreenPoint(float t) => camera.WorldToScreenPoint(grab + delta * t);
+                var pointer = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                    { position = ScreenPoint(0) };
+                drag.OnPointerDown(pointer);
+                pointer.position = ScreenPoint(preview);
+                drag.OnDrag(pointer);
+                Assert.True(drag.IsDragging, $"Drag {from} to {to} did not start at {preview} / {Vector2.Distance(ScreenPoint(0), pointer.position)} px");
+                Assert.That(Vector3.Distance(v.Board.Interaction.PreviewPosition, origin + delta * preview), Is.LessThan(.001f));
+                Assert.AreEqual(origin, unit.position);
+                pointer.position = ScreenPoint(release);
+                drag.OnPointerUp(pointer);
+                Assert.False(drag.IsDragging);
+                Assert.False(v.Board.Interaction.HasPending);
+            }
+
+            Drop(7, 8, 1f, .699f);
+            Assert.AreEqual(22, a.GetBoardAlienId(1, 7));
+            Assert.False(a.IsBoardOccupied(1, 8));
+            Drop(7, 8, .65f, .70f);
+            Assert.AreEqual(22, a.GetBoardAlienId(1, 8));
+            yield return null;
+            Drop(8, 9, 1f, .699f);
+            Assert.AreEqual(23, a.GetBoardAlienId(1, 9));
+            Drop(8, 9, .65f, .70f);
+            Assert.AreEqual(23, a.GetBoardAlienId(1, 8));
+            Assert.AreEqual(22, a.GetBoardAlienId(1, 9));
+            yield return null;
+            Drop(9, 10, 1f, .699f);
+            Assert.AreEqual(22, a.GetBoardAlienId(1, 9));
+            Assert.AreEqual(0, a.GetBoardGrade(1, 10));
+            Drop(9, 10, .65f, .70f);
+            Assert.False(a.IsBoardOccupied(1, 9));
+            Assert.AreEqual(1, a.GetBoardGrade(1, 10));
+            yield return null;
+            Drop(14, 8, 1f, .699f);
+            Assert.True(a.IsBoardInjector(1, 14));
+            Drop(14, 8, .65f, .70f);
+            Assert.False(a.IsBoardOccupied(1, 14));
+            Assert.AreEqual("SWIFT", a.GetBoardMutationType(1, 8));
+        }
+
+        [UnityTest] public IEnumerator UnitSaleValidatesQuoteAndCreditsOnlyTheSeller()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double deadline = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.True(v.Free, v.Status);
+            var a = v.Authority;
+            Assert.True(a.InitializeInGameGold(500, 500));
+            Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
+            Assert.True(a.TryProgressKidnap(1));
+            Assert.AreEqual(1, a.GetKidnapCount(1));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 1, 22, "NONE"));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 2, 0, "SWIFT", true));
+            Assert.True(a.TryBalanceShowroomSpawn(2, 1, 22, "NONE"));
+            int otherRevision = a.GetSaleRevision(2);
+            int original = a.GetSaleRevision(1);
+            a.RequestSale(1, 23, 0, original);
+            a.RequestSale(1, 22, 4, original);
+            a.RequestSale(2, 0, byte.MaxValue, original);
+            a.RequestSale(3, 22, 0, original);
+            Assert.AreEqual(original, a.GetSaleRevision(1));
+            Assert.True(a.IsBoardInjector(1, 2));
+            a.RequestUseInjector(2, 1);
+            Assert.AreEqual("SWIFT", a.GetBoardMutationType(1, 1));
+            a.RequestSale(1, 22, 0, original);
+            Assert.True(a.IsBoardOccupied(1, 1));
+            Assert.AreEqual(450, a.GetInGameGoldForPlayerSlot(1));
+            yield return null;
+            var sold = v.Board.UnitAt(1,1).GetComponent<UnitAttack>();
+            var applied = Snapshot(sold);
+            Assert.True(a.TryGetBoardDisplayStats(1, 1, 22, out var shown));
+            Assert.AreEqual(new Vector3(applied.Damage, applied.AttackRate, applied.Range), shown);
+            Assert.False(a.TryGetBoardDisplayStats(1, 1, 23, out _));
+            Assert.False(a.TryGetBoardDisplayStats(1, 2, 22, out _));
+            var occupies = typeof(UnitAttack).GetMethod("OccupiesCurrentSlot", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.True((bool)occupies.Invoke(sold, null));
+            int quote = a.GetSaleRevision(1);
+            a.RequestSale(1, 22, 0, quote);
+            Assert.False((bool)occupies.Invoke(sold, null), "Sold attackers must stop before the view is destroyed.");
+            Assert.False(a.TryGetBoardDisplayStats(1, 1, 22, out _));
+            Assert.True(a.TryGetBoardDisplayStats(2, 1, 22, out _));
+            a.RequestSale(1, 22, 0, quote);
+            Assert.False(a.IsBoardOccupied(1, 1));
+            Assert.AreEqual(0, a.GetBoardAlienId(1, 1));
+            Assert.AreEqual(0, a.GetBoardGrade(1, 1));
+            Assert.IsEmpty(a.GetBoardMutationType(1, 1));
+            Assert.AreEqual(0, a.GetBoardMutationState(1, 1));
+            Assert.AreEqual(0, a.GetBoardMutationRerollCount(1, 1));
+            for(int frame = 0; frame < 15 && sold != null; ++frame) yield return null;
+            Assert.True(sold == null);
+            Assert.True(a.TryBalanceShowroomSpawn(1, 1, 22, "SWIFT"));
+            a.RequestSale(1, 22, 0, quote);
+            Assert.True(a.IsBoardOccupied(1, 1));
+            Assert.AreEqual(1, a.GetKidnapCount(1));
+            Assert.AreEqual(500, a.GetInGameGoldForPlayerSlot(2));
+            Assert.AreEqual(otherRevision, a.GetSaleRevision(2));
+            Assert.True(a.IsBoardOccupied(2, 1));
+            Assert.True(a.TryCreatePlayerSummarySeed(1, false, null, out var seed));
+            Assert.AreEqual(25, seed.InGameGoldEarned);
+            Assert.AreEqual(50, seed.InGameGoldSpent);
+            Assert.AreEqual(475, seed.FinalInGameGold);
+            Assert.AreEqual(seed.InitialInGameGold + seed.InGameGoldEarned - seed.InGameGoldSpent, seed.FinalInGameGold);
+
+            int current = a.GetSaleRevision(1);
+            foreach (var ended in new[] { MatchState.CLEARED, MatchState.FAILED })
+            {
+                typeof(BattleWaveStateAuthority).GetProperty("MatchStateValue").SetValue(a, (int)ended);
+                a.RequestSale(1, 22, 0, current);
+            }
+            typeof(BattleWaveStateAuthority).GetProperty("MatchStateValue").SetValue(a, (int)MatchState.RUNNING);
+            Assert.True(a.InitializeInGameGold(int.MaxValue, 500));
+            a.RequestSale(1, 22, 0, current);
+            Assert.AreEqual(current, a.GetSaleRevision(1));
+            Assert.True(a.IsBoardOccupied(1, 1));
+            Assert.AreEqual(0, a.GetInGameGoldEarnedForPlayerSlot(1));
+        }
+
         [UnityTest] public IEnumerator EntryOwnershipGuardsLegendaryMaterialsAndRerollCosts()
         {
             var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
@@ -289,6 +519,9 @@ namespace MyDefenseGame.Editor.Tests
             Assert.AreEqual(3, a.MythicChoicesForHint(1));
             a.RequestMergeOrSwap(0, 1);
             Assert.True(a.IsMythicChoiceActive(1));
+            a.RequestSale(1, 1, 3, a.GetSaleRevision(1));
+            Assert.True(a.IsBoardOccupied(1, 1));
+            Assert.AreEqual(gold, a.GetInGameGoldForPlayerSlot(1));
             Assert.True(a.HasMythicRerollPool(1));
             long[] Choices()
             {
@@ -400,6 +633,59 @@ namespace MyDefenseGame.Editor.Tests
             a.RequestUseInjector(2,6);
             Assert.False(a.IsBoardOccupied(1,2));
             Assert.AreEqual("FROZEN", a.GetBoardMutationType(1,6));
+        }
+
+        [UnityTest] public IEnumerator ReserveChoicesCanFightButKeepUnownedDnaSealed()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            Assert.NotNull(v);
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Ready, v.Status);
+            var a = v.Authority;
+            Assert.True(a.InitializeInGameGold(500, 500));
+            Assert.True(a.SetPlayerConnectionState(1, "balance-lab-p1", a.Runner.LocalPlayer, true));
+            Assert.True(a.SetPlayerConnectionState(2, "balance-lab-p2", default, false));
+            var session = a.Executor.RuntimeSession;
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var type = typeof(BattleWaveStateAuthority);
+            type.GetMethod("ResetMythicPools",flags).Invoke(a,null);
+            long[] owned = { 29 };
+            long[] attacks = Enumerable.Range(29,18).Select(n=>(long)n).ToArray();
+            Assert.True((bool)type.GetMethod("BindMythicUnlocks",flags).Invoke(a,
+                new object[]{session,1,"balance-lab-p1",owned,attacks}));
+            Assert.True(a.TryBalanceShowroomSpawn(1, 12, 0, "FROZEN", injector:true));
+            for (int i = 0; i < 2; ++i)
+            {
+                int target = i * 2 + 1;
+                Assert.True(a.TryBalanceShowroomSpawn(1,target-1,1,"TOXIC"));
+                Assert.True(a.TryBalanceShowroomSpawn(1,target,1,"NONE"));
+                yield return null;
+                a.RequestMergeOrSwap(target-1,target);
+                Assert.True(a.IsMythicChoiceActive(1));
+                // Pin only the draw so both reserve identities are exercised on every run.
+                long[] draw = { 45, 46, 29 };
+                type.GetMethod("WriteMythicCandidates",flags).Invoke(a,new object[]{1,draw,owned});
+                Assert.True(a.IsMythicCandidateLocked(1,i));
+                Assert.False(a.IsMythicCandidateLocked(1,2));
+                a.RequestMythicChoice(i);
+                yield return null;
+                Assert.AreEqual(draw[i], a.GetBoardAlienId(1,target));
+                Assert.True(a.IsBoardMutationSealed(1,target));
+                a.RequestUseInjector(12,target);
+                a.RequestMutation(target);
+                Assert.True(a.IsBoardInjector(1,12));
+                Assert.AreEqual(500, a.GetInGameGoldForPlayerSlot(1));
+                var attack = v.Board.UnitAt(1,target).GetComponent<UnitAttack>();
+                Assert.True(attack.enabled);
+                Assert.Positive(Snapshot(attack).Damage);
+                Assert.AreEqual("NONE",Snapshot(attack).ActiveMutationType);
+                var saved = BattleReconnectSnapshotBuilder.Capture(session,a,a.Executor)
+                    .boardObjects.Single(unit => unit.alienSpecId == draw[i]);
+                Assert.AreEqual(BattleMutationState.SEALED,saved.mutationState);
+                Assert.AreEqual("TOXIC",saved.pendingMutationType);
+                Assert.IsNull(saved.activeMutationType);
+            }
         }
 
         [UnityTest] public IEnumerator MythicChoiceKeepsInjectedDnaInReconnectAndFirstBasicHit()
@@ -563,6 +849,36 @@ namespace MyDefenseGame.Editor.Tests
                 Assert.That(v.Metrics.Rows.Count, Is.EqualTo(2)); Assert.That(v.Metrics.Damage, Is.Zero);
             }
             finally { File.Delete(path); }
+        }
+
+        [UnityTest] public IEnumerator PlayerTwoAloneCanShootTheSharedBossAtTheUpperPortal()
+        {
+            var v = Object.FindFirstObjectByType<BattleBalanceShowroom>();
+            double end = Time.realtimeSinceStartupAsDouble + 20;
+            while (!v.Ready && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            Assert.True(v.Free, v.Status);
+            const float range = 4.5f;
+            foreach (int slot in new[] { 0, 18 })
+            {
+                Assert.True(v.Authority.TryBalanceShowroomSpawn(2, slot, 22, "NONE"));
+                v.Select(2, slot);
+                v.Settings.damage = 12;
+                v.Settings.range = range;
+                v.Settings.attackRate = 2;
+                v.ApplySelected(false);
+            }
+            Assert.True(v.ConfigureWaves(80, false));
+            v.StartWaves();
+            end = Time.realtimeSinceStartupAsDouble + 6;
+            while (v.Metrics.Damage <= 0 && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            yield return null;
+            var boss = Object.FindObjectsByType<BattleMonsterNetworkState>(FindObjectsSortMode.None)
+                .Single(m => m.IsBoss && m.Runner == v.Authority.Runner);
+            // The only attackers are beyond reach of the lower, authoritative transform.
+            foreach (int slot in new[] { 0, 18 })
+                Assert.Greater(Vector3.Distance(v.Board.UnitAt(2, slot).position, boss.transform.position), range);
+            Assert.Greater(v.Metrics.Damage, 0, "P2 must be able to hit the upper boss with real projectiles.");
+            Assert.Less(boss.CurrentHp, boss.MaxHp);
         }
 
         [UnityTest] public IEnumerator FreeWavePlansMatchPreviewAndResetBetweenSessions()

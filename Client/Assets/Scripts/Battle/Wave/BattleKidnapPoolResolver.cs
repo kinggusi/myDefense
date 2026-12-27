@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using MyDefense.Battle.Balance;
 using MyDefense.Battle.Balance.Canonical;
 
 namespace MyDefense.Battle
@@ -8,12 +10,18 @@ namespace MyDefense.Battle
         public const int TotalKidnapWeight = 10000;
         public const int MutationInjectorWeight = 50;
 
+        // Resolve grades once per immutable pool, including after a balance reload.
+        private static readonly ConditionalWeakTable<CanonicalSummonPool, CanonicalBattleAlienIdProvider> Grades = new();
+
         public readonly struct KidnapResult
         {
             public readonly long AlienId;
             public readonly byte GradeCode;
             public readonly string MutationType;
             public bool IsInjector => !string.IsNullOrWhiteSpace(MutationType);
+            public bool IsValidKidnap => IsInjector
+                ? AlienId == 0 && GradeCode == byte.MaxValue && MutationType != "BLANK"
+                : AlienId > 0 && GradeCode == 0;
 
             public KidnapResult(long alienId, byte gradeCode, string mutationType)
             {
@@ -79,41 +87,39 @@ namespace MyDefense.Battle
             gradeCode = 0;
             if (pools == null || string.IsNullOrWhiteSpace(poolId) || !pools.TryGetValue(poolId, out CanonicalSummonPool pool) || pool == null || !pool.Active)
                 return false;
+            if (!Grades.TryGetValue(pool, out var catalog))
+            {
+                if (!CanonicalBattleAlienIdProvider.TryCreate(out catalog, out _)) return false;
+                Grades.Add(pool, catalog);
+            }
             int totalWeight = 0;
             foreach (CanonicalSummonPoolEntry entry in pool.Entries)
             {
-                if (entry == null || entry.Weight <= 0 || entry.AlienIds == null || entry.AlienIds.Count == 0) continue;
-                totalWeight = checked(totalWeight + entry.Weight);
+                if (!IsNormalEntry(entry)) continue;
+                // Never turn a higher-grade Alien into a Normal by relabeling its pool entry.
+                foreach (long id in entry.AlienIds)
+                    if (!catalog.TryGetGrade(id, out string grade) || grade != "NORMAL") return false;
+                if (entry.Weight > int.MaxValue - totalWeight) return false;
+                totalWeight += entry.Weight;
             }
             if (totalWeight <= 0) return false;
             int weightPick = (int)(Mix(seed) % (uint)totalWeight);
             foreach (CanonicalSummonPoolEntry entry in pool.Entries)
             {
-                if (entry == null || entry.Weight <= 0 || entry.AlienIds == null || entry.AlienIds.Count == 0) continue;
+                if (!IsNormalEntry(entry)) continue;
                 if (weightPick < entry.Weight)
                 {
                     int index = (int)(Mix(seed ^ 0x9E3779B97F4A7C15UL) % (uint)entry.AlienIds.Count);
                     alienId = entry.AlienIds[index];
-                    gradeCode = GradeCode(entry.Grade);
-                    return alienId > 0;
+                    return true;
                 }
                 weightPick -= entry.Weight;
             }
             return false;
         }
 
-        private static byte GradeCode(string grade)
-        {
-            switch (grade)
-            {
-                case "NORMAL": return 0;
-                case "EPIC": return 1;
-                case "UNIQUE": return 2;
-                case "LEGEND": return 3;
-                case "MYTHIC": return 4;
-                default: return byte.MaxValue;
-            }
-        }
+        private static bool IsNormalEntry(CanonicalSummonPoolEntry entry) =>
+            entry != null && entry.Grade == "NORMAL" && entry.Weight > 0 && entry.AlienIds.Count > 0;
 
         private static uint Mix(ulong value)
         {
