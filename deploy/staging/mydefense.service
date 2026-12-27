@@ -1,0 +1,25 @@
+[Unit]
+Description=MyDefense staging API
+After=mysql.service
+Wants=mysql.service
+ConditionPathExists=/opt/mydefense/current.jar
+
+[Service]
+DynamicUser=yes
+# Do not boot an unconfirmed candidate after a power loss. During an actual
+# rollout the pull service owns a temporary directory under /run.
+ExecCondition=/bin/sh -c 'test ! -e /opt/mydefense/pending || test -d /run/mydefense-pull'
+EnvironmentFile=/etc/mydefense/staging-db.env
+EnvironmentFile=/etc/mydefense/staging-jwt.env
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /opt/mydefense/current.jar --spring.profiles.active=staging
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=45s
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

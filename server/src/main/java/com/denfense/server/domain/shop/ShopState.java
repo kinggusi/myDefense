@@ -9,7 +9,7 @@ import lombok.*;
 public class ShopState {
     @Id @GeneratedValue(strategy=GenerationType.IDENTITY) private Long id;
     @Column(name="user_id",nullable=false) private long userId;
-    @Lob @Column(nullable=false) private String stateJson;
+    @Lob @Column(nullable=false, length=org.hibernate.Length.LONG32) private String stateJson;
     public ShopState(long userId, String stateJson) { this.userId=userId;this.stateJson=stateJson; }
     public void update(String json) { this.stateJson=json; }
 }
