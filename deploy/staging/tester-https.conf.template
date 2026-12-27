@@ -1,0 +1,45 @@
+# HTTPS staging only. Preserve the existing loopback listener and rate limits.
+map "$request_method:$uri" $md_tester_route {
+    default 0;
+    "GET:/" 1;
+    "HEAD:/" 1;
+    "GET:/_md_tester_gate" 1;
+    "POST:/_md_tester_gate" 1;
+    "GET:/api/auth/me" 1;
+    "GET:/api/auth/providers" 1;
+    "POST:/api/auth/guest" 1;
+    "POST:/api/auth/refresh" 1;
+    "POST:/api/auth/logout" 1;
+    ~^GET:/api/lobby/info/[a-zA-Z0-9_-]+$ 1;
+    "GET:/api/tutorial" 1;
+    "POST:/api/tutorial/commands" 1;
+}
+
+server {
+    listen 443 ssl;
+    server_name __STAGING_IP__;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_certificate /etc/letsencrypt/live/__STAGING_IP__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__STAGING_IP__/privkey.pem;
+
+    if ($md_tester_route = 0) { return 404; }
+    location = / {
+        default_type text/plain;
+        add_header Cache-Control no-store always;
+        return 200 "MyDefense HTTPS OK\n";
+    }
+
+    # Fail closed when an older build without the account gate is restored.
+    auth_request /_md_tester_gate;
+    location = /_md_tester_gate {
+        internal;
+        auth_request off;
+        proxy_method GET;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host localhost;
+        proxy_pass http://127.0.0.1:8080/internal/tester-gate;
+    }
+    include /etc/nginx/snippets/mydefense-api.conf;
+}

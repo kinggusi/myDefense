@@ -5,6 +5,18 @@
 제한하며 Actions에 SSH 키·DB 비밀번호를 제공하지 않는다. TCP 3306, 8080은 로컬 전용이다.
 공개 HTTPS·Nginx와 Unity 앱 배포는 별도 단계다.
 
+## 스테이징 테스트 계정
+
+게스트 로그인은 승인 전 403과 표시용 번호만 반환한다. 번호만 전달받고 복구 키·JWT는 수집하지 않는다.
+승인 파일이 없거나 잘못되면 차단한다. CI의 MYDEFENSE_TESTERS_FILE 경로 재지정은 실서버에서 사용하지 않는다.
+최초 한 번, 새 JAR 배포 후 기존 HTTPS 확인 전용 설정에서 검토한 이 디렉터리의 파일들로
+`sudo bash install-testers.sh <인증서의 IPv4>`를 실행한다. Nginx auth_request가 필요하다.
+인증·로비 정보·튜토리얼만 허용하며 SSH 제한과 요청량 제한은 그대로 유지한다.
+관리자는 신뢰한 기기에서 표시한 번호만 `sudo mydefense-testers approve` 프롬프트에 입력한다.
+`sudo mydefense-testers list`로 조회, `sudo mydefense-testers revoke`로 차단한다.
+차단은 이후 요청부터 적용되며 계정 삭제나 세션 폐기가 아니다. 재승인하면 유효한 이전 토큰도 동작한다.
+테스트: `python3 -B deploy/staging/test_testers.py`. 실서버에 smoke.py를 실행하지 않는다.
+
 ## 최초 설정
 
 1. dev에 들어가는 코드는 서버에서 실행된다. dev 보호 및 PR 리뷰, 특히 워크플로와

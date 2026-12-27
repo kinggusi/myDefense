@@ -69,6 +69,8 @@ class StagingConfigurationTest {
         var availability = mock(ApplicationAvailability.class);
         var jdbc = mock(JdbcTemplate.class);
         var mvc = MockMvcBuilders.standaloneSetup(new StagingReadinessController(availability, jdbc)).build();
+        mvc.perform(get("/internal/tester-gate")).andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
         when(availability.getReadinessState()).thenReturn(ReadinessState.REFUSING_TRAFFIC, ReadinessState.ACCEPTING_TRAFFIC);
         mvc.perform(get("/internal/ready")).andExpect(status().isServiceUnavailable());
         verifyNoInteractions(jdbc);

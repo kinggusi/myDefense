@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace MyDefense.Auth
 {
-    /// <summary>Windows first slice. Other platforms MUST supply a Keychain/Keystore adapter; no plaintext fallback.</summary>
+    /// <summary>Windows DPAPI adapter. Other platforms use the factory; no plaintext fallback.</summary>
     public sealed class SecureCredentialStore : ISecureCredentialStore
     {
         private readonly string path, apiBaseUrl;

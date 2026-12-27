@@ -6,6 +6,8 @@
 
 ## 0. 사용 방법
 
+> 사용자 지정 P1-5-7 — [Android 게스트 로그인·스테이징 테스트 계정](test-reports/AUTH-ANDROID-STAGING.md) **검증 대기**: Android Keystore, 게스트별 승인·차단, 최초 HTTPS 관리자 설치 도구. 서버 배포·HTTPS 설정 적용 후 실기기 재접속과 두 담당자의 확인이 필요하다.
+
 > 사용자 지정 User/System — [Lightsail 스테이징](../deploy/staging/README.md) **부분 완료**: H2 유지, MySQL 8 전용 API·Flyway 분리, JWT/DB 환경 설정, dev 빌드 검증·배포 구성. dev 분리본 서버 테스트 636건·배포 JAR 빌드 및 배포 모의 테스트 7건 통과. 분리 전 로컬 격리 MySQL 8.0.46의 빈 DB 마이그레이션·재기동·게스트/JWT/상점 확인. 원격 CI·Lightsail 설치/복구·HTTPS·Android·실전 매칭은 미검증. 운영 인증 유예와 개발 전용 경로 제한 유지.
 
 > 2026-12-26 Battle · [B39 입체 전투 발판과 미스틱 크기](test-reports/BATTLE-B39-ORBITAL-DECK.md) · 두 발판의 전면 단면, 중앙 통로 한 줄과 타격점, 발과 오라 위치, 미스틱 16종의 5% 확대를 반영했다. 최종 Unity 선별 검사 531건과 Windows 개발 빌드 통과. 두 담당자의 직접 확인은 **검증 대기**다.
