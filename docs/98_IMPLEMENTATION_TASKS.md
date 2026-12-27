@@ -6,6 +6,8 @@
 
 ## 0. 사용 방법
 
+> 사용자 지정 User/System — [Android 테스트 앱 자동배포](../deploy/android/README.md) **검증 대기**: 공개 dev의 Client 변경만 표준 러너로 빌드. 스테이징 전용 키로 전환(기존 디버그 서명 앱은 최초 재설치 필요). 비용 차단·환경 비밀 등록·Firebase 권한 연동과 수동 검증·전용 키 앱의 후속 업데이트 확인 전에는 자동 발송을 켜지 않는다.
+
 > 사용자 지정 User/System — [승인 계정용 게임 API](../deploy/staging/README.md) **검증 대기**: 상점·유닛 상세 등 HTTPS 허용 경로, 퀘스트·일일 현황, 승인된 두 계정 간 매칭 및 Android 밸런스 로딩. 서버 및 Nginx 적용, 실기기에서 승인·차단과 두 계정의 전투 검증 필요.
 
 > 사용자 지정 P1-5-7 — [Android 게스트 로그인·스테이징 테스트 계정](test-reports/AUTH-ANDROID-STAGING.md) **검증 대기**: Android Keystore, 게스트별 승인·차단, 최초 HTTPS 관리자 설치 도구. 서버 배포·HTTPS 설정 적용 후 실기기 재접속과 두 담당자의 확인이 필요하다.

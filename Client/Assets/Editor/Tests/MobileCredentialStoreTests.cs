@@ -8,6 +8,69 @@ using UnityEditor;
 
 public sealed class MobileCredentialStoreTests
 {
+    private const string CiUrl = "https://1.2.3.4/api";
+    private const string UrlArg = "-myDefenseApiBaseUrl";
+    private const string VersionArg = "-myDefenseVersionCode";
+
+    [TestCase(1)]
+    [TestCase(3)]
+    [TestCase(2100000000)]
+    public void AndroidCiAcceptsBothRequiredFlagsAmongUnityArguments(int version)
+    {
+        var options = AndroidStagingBuild.ParseCiArguments(new[] {
+            "-batchmode", VersionArg, version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-executeMethod", "AndroidStagingBuild.BuildCI", UrlArg, CiUrl, "-quit"
+        });
+        Assert.AreEqual(CiUrl, options.url);
+        Assert.AreEqual(version, options.versionCode);
+    }
+
+    [Test] public void AndroidCiRejectsMissingAndDuplicateArguments()
+    {
+        InvalidCi();
+        InvalidCi(VersionArg, "3");
+        InvalidCi(UrlArg, CiUrl);
+        InvalidCi(UrlArg, VersionArg, "3");
+        InvalidCi(UrlArg, CiUrl, VersionArg);
+        InvalidCi(UrlArg, CiUrl, UrlArg, CiUrl, VersionArg, "3");
+        InvalidCi(UrlArg, CiUrl, VersionArg, "3", VersionArg, "4");
+    }
+
+    [TestCase("http://1.2.3.4/api")]
+    [TestCase("https://1.2.3.4/api/")]
+    [TestCase("https://1.2.3.4:443/api")]
+    [TestCase("https://user@1.2.3.4/api")]
+    [TestCase("https://1.2.3.4/api?secret=yes")]
+    [TestCase("https://staging.example.org/api")]
+    [TestCase("https://[::1]/api")]
+    [TestCase("https://1.2.3/api")]
+    [TestCase("https://10.0.0.1/api")]
+    [TestCase("https://100.64.0.1/api")]
+    [TestCase("https://127.0.0.1/api")]
+    [TestCase("https://169.254.169.254/api")]
+    [TestCase("https://172.31.255.255/api")]
+    [TestCase("https://192.168.1.1/api")]
+    [TestCase("https://192.0.2.1/api")]
+    [TestCase("https://198.18.0.1/api")]
+    [TestCase("https://203.0.113.1/api")]
+    [TestCase("https://224.0.0.1/api")]
+    public void AndroidCiRejectsNonCanonicalOrNonPublicEndpoint(string url)
+        => InvalidCi(UrlArg, url, VersionArg, "3");
+
+    [TestCase("")]
+    [TestCase("0")]
+    [TestCase("-1")]
+    [TestCase("+2")]
+    [TestCase("03")]
+    [TestCase("3.0")]
+    [TestCase("2100000001")]
+    [TestCase("99999999999")]
+    public void AndroidCiRejectsInvalidVersionCode(string code)
+        => InvalidCi(UrlArg, CiUrl, VersionArg, code);
+
+    private static void InvalidCi(params string[] args) =>
+        Assert.Throws<UnityEditor.Build.BuildFailedException>(() => AndroidStagingBuild.ParseCiArguments(args));
+
     [TestCase("https://192.0.2.1/api/", "https://192.0.2.1/api")]
     [TestCase("https://staging.example.org:8443/api", "https://staging.example.org:8443/api")]
     public void StagingAcceptsOnlyApiRoot(string url, string expected)

@@ -76,6 +76,14 @@ api_log.txt
 scene_info.txt
 
 # --- Local environment and secrets ---
+*.keystore
+*.p12
+*.clixml
+*.jks
+*.ulf
+gha-creds-*.json
+*-firebase-adminsdk-*.json
+*.gpg
 .env
 .env.*
 !.env.example
