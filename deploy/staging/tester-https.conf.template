@@ -13,6 +13,30 @@ map "$request_method:$uri" $md_tester_route {
     ~^GET:/api/lobby/info/[a-zA-Z0-9_-]+$ 1;
     "GET:/api/tutorial" 1;
     "POST:/api/tutorial/commands" 1;
+
+    # Account-bound gameplay. Exclude /game, raw settlement, dev and ad simulation.
+    "GET:/api/economy/balance" 1;
+    "GET:/api/planet-progressions" 1;
+    "GET:/api/shop/catalog" 1;
+    "POST:/api/shop/purchases" 1;
+    "POST:/api/shop/gacha/purchase" 1;
+    "POST:/api/shop/reroll-challenges" 1;
+    "POST:/api/shop/rerolls" 1;
+    ~^GET:/api/aliens/[0-9]+/upgrade-status$ 1;
+    ~^POST:/api/aliens/[0-9]+/upgrade$ 1;
+    ~^GET:/api/mythic-breeding/(slots|candidates)$ 1;
+    ~^POST:/api/mythic-breeding/slots/[0-9]+/(unlock|start|claim|accelerate)$ 1;
+    "GET:/api/clans" 1;
+    ~^GET:/api/clans/(me|policy|[0-9]+)$ 1;
+    "POST:/api/clans/commands" 1;
+    "GET:/api/quests" 1;
+    ~^POST:/api/quests/(claims|milestone-claims|achievement-claims)$ 1;
+    "GET:/api/daily-contents" 1;
+    "GET:/api/battle/settlements/me" 1;
+    "POST:/api/alpha/matches" 1;
+    "GET:/api/alpha/matches/active" 1;
+    "~^GET:/api/alpha/matches/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}(/snapshots)?$" 1;
+    "~^POST:/api/alpha/matches/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}/(heartbeat|abandon|cancel|leave|ready|settlement)$" 1;
 }
 
 server {

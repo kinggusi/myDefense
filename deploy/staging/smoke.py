@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 
@@ -89,6 +90,10 @@ def verify(allowlist):
         login = api("/api/auth/guest", body=guest)
         account = api("/api/auth/me", login["accessToken"])
         api("/api/shop/catalog", login["accessToken"])
+        query = "?" + urllib.parse.urlencode({"username": account["username"]})
+        for path in ("aliens/1/upgrade-status", "planet-progressions", "mythic-breeding/slots",
+                     "quests", "daily-contents"):
+            api("/api/" + path + query, login["accessToken"])
     with start(allowlist):
         if api("/api/auth/me", login["accessToken"]) != account:
             raise RuntimeError("JWT/session did not survive restart")
@@ -99,6 +104,9 @@ def verify(allowlist):
         allowlist.write_text("", encoding="ascii")
         denied("/api/auth/guest", body=guest)
         denied("/api/auth/me", again["accessToken"])
+        denied("/api/shop/catalog", again["accessToken"])
+        denied("/api/aliens/1/upgrade-status" + query, again["accessToken"])
+        denied("/api/alpha/matches/active", again["accessToken"])
         denied("/api/auth/refresh", body={"refreshToken": again["refreshToken"]})
     print("MySQL migration, tester approval/revocation, auth, JWT, shop and restart OK")
 

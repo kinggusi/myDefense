@@ -9,10 +9,9 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
-@Profile("(local | dev) & !prod & !production")
+@Profile("(local | dev | staging) & !prod & !production")
 @RequestMapping("/api/quests")
 public class QuestController {
-    // FUTURE_AUTH_REPLACEMENT: production controller must bind username from JWT principal.
     private final QuestService service;
     private final com.denfense.server.auth.AccountAccess accounts;
 

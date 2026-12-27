@@ -17,17 +17,17 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 @RestController
-@Profile("(local | dev) & !prod & !production")
+@Profile("(local | dev | staging) & !prod & !production")
 @RequiredArgsConstructor
 @RequestMapping("/api/alpha/matches")
 public class AlphaMatchController {
     private final AlphaMatchService matches;
     private final AccountAccess accounts;
     private final AuthEnvironment environment;
+    private final com.denfense.server.auth.StagingTesterGate testers;
 
     private AccountPrincipal caller(HttpServletRequest http) {
-        // Reuse the local profile + loopback check, never the legacy username fallback.
-        if (!environment.allowsLegacy(http)) throw AuthException.forbidden();
+        if (!testers.enabled() && !environment.allowsLegacy(http)) throw AuthException.forbidden();
         return accounts.requirePrincipal();
     }
 

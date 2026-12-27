@@ -20,6 +20,7 @@ import static org.mockito.Mockito.mock;
 class DevelopmentProfileBoundaryTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(QuestController.class, DailyContentController.class,
+                    LocalDailyContentCommandController.class,
                     LocalDailyContentResultController.class, LocalBattleSessionRosterController.class,
                     LocalFusionSessionRosterAdapter.class, BattleEntryAttackSnapshotService.class)
             .withBean(QuestService.class, () -> mock(QuestService.class))
@@ -49,6 +50,17 @@ class DevelopmentProfileBoundaryTest {
                 Arguments.of("local,dev,prod,production", false));
     }
 
+    @org.junit.jupiter.api.Test
+    void stagingEnablesAccountBoundBoardsButNotLocalResultsOrRosters() {
+        runner.withPropertyValues("spring.profiles.active=staging").run(context ->
+                assertThat(context).hasNotFailed().hasSingleBean(QuestController.class)
+                        .hasSingleBean(DailyContentController.class)
+                        .doesNotHaveBean(LocalDailyContentCommandController.class)
+                        .doesNotHaveBean(LocalDailyContentResultController.class)
+                        .doesNotHaveBean(LocalBattleSessionRosterController.class)
+                        .doesNotHaveBean(LocalFusionSessionRosterAdapter.class));
+    }
+
     @ParameterizedTest(name = "profiles={0}, developmentEnabled={1}")
     @MethodSource("profiles")
     void developmentEndpointsAndAnonymousSnapshotsRespectProfileBoundary(String profiles, boolean enabled) {
@@ -63,6 +75,7 @@ class DevelopmentProfileBoundaryTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     for (Class<?> developmentType : List.of(QuestController.class, DailyContentController.class,
+                            LocalDailyContentCommandController.class,
                             LocalDailyContentResultController.class, LocalBattleSessionRosterController.class,
                             LocalFusionSessionRosterAdapter.class)) {
                         assertThat(context.getBeansOfType(developmentType)).hasSize(developmentEnabled ? 1 : 0);

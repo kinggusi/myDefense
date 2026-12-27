@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,9 +18,15 @@ namespace MyDefense.Battle.Balance.Canonical
     public sealed class StreamingAssetsCanonicalBalanceFileSource : ICanonicalBalanceFileSource
     {
         private readonly string _rootDirectory;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static readonly Lazy<ICanonicalBalanceFileSource> Package =
+            new Lazy<ICanonicalBalanceFileSource>(() => ReadAndroidPackage(Application.dataPath));
+#endif
 
         public StreamingAssetsCanonicalBalanceFileSource()
+#if !UNITY_ANDROID || UNITY_EDITOR
             : this(Path.Combine(Application.streamingAssetsPath, "Balance", "generated"))
+#endif
         {
         }
 
@@ -28,11 +35,43 @@ namespace MyDefense.Battle.Balance.Canonical
             _rootDirectory = rootDirectory;
         }
 
+        // Android StreamingAssets is a jar URL. Read the immutable APK once,
+        // keeping exact decompressed bytes for the normal manifest/hash checks.
+        public static ICanonicalBalanceFileSource ReadAndroidPackage(string apkPath)
+        {
+            const string prefix = "assets/Balance/generated/";
+            var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            try
+            {
+                using var stream = File.OpenRead(apkPath);
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+                foreach (var entry in archive.Entries)
+                {
+                    if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    string name = entry.FullName.Substring(prefix.Length);
+                    if (name != CanonicalBalanceContract.ManifestFileName && !CanonicalBalanceLoader.IsSafeFileName(name)) continue;
+                    if (files.ContainsKey(name)) throw new InvalidDataException("Duplicate balance file.");
+                    using var input = entry.Open();
+                    using var output = new MemoryStream();
+                    input.CopyTo(output);
+                    files.Add(name, output.ToArray());
+                }
+            }
+            catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException)
+            {
+                files.Clear(); // Fail closed through the loader's existing missing-manifest path.
+            }
+            return new InMemoryCanonicalBalanceFileSource(files);
+        }
+
         public bool TryReadAllBytes(string fileName, out byte[] bytes)
         {
             bytes = null;
             if (!string.Equals(fileName, CanonicalBalanceContract.ManifestFileName, StringComparison.Ordinal)
                 && !CanonicalBalanceLoader.IsSafeFileName(fileName)) return false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (_rootDirectory == null) return Package.Value.TryReadAllBytes(fileName, out bytes);
+#endif
             string path = Path.Combine(_rootDirectory, fileName);
             if (!File.Exists(path)) return false;
             bytes = File.ReadAllBytes(path);

@@ -22,7 +22,8 @@ class StagingReadinessController {
     // Loopback-only Nginx auth_request probe. Builds without the tester gate have no such route.
     @GetMapping("/internal/tester-gate")
     ResponseEntity<Void> testerGate() {
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header("X-MyDefense-Game-Api", "1").build();
     }
 
     @GetMapping("/internal/ready")

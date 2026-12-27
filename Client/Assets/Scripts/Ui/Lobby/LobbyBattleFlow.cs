@@ -153,9 +153,7 @@ namespace MyDefense.Lobby
             while (GetComponent<AuthStartupController>() != null) yield return null;
             auth = AuthSession.Instance;
             scope = new AuthAccountScope(auth, NetworkManager.Instance?.BaseUrl);
-            if (!Current || !(Application.isEditor || Debug.isDebugBuild)
-                || !BattleSessionRosterRegistrar.IsLocalOrDev(RuntimeEnvironmentConfig.EnvironmentName)
-                || !Uri.TryCreate(auth.ApiBaseUrl, UriKind.Absolute, out var url) || !url.IsLoopback)
+            if (!Current || !AlphaBattleAccess.Allows(auth.ApiBaseUrl))
             {
                 progress.text = "협동 전투 준비 중";
                 notice.text = "튜토리얼에서 전투를 연습해 보세요.";

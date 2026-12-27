@@ -18,7 +18,13 @@ public static class RuntimeEnvironmentConfig
     private static string stagingUrl;
     public static string ApiBaseUrl => stagingUrl ?? throw new InvalidOperationException("Staging endpoint not initialized.");
     public static bool HasApiBaseUrlOverride => true;
-    public static string ResolveNetworkUrl(string serializedUrl) => stagingUrl = RequireStagingApi(serializedUrl);
+    public static string ResolveNetworkUrl(string serializedUrl)
+    {
+        var url = RequireStagingApi(serializedUrl);
+        if (stagingUrl != null && stagingUrl != url)
+            throw new InvalidOperationException("Staging endpoint changed.");
+        return stagingUrl = url;
+    }
 #else
     public static string EnvironmentName =>
         ReadOverride("MYDEFENSE_ENV", "env") ?? "local";
