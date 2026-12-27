@@ -43,4 +43,7 @@
 server/src/main/resources/balance/generated/*.json text eol=lf
 Client/Assets/StreamingAssets/Balance/generated/*.json text eol=lf
 gradlew text eol=lf
+deploy/staging/* text eol=lf
+deploy/android/* text eol=lf
+server/src/stagingMigration/**/*.sql text eol=lf
 *.bat text eol=crlf

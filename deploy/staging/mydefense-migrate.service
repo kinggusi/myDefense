@@ -1,0 +1,16 @@
+[Unit]
+Description=MyDefense staging schema migration
+After=mysql.service
+Requires=mysql.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/mydefense/staging-migration.env
+ExecStart=/usr/bin/java -Xmx128m -jar /opt/mydefense/candidate.jar
+TimeoutStartSec=180
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+LimitCORE=0

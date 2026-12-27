@@ -1,0 +1,189 @@
+name: Android Staging
+
+on:
+  push:
+    branches: [dev]
+    paths: ['Client/Assets/**', 'Client/Packages/**', 'Client/ProjectSettings/**']
+  workflow_dispatch:
+    inputs:
+      distribute:
+        description: 'Publish to the Firebase staging group (unchecked = build and verify only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mydefense-android-staging
+  cancel-in-progress: false
+
+jobs:
+  android:
+    if: >-
+      github.repository == 'kinggusi/myDefense' && github.ref == 'refs/heads/dev' &&
+      github.event.repository.private == false &&
+      (github.event_name == 'workflow_dispatch' || vars.ANDROID_STAGING_ENABLED == 'true')
+    environment: android-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      transfer: ${{ steps.transfer.outputs.artifact-id }}
+    env:
+      PUBLISH: ${{ github.event_name == 'push' || inputs.distribute }}
+      FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+      API_URL: ${{ vars.STAGING_API_URL }}
+      WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
+      WIF_ACCOUNT: ${{ vars.WIF_ACCOUNT }}
+    steps:
+      - name: Validate setup before LFS or Unity
+        env:
+          FREE_ONLY: ${{ vars.ANDROID_COST_GUARD }}
+          LICENSE_READY: ${{ secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' }}
+          KEY_READY: ${{ secrets.STAGING_KEYSTORE_B64 != '' && secrets.STAGING_KEYSTORE_PASSWORD != '' }}
+          TRANSFER_KEY: ${{ secrets.STAGING_TRANSFER_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$FREE_ONLY" == confirmed ]] || { echo 'Confirm Actions and LFS spending limits first'; exit 1; }
+          [[ "$LICENSE_READY" == true && "$KEY_READY" == true ]] || { echo 'Missing android-staging secrets'; exit 1; }
+          [[ "$TRANSFER_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Set a random 32-byte hex STAGING_TRANSFER_KEY'; exit 1; }
+          [[ "$API_URL" =~ ^https://[0-9.]+/api$ ]] || { echo 'Invalid STAGING_API_URL'; exit 1; }
+          if [[ "$PUBLISH" == true ]]; then
+            [[ "$FIREBASE_APP_ID" =~ ^1:[0-9]+:android:[a-f0-9]+$ && -n "$WIF_PROVIDER" && -n "$WIF_ACCOUNT" ]] ||
+              { echo 'Check Firebase and Google federation variables'; exit 1; }
+          fi
+          echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+
+      - name: Identify client LFS objects
+        id: lfs
+        run: |
+          set -euo pipefail
+          grep -Fxq 'm_EditorVersion: 6000.3.4f1' Client/ProjectSettings/ProjectVersion.txt
+          python3 -B -m unittest discover -s deploy/android
+          git lfs ls-files -l -I 'Client/**' > "$RUNNER_TEMP/client-lfs"
+          test -s "$RUNNER_TEMP/client-lfs"
+          echo "key=android-lfs-v1-$(sha256sum "$RUNNER_TEMP/client-lfs" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: objects
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs.outputs.key }}
+          restore-keys: android-lfs-v1-
+
+      - name: Download only missing client assets
+        run: |
+          git lfs pull -I 'Client/**' -X ''
+          git lfs ls-files -l -I 'Client/**' | awk '$2 != "*" { missing++ } END { exit (missing > 0) }'
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.objects.outputs.cache-hit != 'true'
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs.outputs.key }}
+
+      - name: Free runner disk space (keep host Android SDK for signing)
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          android: 'false'
+          tool-cache: 'false'
+          swap-storage: 'false'
+
+      - name: Build staging APK in Unity
+        uses: game-ci/unity-builder@0f5bb589bc44895b88a5ce023182e4271420cf54 # v6.0.1
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          cliVersion: v0.1.86
+          projectPath: Client
+          targetPlatform: Android
+          unityVersion: auto
+          customImage: unityci/editor:ubuntu-6000.3.4f1-android-4.0.0
+          buildMethod: AndroidStagingBuild.BuildCI
+          customParameters: -myDefenseApiBaseUrl ${{ env.API_URL }} -myDefenseVersionCode ${{ env.VERSION_CODE }}
+          versioning: None
+          runAsHostUser: true
+
+      - name: Encrypt intermediate APK for the isolated signer
+        env:
+          TRANSFER_KEY: ${{ secrets.STAGING_TRANSFER_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$TRANSFER_KEY" =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s' "$TRANSFER_KEY" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --compress-algo none \
+            -o "$RUNNER_TEMP/build.gpg" Client/Builds/MyDefense-Staging.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: transfer
+        with:
+          name: encrypted-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build.gpg
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    needs: android
+    environment: android-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' || inputs.distribute }}
+      FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+      API_URL: ${{ vars.STAGING_API_URL }}
+      WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
+      WIF_ACCOUNT: ${{ vars.WIF_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android.outputs.transfer }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Recover this run's APK
+        env:
+          TRANSFER_KEY: ${{ secrets.STAGING_TRANSFER_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p Client/Builds
+          printf '%s' "$TRANSFER_KEY" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --decrypt -o Client/Builds/MyDefense-Staging.apk "$RUNNER_TEMP/build.gpg"
+          echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Re-sign with dedicated staging key and verify the certificate
+        env:
+          STAGING_KEYSTORE_B64: ${{ secrets.STAGING_KEYSTORE_B64 }}
+          STAGING_KEYSTORE_PASSWORD: ${{ secrets.STAGING_KEYSTORE_PASSWORD }}
+        run: bash deploy/android/sign.sh
+
+      - name: Short-lived Firebase credentials
+        if: env.PUBLISH == 'true'
+        id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_ACCOUNT }}
+          token_format: access_token
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Distribute only to Firebase staging
+        if: env.PUBLISH == 'true'
+        env:
+          FIREBASE_TOKEN: ${{ steps.google.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I deploy/android/distribute.py

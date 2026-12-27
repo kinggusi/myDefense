@@ -53,3 +53,45 @@ jobs:
 
       - name: Run server tests
         run: ./gradlew test
+
+  staging:
+    needs: check-balance-sync
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - run: bash gradlew stagingRelease
+      - run: |
+          bash -n ../deploy/staging/install.sh
+          python3 -B ../deploy/staging/test_pull.py
+      - name: Verify migration, guest sessions and shop on a disposable MySQL 8 fixture
+        run: |
+          sudo systemctl start mysql
+          export MIGRATION_PASSWORD="$(openssl rand -hex 32)"
+          export DB_PASSWORD="$(openssl rand -hex 32)"
+          export JWT_SECRET="$(openssl rand -base64 32)"
+          export DB_URL=jdbc:mysql://127.0.0.1:3306/mydefense_staging
+          export DB_USERNAME=mydefense_app
+          MYSQL_PWD=root mysql -uroot <<SQL
+          CREATE DATABASE mydefense_staging CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+          CREATE USER 'mydefense_app'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          CREATE USER 'mydefense_migrator'@'127.0.0.1' IDENTIFIED BY '$MIGRATION_PASSWORD';
+          GRANT SELECT, INSERT, UPDATE, DELETE ON \`mydefense\_staging\`.* TO 'mydefense_app'@'127.0.0.1';
+          GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON \`mydefense\_staging\`.* TO 'mydefense_migrator'@'127.0.0.1';
+          SQL
+          python3 ../deploy/staging/smoke.py
+      - name: Publish tested staging JARs only for dev
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.STAGING_ENABLED == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-${{ github.sha }}-${{ github.run_attempt }}
+          path: server/build/staging/*.jar
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

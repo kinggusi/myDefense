@@ -184,6 +184,8 @@ Dev와 Prod의 Photon App, DB, API는 덮어쓰지 말고 동시에 유지한다
 
 ## 10. 현재 구현 상태
 
+- [Lightsail 스테이징](../deploy/staging/README.md): 단독 staging 프로필, MySQL 8, 별도 마이그레이션, 저장소 변수로 빌드 게시 제어. 운영 환경과 별개이며 서버 최초 설치와 실제 자동 배포 검증이 필요하다.
+
 - Unity API URL 환경변수/실행 인자: 적용
 - Spring 환경별 예시 설정: 적용
 - `.env` 및 실제 local 설정 무시 규칙: 적용

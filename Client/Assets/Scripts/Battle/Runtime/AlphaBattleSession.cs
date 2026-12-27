@@ -11,6 +11,32 @@ using UnityEngine.SceneManagement;
 
 namespace MyDefense.Battle.Runtime
 {
+    // Only the dedicated staging player can use non-loopback alpha routes.
+    // Development roster registration has its own, unchanged local-only gate.
+    public static class AlphaBattleAccess
+    {
+        public static bool Allows(string endpoint)
+        {
+#if UNITY_ANDROID && MYDEFENSE_ANDROID_STAGING && !UNITY_EDITOR
+            return Evaluate(endpoint, RuntimeEnvironmentConfig.EnvironmentName, false, RuntimeEnvironmentConfig.ApiBaseUrl);
+#else
+            return Evaluate(endpoint, RuntimeEnvironmentConfig.EnvironmentName, Application.isEditor || Debug.isDebugBuild, null);
+#endif
+        }
+
+        public static bool Evaluate(string endpoint, string environment, bool development, string pinnedStagingApi)
+        {
+            if (pinnedStagingApi != null)
+            {
+                if (environment != "staging" || endpoint != pinnedStagingApi) return false;
+                try { return endpoint == RuntimeEnvironmentConfig.RequireStagingApi(endpoint); }
+                catch (ArgumentException) { return false; }
+            }
+            return development && BattleSessionRosterRegistrar.IsLocalOrDev(environment)
+                && Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.IsLoopback;
+        }
+    }
+
     // In-memory transfer only. Never store a JWT, trust a nickname, or forward a peer's credentials.
     internal sealed class AlphaBattleTicket
     {
@@ -41,9 +67,8 @@ namespace MyDefense.Battle.Runtime
         {
             ticket = null;
             var auth = AuthSession.Instance;
-            if (!(Application.isEditor || Debug.isDebugBuild) || !BattleSessionRosterRegistrar.IsLocalOrDev(RuntimeEnvironmentConfig.EnvironmentName)
-                || auth == null || !auth.IsAuthenticated || !Uri.TryCreate(auth.ApiBaseUrl, UriKind.Absolute, out var endpoint)
-                || !endpoint.IsLoopback || !ValidIds(map, room, request) || string.IsNullOrWhiteSpace(auth.User.username)) return false;
+            if (auth == null || !auth.IsAuthenticated || !AlphaBattleAccess.Allows(auth.ApiBaseUrl)
+                || !ValidIds(map, room, request) || string.IsNullOrWhiteSpace(auth.User.username)) return false;
             if (host && resume) return false;
             ticket = new AlphaBattleTicket(auth, map, room, host, request, resume);
             return ticket.IsCurrent;
@@ -229,7 +254,7 @@ namespace MyDefense.Battle.Runtime
                 AuthHttpResult result = null;
                 yield return Ticket.Send("/heartbeat", "{}", r => result = r);
                 if (_leaving || !IsRegistered || !Connected || !Ticket.IsCurrent) yield break;
-                if (result?.Status == 404 || result?.Status == 409)
+                if (result?.Status == 401 || result?.Status == 403 || result?.Status == 404 || result?.Status == 409)
                 {
                     _hostLease = 0;
                     yield break;

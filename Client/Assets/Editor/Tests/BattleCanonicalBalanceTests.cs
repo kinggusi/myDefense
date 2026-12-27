@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -18,6 +19,37 @@ namespace MyDefense.Battle.Tests
     public sealed class BattleCanonicalBalanceTests
     {
         private const string MonsterPrefabPath = "Assets/Prefabs/Monsters/Monster.prefab";
+
+        [Test]
+        public void AndroidPackagePreservesCanonicalBytesAndManifestValidation()
+        {
+            var path = Path.GetTempFileName();
+            try
+            {
+                string root = Path.Combine(Application.streamingAssetsPath, "Balance", "generated");
+                using (var file = File.Create(path))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    foreach (string json in Directory.GetFiles(root, "*.json"))
+                    {
+                        using var writer = archive.CreateEntry("assets/Balance/generated/" + Path.GetFileName(json)).Open();
+                        var bytes = File.ReadAllBytes(json);
+                        writer.Write(bytes, 0, bytes.Length);
+                    }
+                    archive.CreateEntry("assets/Balance/generated/sub/unexpected.json");
+                }
+                var source = StreamingAssetsCanonicalBalanceFileSource.ReadAndroidPackage(path);
+                Assert.False(source.TryReadAllBytes("sub/unexpected.json", out _));
+                Assert.True(source.TryReadAllBytes(CanonicalBalanceContract.ManifestFileName, out var manifest));
+                Assert.That(manifest, Is.EqualTo(File.ReadAllBytes(Path.Combine(root, CanonicalBalanceContract.ManifestFileName))));
+                var result = CanonicalBalanceLoader.Load(source, new ExistingMonsterPrefabRuntimeMapping());
+                Assert.True(result.IsValid, JoinErrors(result.Errors));
+                File.WriteAllText(path, "not a package");
+                Assert.False(StreamingAssetsCanonicalBalanceFileSource.ReadAndroidPackage(path)
+                    .TryReadAllBytes(CanonicalBalanceContract.ManifestFileName, out _));
+            }
+            finally { File.Delete(path); }
+        }
 
         [Test]
         public void CanonicalBundle_LoadsManifestRegistriesAndMappings()
