@@ -10,7 +10,7 @@ namespace MyDefense.Lobby
     {
         readonly Canvas canvas;
         RectTransform overlay, safe, panel;
-        bool resultPanel;
+        bool resultPanel, illustrated;
         public LobbyBattleView(Canvas canvas) { this.canvas = canvas; }
 
         public void Close()
@@ -27,24 +27,34 @@ namespace MyDefense.Lobby
             if (safe == null) return;
             MidnightSafeInsets.Read(canvas).Fit(safe, Vector2.zero, Vector2.zero);
             var size = safe.rect.size;
+            if (illustrated)
+            {
+                panel.sizeDelta = new Vector2(Mathf.Min(960, size.x * .875f),
+                    Mathf.Min(resultPanel ? 1440 : 1344, size.y * (resultPanel ? .67f : .625f)));
+                panel.anchoredPosition = new Vector2(0, size.y * (resultPanel ? .015f : .022f));
+                return;
+            }
             panel.sizeDelta = new Vector2(Mathf.Min(960, size.x * .91f),
                 resultPanel ? Mathf.Min(1010, size.y * .86f) : Mathf.Min(750, size.y * .82f));
         }
 
-        Text Open(string title, string message, bool accepted = false)
+        Text Open(string title, string message, bool accepted = false, bool illustrate = false)
         {
             Close();
             resultPanel = accepted;
+            illustrated = MidnightLobbyTheme.Enabled && (accepted || illustrate);
             overlay = ShopCatalogView.Rect(accepted ? "AlphaBattleResultAccepted" : "AlphaBattleModal", canvas.transform);
             ShopCatalogView.Stretch(overlay, 0, 0, 1, 1);
-            overlay.gameObject.AddComponent<Image>().color = new Color(.01f, .025f, .065f, .84f);
+            overlay.gameObject.AddComponent<Image>().color = new Color(.01f, .025f, .065f, illustrated ? .61f : .84f);
             safe = ShopCatalogView.Rect("SafeArea", overlay);
             ShopCatalogView.Stretch(safe, 0, 0, 1, 1);
             panel = ShopCatalogView.Rect("Panel", safe);
             panel.anchorMin = panel.anchorMax = new Vector2(.5f, .5f);
             ShopCatalogView.Frame(panel, LobbyNeonGraphic.FrameStyle.Panel);
             Fit();
-            if (accepted)
+            if (illustrated)
+                panel.GetComponent<LobbyNeonGraphic>().UseMidnightAccent(new Color(.028f,.06f,.125f));
+            else if (accepted)
             {
                 var sky = MidnightLobbyTheme.Art(panel, "Observatory", MidnightLobbyTheme.BackgroundResource,
                     .015f, .718f, .985f, .984f);
@@ -55,7 +65,7 @@ namespace MyDefense.Lobby
             MidnightLobbyTheme.DisplayTypography(heading, size);
             var line = ShopCatalogView.Rect("Divider", panel);
             ShopCatalogView.Stretch(line, .08f, .715f, .92f, .718f);
-            line.gameObject.AddComponent<Image>().color = new Color(.39f, .73f, .9f, .5f);
+            line.gameObject.AddComponent<Image>().color = new Color(.39f, .73f, .9f, illustrated ? 0 : .5f);
             var info = ShopCatalogView.Label(panel, "Detail", message, 36, .06f, .30f, .94f, .69f);
             info.color = MidnightLobbyTheme.Ink;
             info.lineSpacing = 1.18f;
@@ -96,14 +106,60 @@ namespace MyDefense.Lobby
 
         public void Resume(string planet, Action resume, Action abandon)
         {
-            Open(planet + "  ·  전투 진행 중", "연결이 끊어진 전투가 있습니다.\n하트 추가 사용 없이 이어서 플레이하세요.");
-            ActionButton("AlphaAbandon", "전투 포기", .07f, .48f, () =>
+            var info = Open(planet + "  ·  전투 진행 중", "연결이 끊어진 전투가 있습니다.\n하트 추가 사용 없이 이어서 플레이하세요.", illustrate:true);
+            var leave = ActionButton("AlphaAbandon", "전투 포기", .07f, .48f, () =>
             {
                 Open("전투를 포기할까요?", "다시 입장할 수 없으며\n이 전투의 보상을 받을 수 없습니다.");
                 ActionButton("AlphaConfirmAbandon", "포기 확정", .07f, .48f, abandon);
                 ActionButton("AlphaAbandonBack", "돌아가기", .52f, .93f, () => Resume(planet, resume, abandon), true);
             });
-            ActionButton("AlphaResume", "재접속", .52f, .93f, resume, true);
+            var reconnect = ActionButton("AlphaResume", "재접속", .52f, .93f, resume, true);
+            if(!illustrated)return;
+            CoopBanner(planet,info,true);
+            StyleAction(reconnect,.08f,.215f,.92f,.315f,74,true);
+            StyleAction(leave,.28f,.065f,.72f,.18f,45,false);
+            var leaveColors=leave.colors;
+            leaveColors.normalColor=leaveColors.highlightedColor=Color.clear;
+            leave.colors=leaveColors;
+            var leaveText=leave.GetComponentInChildren<Text>();
+            MidnightLobbyTheme.Typography(leaveText,48);leaveText.color=MidnightLobbyTheme.Muted;
+            var underline=ShopCatalogView.Rect("Underline",leave.transform);
+            ShopCatalogView.Stretch(underline,.24f,.232f,.76f,.248f);
+            var rule=underline.gameObject.AddComponent<Image>();rule.color=MidnightLobbyTheme.Muted;rule.raycastTarget=false;
+        }
+
+        void CoopBanner(string planet,Text info,bool recovery)
+        {
+            var heading=panel.Find("Title").GetComponent<Text>();
+            heading.text=recovery?"전투 진행 중":"친구와 플레이";
+            MidnightLobbyTheme.DisplayTypography(heading,102);
+            heading.alignment=TextAnchor.MiddleLeft;
+            ShopCatalogView.Stretch(heading.rectTransform,.1f,.87f,.84f,.982f);
+            var art=planet==Name("NEPTUNE")
+                ? MidnightPanelArt.Place(panel,"CoopArt","coop",recovery?1:0,
+                    recovery?new Rect(40,244,440,233):new Rect(40,245,440,194),
+                    .01f,recovery?.52f:.58f,.99f,.88f)
+                : MidnightLobbyTheme.Art(panel,"Observatory",MidnightLobbyTheme.BackgroundResource,
+                    .01f,recovery?.52f:.58f,.99f,.88f);
+            art.transform.SetAsFirstSibling();
+            var world=ShopCatalogView.Label(panel,"Planet",planet,72,.18f,recovery?.44f:.50f,.82f,recovery?.525f:.59f);
+            MidnightLobbyTheme.DisplayTypography(world,72);
+            foreach(bool right in new[]{false,true})
+                MidnightPanelArt.Place(panel,right?"RightLeaf":"LeftLeaf","coop",0,
+                    new Rect(right?311:172,443,37,37),right?.625f:.3f,recovery?.452f:.514f,right?.707f:.382f,recovery?.51f:.572f);
+            info.text=recovery?"하트 추가 소모 없이 복귀해요":"같은 행성을 선택해 주세요";
+            MidnightLobbyTheme.Typography(info,42);
+            ShopCatalogView.Stretch(info.rectTransform,.045f,recovery?.36f:.44f,.955f,recovery?.45f:.515f);
+        }
+
+        static void StyleAction(Button button,float left,float bottom,float right,float top,int size,bool primary=false)
+        {
+            MidnightSecondaryPresentation.Place(button,left,bottom,right,top);
+            MidnightSecondaryPresentation.Button(button,primary);
+            if(primary)button.GetComponent<LobbyNeonGraphic>().UseMidnightMainCta();
+            var label=button.GetComponentInChildren<Text>();
+            MidnightLobbyTheme.DisplayTypography(label,primary?size+8:size);
+            label.resizeTextMinSize=26;
         }
 
         public Text Waiting(string planet, Action cancel)
@@ -116,7 +172,7 @@ namespace MyDefense.Lobby
 
         public void Invite(string planet, Action<string, string> queue)
         {
-            var info = Open(planet + "  ·  친구와 플레이", "친구와 같은 행성을 선택해 주세요.");
+            var info = Open(planet + "  ·  친구와 플레이", "친구와 같은 행성을 선택해 주세요.", illustrate:true);
             ShopCatalogView.Stretch(info.rectTransform, .055f, .545f, .945f, .695f);
             var field = ShopCatalogView.Rect("AlphaInviteCode", panel);
             ShopCatalogView.Stretch(field, .07f, .30f, .51f, .51f);
@@ -137,8 +193,38 @@ namespace MyDefense.Lobby
             ShopCatalogView.Stretch((RectTransform)join.transform, .54f, .30f, .93f, .51f);
             join.interactable = false;
             input.onValueChanged.AddListener(value => join.interactable = ValidCode(value));
-            ActionButton("AlphaInviteClose", "닫기", .07f, .45f, Close);
-            ActionButton("AlphaCreate", "초대 코드 만들기", .48f, .93f, () => queue("CREATE", ""), true);
+            var close=ActionButton("AlphaInviteClose", "닫기", .07f, .45f, Close);
+            var create=ActionButton("AlphaCreate", "초대 코드 만들기", .48f, .93f, () => queue("CREATE", ""), !illustrated);
+            if(!illustrated)return;
+            CoopBanner(planet,info,false);
+            ShopCatalogView.Stretch(field,.12f,.34f,.88f,.425f);
+            background.color=new Color(.015f,.034f,.07f);
+            MidnightLobbyTheme.Typography(label,66);
+            MidnightLobbyTheme.Typography(placeholder,38,FontStyle.Normal);
+            // Unity's native InputField owns editing, selection and paste. The slot hint
+            // disappears with its placeholder as soon as any digit is entered.
+            placeholder.text="";
+            label.alignment=TextAnchor.MiddleCenter;
+            var slots=ShopCatalogView.Rect("CodeSlots",field);
+            ShopCatalogView.Stretch(slots,.02f,.05f,.98f,.95f);
+            slots.SetAsFirstSibling();
+            for(int i=0;i<6;i++)
+            {
+                var slot=ShopCatalogView.Rect("CodeSlot"+i,slots);
+                ShopCatalogView.Stretch(slot,i/6f+.007f,0,(i+1)/6f-.007f,1);
+                ShopCatalogView.Frame(slot,LobbyNeonGraphic.FrameStyle.Panel);
+                var mark=ShopCatalogView.Label(slot,"Empty","–",49,0,0,1,1);
+                mark.color=MidnightLobbyTheme.Muted;
+            }
+            slots.gameObject.SetActive(string.IsNullOrEmpty(input.text));
+            input.onValueChanged.AddListener(value=>slots.gameObject.SetActive(string.IsNullOrEmpty(value)));
+            info.text="같은 행성의 초대 코드 6자리를 입력하세요";
+            info.resizeTextMinSize=24;
+            StyleAction(join,.08f,.215f,.92f,.315f,74,true);
+            StyleAction(create,.12f,.04f,.88f,.125f,47);
+            ShopCatalogView.Label(panel,"Or","또는",40,.22f,.125f,.78f,.208f).color=MidnightLobbyTheme.Muted;
+            close.GetComponentInChildren<Text>().text="×";
+            StyleAction(close,.85f,.891f,.96f,.972f,58);
         }
 
         public void Result(Receipt receipt, bool updated, string unlockedMapId = null, Action showUnlocked = null)
@@ -196,6 +282,59 @@ namespace MyDefense.Lobby
             if (reveal)
                 ResultButton("AlphaShowUnlocked", Name(unlockedMapId) + " 보기", .41f, .94f,
                     () => { Close(); showUnlocked(); }, true);
+            if(illustrated)StyleResult(receipt.result=="VICTORY",record,totals,reveal,unlockedMapId);
+        }
+
+        void StyleResult(bool victory, Text record, long[] totals, bool reveal, string unlocked)
+        {
+            var title=panel.Find("Title").GetComponent<Text>();
+            ShopCatalogView.Stretch(title.rectTransform,.03f,.89f,.88f,.987f);
+            MidnightLobbyTheme.DisplayTypography(title,104);
+            title.resizeTextMinSize=50;
+            title.color=victory?new Color(1,.87f,.5f):MidnightLobbyTheme.Ink;
+            MidnightPanelArt.Place(panel,"ResultIllustration","coop",victory?2:1,
+                victory?new Rect(45,228,430,143):new Rect(51,257,409,213),.025f,.68f,.975f,.89f);
+            ShopCatalogView.Stretch(record.rectTransform,.05f,.627f,.95f,.688f);
+            MidnightLobbyTheme.DisplayTypography(record,52);
+            record.color=MidnightLobbyTheme.Ink;
+            var sources=panel.Find("RewardSources");
+            if(sources!=null)
+            {
+                MidnightSecondaryPresentation.Place(sources,.035f,.56f,.965f,.622f);
+                var label=sources.GetComponent<Text>();
+                MidnightLobbyTheme.DisplayTypography(label,44);label.resizeTextMinSize=25;
+            }
+            for(int i=0;i<totals.Length;i++)
+            {
+                if(totals[i]<=0)continue;
+                var rect=(RectTransform)panel.Find("RewardCard"+i);
+                float x=rect.anchorMin.x;
+                ShopCatalogView.Stretch(rect,x,.377f,x+.26f,.545f);
+                MidnightSecondaryPresentation.Place(rect.Find("Icon"),.035f,.346f,.965f,1.007f);
+                MidnightSecondaryPresentation.Place(panel.Find("Currency"+i),x,.414f,x+.26f,.447f);
+                MidnightSecondaryPresentation.Place(panel.Find("Amount"+i),x,.376f,x+.26f,.416f);
+            }
+            if(reveal)
+            {
+                var banner=panel.Find("UnlockBanner");
+                MidnightSecondaryPresentation.Place(banner,.055f,.234f,.945f,.337f);
+                var world=banner.Find("UnlockName").GetComponent<Text>();
+                if(unlocked=="URANUS")
+                {
+                    MidnightPanelArt.Place(banner,"Planet","coop",2,new Rect(66,612,166,67),.01f,.05f,.42f,.95f);
+                    world.text=Name(unlocked)+" 해금";
+                    ShopCatalogView.Stretch(world.rectTransform,.43f,0,.99f,1);
+                }
+                MidnightLobbyTheme.DisplayTypography(world,54); world.resizeTextMinSize=26;
+                StyleAction(panel.Find("AlphaShowUnlocked").GetComponent<Button>(),.075f,.12f,.925f,.208f,61,true);
+            }
+            var warning=panel.Find("RefreshWarning");
+            if(warning!=null)MidnightSecondaryPresentation.Place(warning,.04f,.338f,.96f,.377f);
+            var close=panel.Find("AlphaResultClose").GetComponent<Button>();
+            if(reveal)StyleAction(close,.15f,.03f,.85f,.101f,46);
+            else StyleAction(close,.09f,.08f,.91f,.18f,62,true);
+            var dismiss=ActionButton("ResultDismiss","×",.87f,.97f,Close);
+            StyleAction(dismiss,.87f,.913f,.97f,.978f,54);
         }
 
         void RewardCard(int i, long total, float x)

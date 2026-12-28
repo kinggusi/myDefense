@@ -76,6 +76,7 @@ namespace MyDefense.Battle
         public string LocalMythicNotice => Time.unscaledTime < _mythicNoticeUntil ? _mythicNotice : null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private long[] _showroomMythicPool;
+        private long[][] _showroomOwnedMythics;
 #endif
 
         [Networked] public int CurrentWave { get; private set; }
@@ -513,14 +514,21 @@ namespace MyDefense.Battle
             Player1ChoiceFlags = Player2ChoiceFlags = 0;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _showroomMythicPool = null;
+            _showroomOwnedMythics = null;
 #endif
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        internal bool EnableShowroomMythicPool()
+        internal bool EnableShowroomMythicPool(Showroom.BattleBalanceShowroomSettings settings = null)
         {
-            return IsSpawnedForAccess && HasStateAuthority && Runner.GameMode == GameMode.Single
-                && _executor?.RuntimeSession != null && BattleMergeResultResolver.TryReadMythicPool(out _showroomMythicPool);
+            if (!IsSpawnedForAccess || !HasStateAuthority || Runner.GameMode != GameMode.Single
+                || _executor?.RuntimeSession == null || !BattleMergeResultResolver.TryReadMythicPool(out _showroomMythicPool))
+                return false;
+            // Keep the complete selection pool. Only mutation permissions depend on the simulated owner.
+            _showroomOwnedMythics = settings?.useGrowthProfiles == true
+                ? new[] { (long[])settings.Growth(1).unlockedMythicIds.Clone(), (long[])settings.Growth(2).unlockedMythicIds.Clone() }
+                : null;
+            return true;
         }
 #endif
 
@@ -555,7 +563,8 @@ namespace MyDefense.Battle
         private long[] GetOwnedMythics(int slot)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (_showroomMythicPool != null) return _showroomMythicPool;
+            if (_showroomMythicPool != null && (slot == 1 || slot == 2))
+                return _showroomOwnedMythics == null ? _showroomMythicPool : _showroomOwnedMythics[slot - 1];
 #endif
             return _mythicPools.TryGetValue(slot, out var entry) && MatchesEntryPlayer(entry.session, slot, entry.playerId)
                 ? entry.pool : null;
@@ -565,7 +574,7 @@ namespace MyDefense.Battle
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             // Free placement can also exercise development-only Mythics excluded from choices.
-            if (_showroomMythicPool != null) return true;
+            if (_showroomMythicPool != null && _showroomOwnedMythics == null) return true;
 #endif
             long[] owned = GetOwnedMythics(slot);
             return owned != null && Array.IndexOf(owned, id) >= 0;

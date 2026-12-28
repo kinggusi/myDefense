@@ -1,6 +1,25 @@
 using UnityEngine;
 using UnityEngine.UI;
 
+/// <summary>Decoration only. Source pixels use the upper left of a 512x1024 panel.</summary>
+public static class MidnightPanelArt
+{
+    public static RawImage Place(Transform parent,string name,string sheet,int column,Rect source,float x0,float y0,float x1,float y1)
+    {
+        if(column<0||column>2||source.xMin<0||source.yMin<0||source.xMax>512||source.yMax>1024||source.width<=0||source.height<=0)
+            throw new System.ArgumentOutOfRangeException(nameof(source));
+        var rect=LobbyFinalPresentation.Child(parent,name);
+        LobbyFinalPresentation.Place(rect,x0,y0,x1,y1);
+        var image=LobbyFinalPresentation.Get<MidnightPanelImage>(rect.gameObject);
+        image.raycastTarget=false;
+        image.texture=Resources.Load<Texture2D>("Lobby/Midnight/PanelArt/"+sheet);
+        image.enabled=image.texture!=null;
+        if(!image.enabled)Debug.LogWarning("Missing Midnight art: "+sheet);
+        image.uvRect=new Rect((512*column+source.x)/1536f,1-source.yMax/1024f,source.width/1536f,source.height/1024f);
+        return image;
+    }
+}
+
 /// <summary>Opt-in runtime presentation. No serialized asset, account or gameplay state is changed.</summary>
 public static class MidnightLobbyTheme
 {
@@ -93,8 +112,20 @@ public static class MidnightLobbyTheme
         if(card==null)return;
         if(card.neonFrame!=null)card.neonFrame.UseMidnightAccent(card.neonFrame.IsOwned?new Color(.085f,.125f,.20f,.97f):new Color(.045f,.065f,.105f,.97f));
         Place(card.text_Grade,.07f,.88f,.73f,.98f,23,TextAnchor.MiddleLeft);
-        if(card.text_Grade!=null){card.text_Grade.color=Color.white;card.text_Grade.fontStyle=FontStyle.BoldAndItalic;}
-        Place(card.text_Name,.07f,.15f,.94f,.29f,28,TextAnchor.MiddleLeft);
+        if(card.text_Grade!=null)
+        {
+            var label=card.text_Grade;
+            label.color=Color.white;label.fontStyle=FontStyle.BoldAndItalic;
+            switch(label.text)
+            {
+                case "NORMAL":label.text="일반";break;
+                case "EPIC":label.text="에픽";break;
+                case "UNIQUE":label.text="유니크";break;
+                case "LEGEND":case "LEGENDARY":label.text="레전더리";break;
+                case "MYTHIC":label.text="신화";break;
+            }
+        }
+        Place(card.text_Name,.04f,.15f,.96f,.29f,28,TextAnchor.MiddleCenter);
         if(card.text_Name!=null)card.text_Name.resizeTextMinSize=17;
         float split=card.text_Pieces!=null&&card.text_Pieces.text.Length>6?.39f:.51f;
         Place(card.text_Level,.07f,.025f,split-.02f,.14f,25,TextAnchor.MiddleLeft);

@@ -484,6 +484,9 @@ namespace MyDefense.Battle
             seed = MixKidnapSeed(seed, useCount);
             seed = MixKidnapSeed(seed, slotIndex);
             seed = MixKidnapSeed(seed, _currentRound);
+#if UNITY_EDITOR
+            if (_trialDrawIndex > 0) seed = MixKidnapSeed(seed, _trialDrawIndex);
+#endif
             return BattleKidnapPoolResolver.TrySelect(canonical.SummonPools, canonical.Summon.ResultPoolId, canonical.InjectorPool, seed, out result);
         }
 
@@ -1336,6 +1339,21 @@ namespace MyDefense.Battle
         {
             StartConfiguredWaves();
         }
+
+#if UNITY_EDITOR
+        // The first trial uses the live sequence. Later trials use the same ordinal
+        // across growth profiles, without altering the pool, costs or match RNG.
+        private int _trialDrawIndex;
+        public bool TrySetTrialDrawIndex(int index)
+        {
+            var authority = GetComponent<BattleWaveStateAuthority>();
+            if (index < 0 || index >= 100 || _configuredWaveExecutionStarted
+                || authority == null || !authority.IsBalanceShowroomFreeSession
+                || authority.GetKidnapCount(1) != 0 || authority.GetKidnapCount(2) != 0) return false;
+            _trialDrawIndex = index;
+            return true;
+        }
+#endif
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public bool BalanceShowroomWavesStarted => _configuredWaveExecutionStarted;

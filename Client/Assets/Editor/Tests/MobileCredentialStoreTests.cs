@@ -94,6 +94,12 @@ public sealed class MobileCredentialStoreTests
     {
         AssertPlugin("Assets/Plugins/Android/com/mydefense/auth/CredentialVault.java", BuildTarget.Android, BuildTarget.iOS);
     }
+
+    [Test] public void IosPluginIsRestrictedToIos()
+    {
+        AssertPlugin("Assets/Plugins/iOS/MyDefenseCredentialVault.mm", BuildTarget.iOS, BuildTarget.Android);
+    }
+
     private static void AssertPlugin(string path, BuildTarget included, BuildTarget excluded)
     {
         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);

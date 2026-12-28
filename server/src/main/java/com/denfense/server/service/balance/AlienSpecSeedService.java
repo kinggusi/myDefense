@@ -11,7 +11,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +33,9 @@ public class AlienSpecSeedService {
         }
 
         Set<Long> existingIds = new HashSet<>(alienSpecRepository.findAllIds());
+        Map<Long, AlienSpec> normalRoster = alienSpecRepository.findAllById(existingIds.stream()
+                        .filter(id -> id >= 1 && id <= 28).toList()).stream()
+                .collect(Collectors.toMap(AlienSpec::getId, Function.identity()));
 
         List<AlienSpecBalance> balances = balanceRegistry.getAllAlienSpecs().stream()
                 .sorted(Comparator.comparingLong(AlienSpecBalance::alienId))
@@ -41,6 +48,7 @@ public class AlienSpecSeedService {
             long id = balance.alienId();
 
             if (existingIds.contains(id)) {
+                migrateOriginalAttack(normalRoster.get(id), balance);
                 // Preserve account foreign keys and customized records when upgrading the original four Mythics.
                 if (id >= 29 && id <= 32 && "MYTHIC".equals(balance.grade())) {
                     alienSpecRepository.renameReleasedPlaceholder(id, AlienSpec.Grade.MYTHIC,
@@ -61,6 +69,21 @@ public class AlienSpecSeedService {
         }
 
         return new AlienSpecSeedResult(true, inserted, skipped);
+    }
+
+    // Only the original, uniform attack profiles qualify. Managed rows retain
+    // their identity and account references; edited rows stay with the checker.
+    private static void migrateOriginalAttack(AlienSpec spec, AlienSpecBalance balance) {
+        if (spec == null || spec.getAtkSpeed() != 1.0 || spec.getRange() != 3.5
+                || spec.getGrade() != AlienSpec.Grade.valueOf(balance.grade())
+                || spec.getGrade() == AlienSpec.Grade.MYTHIC
+                || spec.getBaseAtk() != balance.baseAttack() || spec.getBaseMp() != balance.baseMp()
+                || spec.isLocked() != balance.isLocked()
+                || !Objects.equals(spec.getName(), balance.name())
+                || !Objects.equals(spec.getDescription(), balance.description())
+                || !Objects.equals(spec.getEvolutionTargetId(), balance.evolutionTargetId())) return;
+        spec.setAtkSpeed(balance.attackSpeed());
+        spec.setRange(balance.attackRange());
     }
 
     private AlienSpec mapToEntity(AlienSpecBalance balance) {

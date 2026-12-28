@@ -303,6 +303,7 @@ public sealed class GachaShopController : MonoBehaviour
 
         revealState.Begin(orderedDraws.Length);
         resultArea.SetActive(true);
+        if(MidnightLobbyTheme.Enabled)StyleResults(response,orderedDraws.Length);
         singleResultContainer.SetActive(orderedDraws.Length == 1);
         tenResultGrid.SetActive(orderedDraws.Length > 1);
         skipButton.gameObject.SetActive(true);
@@ -317,11 +318,60 @@ public sealed class GachaShopController : MonoBehaviour
             : PlayTenReveal(response, orderedDraws));
     }
 
+    private void StyleResults(GachaPurchaseResponse response,int count)
+    {
+        var root=(RectTransform)resultArea.transform;
+        LobbyFinalPresentation.Place(root,0,0,1,1);
+        root.SetAsLastSibling();
+        var cover=LobbyFinalPresentation.Get<Image>(resultArea);
+        cover.color=new Color32(5,14,33,255);cover.raycastTarget=true;
+        var space=MidnightLobbyTheme.Art(root,"MidnightSpace",MidnightLobbyTheme.BackgroundResource,0,0,1,1);
+        space.transform.SetAsFirstSibling();
+        var podium=MidnightPanelArt.Place(root,"Podium","growth",0,new Rect(18,546,476,51),.034f,.43f,.966f,.493f);
+        podium.transform.SetSiblingIndex(1);
+        podium.gameObject.SetActive(count==1);
+        var title=LobbyFinalPresentation.TextChild(root,"MidnightResultTitle","뽑기 결과",116);
+        LobbyFinalPresentation.Place(title.rectTransform,.055f,.903f,.945f,.995f);
+        MidnightLobbyTheme.DisplayTypography(title,116);
+        title.raycastTarget=false;title.alignByGeometry=true;
+        LobbyFinalPresentation.Place((RectTransform)singleResultContainer.transform,.025f,.178f,.975f,.898f);
+        var grid=(RectTransform)tenResultGrid.transform;
+        LobbyFinalPresentation.Place(grid,.025f,.20f,.975f,.873f);
+        // Size by the actual viewport rather than locking ten cards to a desktop width.
+        var layout=grid.GetComponent<GridLayoutGroup>();
+        if(layout!=null)layout.enabled=false;
+        for(int i=0;i<tenResultCards.Length;i++)
+        {
+            float x=(i%5)*.2f,y=i<5?.5f:0;
+            LobbyFinalPresentation.Place(tenResultCards[i].RectTransform,x+.005f,y+.015f,x+.195f,y+.485f);
+        }
+        var safe=MidnightSafeInsets.Read(root.GetComponentInParent<Canvas>());
+        var balance=resultSummaryText;
+        balance.text=$"{count}회 뽑기   ·   사용 {response.price:N0}   ·   남은 다이아 {response.remainingDiamond:N0}";
+        LobbyFinalPresentation.Place(balance.rectTransform,.045f,.123f,.955f,.176f);
+        balance.alignment=TextAnchor.MiddleCenter;
+        MidnightSecondaryPresentation.Text(balance,30);
+        foreach(var button in new[]{skipButton,closeResultButton})
+        {
+            var rect=(RectTransform)button.transform;
+            LobbyFinalPresentation.Place(rect,.11f,.035f,.89f,.12f);
+            rect.anchoredPosition=Vector2.up*Mathf.Clamp(safe.Bottom-root.rect.height*.035f,0,root.rect.height*.02f);
+            UpgradeLabPresentation.StyleButton(button,true,button==skipButton?"건너뛰기":"확인");
+            button.transform.SetAsLastSibling();
+        }
+    }
+
+    private void BindResult(GachaResultCardView view,GachaDraw draw,GachaReward reward)
+    {
+        view.Bind(draw,reward);
+        if(MidnightLobbyTheme.Enabled)view.StyleResult(draw,reward,lobbyManager?.GetAlienDisplayName(draw.alienId),view==singleResultCard);
+    }
+
     private IEnumerator PlaySingleReveal(GachaPurchaseResponse response, GachaDraw draw)
     {
         yield return PlayMachineShakeAndFlash();
         GachaReward reward = FindReward(response, draw.alienId);
-        singleResultCard.Bind(draw, reward);
+        BindResult(singleResultCard,draw,reward);
         yield return PopCard(singleResultCard.RectTransform);
         revealState.RevealNext();
         FinishReveal();
@@ -334,7 +384,7 @@ public sealed class GachaShopController : MonoBehaviour
         for (int i = 0; i < count; i++)
         {
             GachaDraw draw = orderedDraws[i];
-            tenResultCards[i].Bind(draw, FindReward(response, draw.alienId));
+            BindResult(tenResultCards[i],draw,FindReward(response, draw.alienId));
             tenResultCards[i].RectTransform.localScale = Vector3.one * 0.5f;
             revealState.RevealNext();
             yield return PopCard(tenResultCards[i].RectTransform, 0.1f);
@@ -400,7 +450,7 @@ public sealed class GachaShopController : MonoBehaviour
         GachaDraw[] orderedDraws = GachaRevealState.OrderDraws(response.draws);
         if (orderedDraws.Length == 1)
         {
-            singleResultCard.Bind(orderedDraws[0], FindReward(response, orderedDraws[0].alienId));
+            BindResult(singleResultCard,orderedDraws[0],FindReward(response,orderedDraws[0].alienId));
             singleResultCard.RectTransform.localScale = Vector3.one;
             return;
         }
@@ -408,7 +458,7 @@ public sealed class GachaShopController : MonoBehaviour
         int count = Mathf.Min(orderedDraws.Length, tenResultCards.Length);
         for (int i = 0; i < count; i++)
         {
-            tenResultCards[i].Bind(orderedDraws[i], FindReward(response, orderedDraws[i].alienId));
+            BindResult(tenResultCards[i],orderedDraws[i],FindReward(response,orderedDraws[i].alienId));
             tenResultCards[i].RectTransform.localScale = Vector3.one;
         }
     }

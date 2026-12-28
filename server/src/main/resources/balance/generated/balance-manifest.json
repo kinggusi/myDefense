@@ -1,15 +1,15 @@
 {
   "schemaVersion" : 1,
-  "balanceVersion" : "1-5301f04ed4e8faf7",
-  "contentHash" : "5301f04ed4e8faf789e1b03fc4692c68f97d1ba3733af39cf657664c02a501d3",
+  "balanceVersion" : "1-9d2550120f193b02",
+  "contentHash" : "9d2550120f193b02d1dc3ee8cc599ea6f04fee36c9130c4fa9484e8d8058978b",
   "files" : [ {
     "name" : "alien-level-stat.json",
     "sha256" : "2afc3bb0d4e009c185e35cf76e56cf942e7925b288f77577eb20722b906a6f8f",
     "size" : 7394
   }, {
     "name" : "alien-spec.json",
-    "sha256" : "e47e7b867109c75ca83d6f14c793686a488717467c2a4096c635fab0163ece8b",
-    "size" : 14100
+    "sha256" : "0db884453b8887a6e26b077fa87a742b1263cdd5e7ed7e951c6e1f9f372d1387",
+    "size" : 14104
   }, {
     "name" : "alien-upgrade-cost.json",
     "sha256" : "744959e553ffe411dcb7ada363083a209ff3261fe30fa4e51766c4190ad4813a",
@@ -72,7 +72,7 @@
     "size" : 426
   }, {
     "name" : "planet-battle-balance.json",
-    "sha256" : "4da1a97bd718de08540903fb0e9d872c3c0a96c1ee006598b896816958a9f180",
+    "sha256" : "779d992629839e19b03ee56b137a2a8b3fb6751e120234011de9217a1ddfc9e5",
     "size" : 1595
   }, {
     "name" : "quest-balance.json",

@@ -10,6 +10,12 @@ public sealed class MidnightExperiencePlaceholder : MonoBehaviour
     private Text unknown;
     private string lastLevel;
     private float lastWidth=-1;
+    private bool home;
+    public void SetHome(bool value)
+    {
+        home=value;
+        Refresh();
+    }
     public void Bind(TMP_Text boundLevel)
     {
         level=boundLevel;
@@ -45,9 +51,9 @@ public sealed class MidnightExperiencePlaceholder : MonoBehaviour
         float start=level.rectTransform.anchorMin.x*lastWidth+level.rectTransform.offsetMin.x+textWidth+12;
         float end=lastWidth*.98f;
         bool fits=end-start>=28;
-        track.gameObject.SetActive(fits);unknown.gameObject.SetActive(fits);
+        track.gameObject.SetActive(fits);unknown.gameObject.SetActive(fits&&!home);
         if(!fits)return;
-        track.anchorMin=new Vector2(0,.32f);track.anchorMax=new Vector2(0,.40f);
+        track.anchorMin=new Vector2(0,home?.21f:.32f);track.anchorMax=new Vector2(0,home?.37f:.40f);
         track.offsetMin=new Vector2(start,0);track.offsetMax=new Vector2(end,0);
         var label=unknown.rectTransform;label.anchorMin=new Vector2(0,.04f);label.anchorMax=new Vector2(0,.30f);
         label.offsetMin=new Vector2(start,0);label.offsetMax=new Vector2(end,0);

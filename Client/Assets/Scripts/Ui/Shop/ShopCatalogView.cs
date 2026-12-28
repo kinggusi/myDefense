@@ -117,7 +117,10 @@ public sealed partial class ShopCatalogView : MonoBehaviour
     }
     public void Confirm(ShopOffer offer,Action accepted)
     {
-        ShowDialog("구매 확인",ShopPresentation.Title(offer,AlienName?.Invoke(offer.alienId))+$"\n\n{offer.price:N0} {ShopPresentation.Currency(offer.currencyType)}를 사용합니다.",
+        var currency=ShopPresentation.Currency(offer.currencyType);
+        string regular=midnightLayout&&offer.rewardType=="GACHA"&&offer.regularPrice>offer.price
+            ?$"정상가 {offer.regularPrice:N0} {currency}\n":"";
+        ShowDialog("구매 확인",ShopPresentation.Title(offer,AlienName?.Invoke(offer.alienId))+$"\n\n{regular}{offer.price:N0} {currency}를 사용합니다.",
             new[]{"취소","구매"},new Action[]{CloseModal,()=>{CloseModal();accepted();}});
     }
     public void Message(string title,string message,Action retry=null)

@@ -35,6 +35,7 @@ class BattleBalanceExcelContractTest {
             assertThat(planet.mapId()).isEqualTo("SUN");
             assertThat(planet.hpMultiplier()).isEqualByComparingTo("11.0");
             assertThat(planet.speedMultiplier()).isEqualByComparingTo("1.25");
+            assertThat(planet.bossHpMultiplier()).isEqualByComparingTo("2.70");
         });
         assertThat(data.fieldLimits()).singleElement().satisfies(limit -> {
             assertThat(limit.playerCount()).isEqualTo(2);

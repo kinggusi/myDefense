@@ -28,7 +28,7 @@ final class BattleBalanceTestWorkbook {
                         {"EARTH", 6, 4.3, 1.15, 3.0, true},
                         {"VENUS", 7, 5.8, 1.18, 3.0, true},
                         {"MERCURY", 8, 7.8, 1.21, 3.0, true},
-                        {"SUN", 9, 11.0, 1.25, 3.0, true}
+                        {"SUN", 9, 11.0, 1.25, 2.7, true}
                 });
         addRows(workbook, "FieldLimitBalance",
                 new String[]{"modeId", "playerCount", "maxAliveMonsterCountPerField", "warningThreshold", "dangerThreshold"},

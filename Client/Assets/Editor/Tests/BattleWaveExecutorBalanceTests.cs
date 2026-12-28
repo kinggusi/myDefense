@@ -22,7 +22,7 @@ namespace MyDefense.Battle.Tests
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private const string MonsterPrefabPath = "Assets/Prefabs/Monsters/Monster.prefab";
-        private const string ExpectedBundleHash = "17d1a0b906c217e722cc691210e4b6edbd1df0ebdfc8c3e02632397ab45fba86";
+        private const string ExpectedBundleHash = "0425c5a94d63a2d385a56ade25671a5015754f20605f62d2a8afec088c6f8d22";
 
         private GameObject _executorObject;
         private GameObject _spawnPointObject;

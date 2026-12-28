@@ -4,11 +4,19 @@
 
 `local` 프로필은 H2 파일 DB와 `ddl-auto=update`를 사용한다. 서버 종료 후에도 계정, 재화, 보유 유닛/강화, 교배, 퀘스트/정산 장부, 인증 Refresh Session 등 **DB에 저장되는 상태**가 남는다. Fusion 전투 상태나 현재 메모리 기반 Battle roster까지 자동으로 영속화하는 변경은 아니다.
 
-- 기본 경로: 서버 실행 디렉터리의 `.local/data/mydefense.mv.db`
-- 명시 경로: `MYDEFENSE_LOCAL_DB_PATH`에 확장자를 제외한 절대 경로 지정
-- `Server/`를 작업 디렉터리로 고정하거나 명시 경로를 지정한다. 서로 다른 경로로 실행하면 별개 DB가 생성될 수 있다.
+- IntelliJ의 **DefenseApi Local**과 `scripts/Start-LocalServer.ps1`은 모두 저장소 루트의 `.local/data/mydefense.mv.db`를 사용한다.
+- 직접 실행할 때는 `local` 프로필과 `MYDEFENSE_LOCAL_DB_PATH`에 확장자를 제외한 절대 경로를 지정한다. 경로를 생략하면 서버 실행 디렉터리 기준으로 별도 DB가 생길 수 있다.
+- 기존 `server/.local/data/mydefense.mv.db`는 별개 파일이다. 두 DB는 자동으로 병합되지 않는다. 계정이 다르게 보이면 게스트 저장소를 지우지 말고 먼저 실행 설정과 DB 경로를 확인한다.
 - 기존 메모리 DB는 URL 변경만으로 자동 이전되지 않는다. 실행 중인 메모리 DB를 보존해야 한다면 종료 전에 별도 export/검증 계획이 필요하다.
 - 개발용 초기화는 기존 계정의 재화나 진행을 리셋하지 않는다. 신규 일반 계정 지급 규칙은 변경하지 않는다.
+
+## IntelliJ에서 실행
+
+저장소 루트를 프로젝트로 열고 상단 실행 목록에서 **DefenseApi Local**을 선택한다. 이름이 비슷한 `DefenseApi`는 별도 프로필 지정이 없으면 메모리 DB를 사용해 종료 시 데이터가 사라진다.
+
+공유 설정은 작업 디렉터리 `$PROJECT_DIR$/server`를 유지하면서 `MYDEFENSE_LOCAL_DB_PATH`를 `$PROJECT_DIR$/.local/data/mydefense`로 지정한다. 별도의 `SPRING_DATASOURCE_URL` 등 Spring 덮어쓰기 설정은 제거한다. 두 실행 방식은 같은 H2 파일을 사용하므로 **포트가 달라도 동시에 실행하지 않는다**.
+
+IntelliJ는 고정 JWT 키를 별도로 주입하지 않으면 임시 키를 사용한다. 서버 재시작 후 기존 Access Token 유지나 개발용 비밀번호 로그인이 필요하면 아래 PowerShell 실행기를 사용한다. IDE 설정에 인증키나 비밀번호를 넣지 않는다.
 
 ## 개발용 아이디·비밀번호 로그인
 
@@ -21,8 +29,6 @@ Windows에서는 저장소 루트에서 `./scripts/Start-LocalServer.ps1`로 실
 실행기는 빌드 JAR를 `.local/runtime/<시각-hash-고유값>/server.jar`로 복사하고 SHA256 일치를 확인한 **고유 복사본**만 실행한다. 원본은 복사·hash 검증 동안 쓰기 금지로 열어 동시 재빌드와 섞이지 않게 한다. 따라서 서버 실행 중 `bootJar`로 원본이 바뀌어도 실행 중인 클래스 파일은 바뀌지 않는다. 원본이 다른 빌드에서 쓰기 중이면 시작이 실패하므로 빌드 완료 후 재시도한다. 런타임 복사본은 덮어쓰거나 자동 삭제하지 않는다. 정리할 때는 해당 복사본을 사용하는 프로세스가 종료됐는지 먼저 확인한다.
 
 최대 45초 동안 새 Java 프로세스의 포트 소유와 `ApplicationReadyEvent` 신호를 모두 확인한다. 이 신호는 Balance 검증과 DB 초기화 runner가 끝난 뒤 발생한다. 조기 종료·시간초과 시 로그 경로를 안내하고, PID·시작 시각·실행 JAR가 이번 자식과 일치할 때만 그 자식을 종료한다. 기존 포트 점유 프로세스는 자동 종료하지 않는다. 성공 기록 `.local/server-<port>.json`에는 PID, 시작 시각, JAR 경로와 hash가 들어가며 인증키·비밀번호는 넣지 않는다.
-
-**IntelliJ의 `DefenseApi Local` 직접 실행은 위 실행기와 다르다.** 현재 작업 디렉터리가 `server`라 기본 DB가 `server/.local/data/mydefense`에 생기며, JWT 키를 별도로 주입하지 않으면 임시 키를 사용한다. 기존 계정·재화와 같은 DB 및 고정 JWT를 유지하는 일반 로컬 검증에는 위 PowerShell 실행기를 사용한다. 두 방식을 같은 8080 포트에 동시에 실행하지 않는다. IDE 설정에 인증키나 비밀번호를 하드코딩하지 않는다.
 
 운영 계정 정책은 게스트 시작 + Google/Apple 연동을 유지한다. 이번 경로는 PC 로컬 검증용이며 관리자 기능이나 무제한 재화를 부여하지 않는다.
 

@@ -8,6 +8,12 @@ public sealed class MidnightNavGraphic : MaskableGraphic
 {
     public int TabIndex {get;private set;}
     public bool Selected {get;private set;}
+    public bool HomeFinish {get;private set;}
+    public void StyleHome(bool home)
+    {
+        HomeFinish=home;
+        SetVerticesDirty();
+    }
     private static readonly Color Cutout=new Color(.035f,.055f,.095f,1);
     public void Configure(int index){TabIndex=index;raycastTarget=false;SetVerticesDirty();}
     public void SetSelected(bool selected)
@@ -16,8 +22,32 @@ public sealed class MidnightNavGraphic : MaskableGraphic
     {
         vh.Clear();
         switch(TabIndex){case 0:Crate(vh);break;case 1:Alien(vh);break;case 2:Sword(vh,false);Sword(vh,true);break;case 3:Shield(vh);break;case 4:Nodes(vh);break;case 5:Clipboard(vh);break;case 6:Calendar(vh);break;case 7:GraduationCap(vh);break;case 8:PlaySquare(vh);break;case 9:Refresh(vh);break;}
-        if(!Selected)return;
+        if(!Selected&&!HomeFinish)return;
         var stream=new List<UIVertex>();vh.GetUIVertexStream(stream);vh.Clear();
+        if(HomeFinish)
+        {
+            // The UI canvas can render without MSAA. Feather the small diagonal glyphs
+            // by half a physical pixel, keeping the original opaque shape on top.
+            float offset=.48f/Mathf.Max(.01f,canvas!=null?canvas.scaleFactor:1);
+            var fringe=new List<UIVertex>(stream.Count);
+            foreach(int x in new[]{-1,1})
+            foreach(int y in new[]{-1,1})
+            {
+                fringe.Clear();
+                foreach(var original in stream)
+                {
+                    var v=original;
+                    v.position+=new Vector3(x*offset,y*offset);
+                    Color c=v.color;
+                    c.a*=.18f;
+                    v.color=c;
+                    fringe.Add(v);
+                }
+                vh.AddUIVertexTriangleStream(fringe);
+            }
+            vh.AddUIVertexTriangleStream(stream);
+            return;
+        }
         var glow=new List<UIVertex>(stream.Count);Vector2 center=rectTransform.rect.center;
         foreach(var original in stream){var v=original;v.position=center+((Vector2)v.position-center)*1.11f;v.color=new Color(color.r,color.g,color.b,.075f*color.a);glow.Add(v);}
         vh.AddUIVertexTriangleStream(glow);vh.AddUIVertexTriangleStream(stream);

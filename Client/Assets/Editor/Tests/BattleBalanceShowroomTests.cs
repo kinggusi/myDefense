@@ -10,6 +10,44 @@ namespace MyDefenseGame.Editor.Tests
 {
     public sealed class BattleBalanceShowroomTests
     {
+        [Test] public void GrowthProfilesAreIndependentAndAccountSnapshotsRemainReadOnly()
+        {
+            var settings = new BattleBalanceShowroomSettings { useGrowthProfiles = true };
+            long[] ids = { 31, 29, 30 };
+            settings.Growth(1).SetPreset(10, ids, 2);
+            settings.Growth(2).SetPreset(40, ids, 0);
+            settings.Growth(2).SetOwned(31, true);
+            var frozen = settings.Copy();
+            settings.Growth(1).SetOwned(29, false);
+            settings.Growth(2).level = 5;
+            Assert.That(frozen.Growth(1).unlockedMythicIds, Is.EqualTo(new long[] { 29, 30 }));
+            Assert.That(frozen.Growth(2).unlockedMythicIds, Is.EqualTo(new long[] { 31 }));
+            Assert.That(frozen.Growth(2).level, Is.EqualTo(40));
+            Assert.True(frozen.Growth(1).Valid(40, ids));
+            Assert.False(frozen.Growth(2).Valid(39, ids));
+            Assert.Throws<ArgumentOutOfRangeException>(() => settings.Growth(0));
+            var profile = settings.Growth(1);
+            profile.level = 1;
+            profile.accountDigest = Hash128.Compute("fixture").ToString();
+            profile.SetOwned(29, true);
+            Assert.True(profile.IsAccount && profile.Valid(40, ids));
+            Assert.False(profile.Owns(29));
+            profile.unlockedMythicIds = new long[] { 29, 29 };
+            Assert.False(profile.Valid(40, ids));
+            profile.unlockedMythicIds = new long[] { 1 };
+            Assert.False(profile.Valid(40, ids));
+        }
+
+        [Test] public void PreGrowthBoardChecksumIsValidatedBeforeApplyingNewDefaults()
+        {
+            const string original = "{\"schema\":1,\"checksum\":\"\",\"settings\":{\"accountLevel\":5},\"slots\":[]}";
+            string json = original.Replace("\"\"", "\"" + Hash128.Compute(original) + "\"");
+            var settings = ShowroomBoardPreset.Decode(json).settings;
+            Assert.False(settings.useGrowthProfiles);
+            Assert.That(settings.accountLevel, Is.EqualTo(5));
+            Assert.Throws<FormatException>(() => ShowroomBoardPreset.Decode(json.Replace(":5", ":6")));
+        }
+
         [Test]
         public void RealRulesUseStandardGoldWithoutOverwritingFreeExperiment()
         {

@@ -68,17 +68,67 @@ public static class MidnightHeaderPresentation
         }
         FitWallet(lobby);
     }
-    public static void FitWallet(LobbyManager lobby)
+    public static void SetHome(LobbyManager lobby,RectTransform bar,bool home)
     {
-        FitCurrency(lobby.text_Heart,"Heart");
-        FitCurrency(lobby.text_Gold,"Coin");
-        FitCurrency(lobby.text_Diamond,"Gem");
+        if(bar.Find("LobbyProfileStatus") is RectTransform profile)
+        {
+            if(home) LobbyFinalPresentation.Place(profile,.012f,.21f,.35f,.99f);
+            else LobbyFinalPresentation.Place(profile,.025f,.04f,.35f,.96f);
+            if(profile.Find("MidnightAvatar") is RectTransform avatar)
+                avatar.sizeDelta=Vector2.one*(home?108:96);
+            if(lobby.text_UserName!=null)
+            {
+                lobby.text_UserName.fontSizeMax=home?37:28;
+                LobbyFinalPresentation.Place(lobby.text_UserName.rectTransform,home?.33f:.255f,.48f,.98f,.94f);
+            }
+            if(lobby.text_UserLevel!=null)
+            {
+                lobby.text_UserLevel.fontSizeMax=home?30:23;
+                LobbyFinalPresentation.Place(lobby.text_UserLevel.rectTransform,home?.44f:.335f,.08f,.98f,.48f);
+            }
+            if(profile.Find("MidnightLevelPrefix") is RectTransform prefix)
+            {
+                LobbyFinalPresentation.Place(prefix,home?.33f:.255f,.08f,home?.44f:.335f,.48f);
+                var prefixText=prefix.GetComponent<Text>();
+                prefixText.resizeTextMaxSize=prefixText.fontSize=home?29:23;
+            }
+            var experience=profile.GetComponent<MidnightExperiencePlaceholder>();
+            if(experience!=null)experience.SetHome(home);
+        }
+        TMP_Text[] values={lobby.text_Heart,lobby.text_Gold,lobby.text_Diamond};
+        for(int i=0;i<values.Length;i++)
+        {
+            var value=values[i];
+            if(value==null || !(value.transform.parent is RectTransform panel))continue;
+            float left=.365f+i*.208f;
+            if(home) LobbyFinalPresentation.Place(panel,i==0?.356f:i==1?.55f:.787f,.32f,i==0?.54f:i==1?.77f:.985f,.92f);
+            else LobbyFinalPresentation.Place(panel,left,.20f,left+.202f,.80f);
+            value.fontSizeMax=home?35:30;
+            value.fontSizeMin=home?10:13;
+            value.alignment=home?TextAlignmentOptions.Midline:TextAlignmentOptions.MidlineRight;
+            var plus=panel.Find("Plus Button");
+            if(plus==null)continue;
+            var frame=plus.Find("LobbyNeonFrame")?.GetComponent<LobbyNeonGraphic>();
+            if(frame!=null)frame.SetHomeSurface(home?LobbyNeonGraphic.HomeFinish.Wallet:LobbyNeonGraphic.HomeFinish.None);
+            var label=plus.Find("NeonPlusLabel")?.GetComponent<Text>()??plus.GetComponentInChildren<Text>(true);
+            if(label!=null)label.resizeTextMaxSize=label.fontSize=home?33:22;
+        }
+        FitWallet(lobby,home);
     }
-    private static void FitCurrency(TMP_Text value,string iconName)
+    public static void FitWallet(LobbyManager lobby,bool home=false)
+    {
+        FitCurrency(lobby.text_Heart,"Heart",home);
+        FitCurrency(lobby.text_Gold,"Coin",home);
+        FitCurrency(lobby.text_Diamond,"Gem",home);
+    }
+    private static void FitCurrency(TMP_Text value,string iconName,bool home)
     {
         if(value==null || !(value.transform.parent is RectTransform panel))return;
         float width=panel.rect.width;
-        float iconWidth=Mathf.Clamp(width*.205f,32,47);
+        float hitWidth=home?Mathf.Clamp(width*.32f,PlusSize,56):Mathf.Clamp(width*.31f,PlusSize,PlusHitWidth);
+        float iconWidth=home?Mathf.Clamp(width*.26f,34,51):Mathf.Clamp(width*.205f,32,47);
+        // Reserve enough room for a grouped nine-digit amount on very narrow screens.
+        if(home)iconWidth=Mathf.Min(iconWidth,Mathf.Max(29,width-hitWidth-5-76));
         var icon=panel.Find(iconName) as RectTransform;
         if(icon!=null)
         {
@@ -87,10 +137,13 @@ public static class MidnightHeaderPresentation
             icon.anchoredPosition=new Vector2(-iconWidth*.12f,0);
         }
         var plus=panel.Find("Plus Button") as RectTransform;
-        float hitWidth=Mathf.Clamp(width*.31f,PlusSize,PlusHitWidth);
         if(plus!=null)plus.sizeDelta=new Vector2(hitWidth,PlusHitHeight);
-        value.rectTransform.offsetMin=new Vector2(iconWidth,0);
-        value.rectTransform.offsetMax=new Vector2(-hitWidth-5,0);
+        // Compute both values directly; successive offset assignments accumulate
+        // sub-pixel roundoff when switching between the two profiles repeatedly.
+        var rect=value.rectTransform;
+        float reserved=iconWidth+hitWidth+5;
+        rect.sizeDelta=new Vector2(-reserved,0);
+        rect.anchoredPosition=new Vector2(iconWidth-reserved*rect.pivot.x,0);
     }
     private static void TextStyle(TMP_Text text,float max,float min,TextAlignmentOptions alignment)
     {

@@ -13,7 +13,11 @@ public static class MidnightIconAtlas
     public static Sprite Get(Icon icon)
     {
         int index=(int)icon;if(sprites[index]!=null)return sprites[index];
-        if(texture==null)texture=Resources.Load<Texture2D>(Resource);
+        if(texture==null)
+        {
+            texture=Resources.Load<Texture2D>(Resource);
+            if(texture!=null&&texture.mipmapCount>1)texture.mipMapBias=-.65f;
+        }
         if(texture==null)return null;
         sprites[index]=Sprite.Create(texture,TileRect(icon,texture.width,texture.height),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
         sprites[index].name="Midnight"+icon;sprites[index].hideFlags=HideFlags.HideAndDontSave;return sprites[index];

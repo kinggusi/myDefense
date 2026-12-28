@@ -134,7 +134,7 @@
 ### 운영 전 반드시 해야 할 것
 
 1. Google/Apple 개발자 설정 및 audience/Bundle ID 확정, 네이티브 SDK와 공식 공개키 기반 토큰 검증기 연결. 토큰 payload decode만으로 인증하지 않는다.
-2. iOS Keychain/Android Keystore 저장소 구현 및 실제 기기 복구/업데이트/백그라운드 검증. 현재 모바일은 평문 저장 우회 없이 차단한다.
+2. [iOS Keychain 및 Android Keystore](test-reports/AUTH-MOBILE-STORAGE-2026-10-15.md)의 실제 기기 복구·업데이트·백그라운드 검증. iOS는 Xcode 빌드부터 확인해야 한다. 저장소 오류 시 평문으로 우회하지 않는다.
 3. 기본 H2/create-drop에서 운영 영속 DB와 migration으로 전환하고 auth session/guest/external identity 유일성·트랜잭션·백업·복구를 검증한다. 개발 DB 재시작은 계정 보존을 보장하지 않는다.
 4. HTTPS/API 배포 설정, Secret 관리, 신규·이전 키를 병행하는 서명 키 회전, 로그인/갱신 rate limit, 만료 session 정리·보안 감사를 추가한다.
 5. 서버 권위 영속 matchmaking roster, 참가자/Slot/mapId/Photon session 고정, 입장 Ticket/Photon identity 검증과 Heart 멱등 예약·반환을 연결한다. 클라이언트 JWT는 이 구현의 대체물이 아니다.

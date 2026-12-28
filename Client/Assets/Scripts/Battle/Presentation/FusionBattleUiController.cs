@@ -204,7 +204,7 @@ namespace MyDefense.Battle.Presentation
             var panel = new Rect((Screen.width - width) * .5f, (Screen.height - height) * .5f, width, height);
             GUI.Box(panel, GUIContent.none);
             GUI.Label(new Rect(panel.x, panel.y + 6, width, 36), $"미스틱 증강   {state.ChoiceSeconds}초", _augmentTitle);
-            GUI.Label(new Rect(panel.x + 12, panel.y + 44, width - 24, 28), state.ChoiceHint, _augmentHint);
+            GUI.Label(new Rect(panel.x + 12, panel.y + 44, width - 24, 28), state.ActiveChoiceHint, _augmentHint);
             float row = (height - 80) / 4;
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && state.CanChoose;

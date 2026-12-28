@@ -29,16 +29,16 @@ public static class UpgradeLabPresentation
         var hero=MidnightLobbyTheme.Art(root,"UpgradeLabHero",BackgroundResource,0,.575f,1,.945f);
         hero.transform.SetSiblingIndex(1);
         Surface(root,"UpgradeLabHeader",UpgradeLabGraphic.Surface.Header,0,.945f,1,1);
-        Label(root,"UpgradeLabTitle","유닛 강화",58,.14f,.948f,.82f,.995f,TextAnchor.MiddleLeft,true);
+        Label(root,"UpgradeLabTitle","유닛 강화",82,.15f,.948f,.82f,.995f,TextAnchor.MiddleLeft,true);
         Place(view.backButton,.02f,.951f,.12f,.992f);StyleButton(view.backButton,false,"‹");
         // One exit control retains the original close guard. No second independent close route.
-        Label(root,"UpgradeLabHeroEyebrow","ALIEN  /  UPGRADE",20,.58f,.875f,.95f,.901f,TextAnchor.MiddleLeft).color=MidnightLobbyTheme.Muted;
-        Place(view.alienNameText,.57f,.795f,.96f,.875f);StyleText(view.alienNameText,56,TextAnchor.MiddleLeft,true);
+        Place(view.alienNameText,.569f,.815f,.975f,.873f);StyleText(view.alienNameText,72,TextAnchor.MiddleCenter,true);
+        view.alienNameText.horizontalOverflow=HorizontalWrapMode.Wrap;
         Surface(root,"UpgradeLabGradePlate",UpgradeLabGraphic.Surface.Chip,.58f,.752f,.84f,.794f);
         Place(view.gradeText,.595f,.754f,.83f,.791f);StyleText(view.gradeText,26,TextAnchor.MiddleCenter);
         Surface(root,"UpgradeLabLevelPlate",UpgradeLabGraphic.Surface.Chip,.55f,.674f,.97f,.738f);
-        Place(view.levelText,.57f,.681f,.95f,.729f);StyleText(view.levelText,37,TextAnchor.MiddleCenter,true);
-        Place(view.alienImage,.07f,.65f,.54f,.93f);
+        Place(view.levelText,.57f,.681f,.95f,.729f);StyleText(view.levelText,52,TextAnchor.MiddleCenter,true);
+        Place(view.alienImage,.02f,.636f,.56f,.926f);
         if(view.alienImage!=null){view.alienImage.preserveAspect=true;view.alienImage.raycastTarget=false;}
         var fallback=Label(root,"UpgradeLabPortraitFallback","?",120,.17f,.70f,.45f,.87f,TextAnchor.MiddleCenter,true);
         fallback.color=Cyan;fallback.gameObject.SetActive(false);
@@ -52,10 +52,10 @@ public static class UpgradeLabPresentation
         for(int i=0;i<4;i++)
         {
             float y=.64f-i*.185f;
-            Label(stats,"StatName"+i,StatLabels[i],29,.08f,y,.49f,y+.15f,TextAnchor.MiddleLeft);
-            statFields[i]?.transform.SetParent(stats,false);Place(statFields[i],.50f,y,.68f,y+.15f);StyleText(statFields[i],29,TextAnchor.MiddleRight);
+            Label(stats,"StatName"+i,StatLabels[i],36,.08f,y,.49f,y+.15f,TextAnchor.MiddleLeft);
+            statFields[i]?.transform.SetParent(stats,false);Place(statFields[i],.50f,y,.68f,y+.15f);StyleText(statFields[i],36,TextAnchor.MiddleRight);
             Label(stats,"StatArrow"+i,"→",28,.69f,y,.77f,y+.15f,TextAnchor.MiddleCenter).color=Cyan;
-            Label(stats,"StatNext"+i,"—",29,.78f,y,.95f,y+.15f,TextAnchor.MiddleRight).color=Cyan;
+            Label(stats,"StatNext"+i,"—",36,.78f,y,.95f,y+.15f,TextAnchor.MiddleRight).color=Cyan;
             if(i<3)Line(stats,"StatDivider"+i,.065f,y-.018f,.95f,y-.014f);
         }
 
@@ -71,12 +71,14 @@ public static class UpgradeLabPresentation
             Label(tile,"MaterialName",MaterialLabels[i],25,.03f,.20f,.97f,.36f,TextAnchor.MiddleCenter);
             costs[i]?.transform.SetParent(tile,false);Place(costs[i],.03f,.045f,.97f,.205f);StyleText(costs[i],25,TextAnchor.MiddleCenter);
         }
-        var holdings=Child(root,"UpgradeLabHoldings",.04f,.365f,.96f,.400f);
-        HoldingIcon(holdings,"UnitPiecesIcon",MidnightShopIconAtlas.Icon.Shards,0,.05f);
-        Label(holdings,"UnitPiecesOwned","",24,.065f,0,.48f,1,TextAnchor.MiddleLeft);
-        HoldingIcon(holdings,"DnaIcon",MidnightShopIconAtlas.Icon.Dna,.50f,.55f);
+        var holdings=Child(root,"UpgradeLabHoldings",.04f,.365f,.96f,.406f);
+        Surface(holdings,"PiecesPlate",UpgradeLabGraphic.Surface.Panel,0,0,.49f,1);
+        Surface(holdings,"DnaPlate",UpgradeLabGraphic.Surface.Panel,.51f,0,1,1);
+        HoldingIcon(holdings,"UnitPiecesIcon",MidnightShopIconAtlas.Icon.Shards,.01f,.09f);
+        Label(holdings,"UnitPiecesOwned","",29,.10f,0,.48f,1,TextAnchor.MiddleLeft);
+        HoldingIcon(holdings,"DnaIcon",MidnightShopIconAtlas.Icon.Dna,.52f,.60f);
         view.universalPieceText?.transform.SetParent(holdings,false);
-        Place(view.universalPieceText,.565f,0,1,1);StyleText(view.universalPieceText,24,TextAnchor.MiddleLeft);
+        Place(view.universalPieceText,.61f,0,.99f,1);StyleText(view.universalPieceText,29,TextAnchor.MiddleLeft);
         var pieceCard=materials.Find("MaterialCard0");
         Label(pieceCard,"SubstitutionText","",22,.04f,.025f,.96f,.38f,TextAnchor.MiddleCenter).gameObject.SetActive(false);
         Label(materials,"MaterialEmptyState","",29,.06f,.25f,.94f,.70f,TextAnchor.MiddleCenter).gameObject.SetActive(false);
@@ -116,7 +118,7 @@ public static class UpgradeLabPresentation
         RenderMaterials(view,model);
         if(view.alienImage!=null)
         {
-            var sprite=Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath)?.Find(model.AlienId,model.Grade);
+            var sprite=LobbyUnitPortraitCatalog.ForDisplay(model.AlienId,model.Grade,Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath));
             view.alienImage.sprite=sprite!=null?sprite:view.placeholderSprite;
             if(sprite!=null)view.alienImage.color=Color.white;
             bool actual=view.alienImage.sprite!=null&&view.alienImage.sprite!=view.placeholderSprite;
@@ -138,6 +140,24 @@ public static class UpgradeLabPresentation
         Place(first.Find("ShopAtlasIcon"),.25f,.38f,.75f,.95f);
         var title=first.Find("MaterialName").GetComponent<Text>();Place(title,.05f,.22f,.95f,.40f);title.alignment=TextAnchor.MiddleCenter;
         Place(view.piecesText,.05f,.055f,.95f,.225f);
+        if(!needsGrowthCell)
+        {
+            Place(first,.035f,.105f,.49f,.82f);Place(gold,.51f,.105f,.965f,.82f);
+            foreach(var tile in new[]{first,gold})
+            {
+                Place(tile.Find("ShopAtlasIcon"),.015f,.12f,.43f,.88f);
+                var material=tile.Find("MaterialName").GetComponent<Text>();
+                Place(material,.43f,.5f,.975f,.87f);StyleText(material,36,TextAnchor.MiddleCenter);
+                var cost=tile==first?view.piecesText:view.goldText;
+                Place(cost,.39f,.15f,.985f,.5f);StyleText(cost,40,TextAnchor.MiddleCenter);
+            }
+        }
+        else
+        {
+            Place(gold.Find("ShopAtlasIcon"),.12f,.35f,.88f,.95f);
+            Place(gold.Find("MaterialName"),.03f,.20f,.97f,.36f);
+            Place(view.goldText,.03f,.045f,.97f,.205f);
+        }
     }
 
     private static void RenderMaterials(AlienDetailController view,AlienUpgradeViewModel model)
@@ -195,6 +215,7 @@ public static class UpgradeLabPresentation
         var text=button.GetComponentInChildren<Text>(true);
         if(text==null)text=Label(button.transform,"Label",label,primary?62:60,.08f,.04f,.92f,.96f,TextAnchor.MiddleCenter,true);
         else{Place(text,.08f,.04f,.92f,.96f);StyleText(text,primary?62:60,TextAnchor.MiddleCenter,true);text.text=label;}
+        if(primary)StyleText(text,105,TextAnchor.MiddleCenter,true);
         text.color=primary?new Color(.015f,.065f,.10f):MidnightLobbyTheme.Ink;text.transform.SetAsLastSibling();
         LobbyFinalPresentation.Get<UpgradeLabButtonFeedback>(button.gameObject).Bind(button,surface);
         return surface;

@@ -180,13 +180,21 @@ namespace MyDefenseGame.Editor
             readonly int p;
             readonly int[] slots;
             readonly CanonicalBalanceBundle data;
-            int merges, injectors, firstMythic;
-            public Pilot(BattleBalanceShowroom v, int player, CanonicalBalanceBundle bundle)
+            readonly ShowroomBatchOptions options;
+            int firstMythic;
+            public int Merges { get; private set; }
+            public int Injectors { get; private set; }
+            public int Mutations { get; private set; }
+            public int Mythics { get; private set; }
+            public int FreeRerolls { get; private set; }
+            public int UpgradeGold { get; private set; }
+            public Pilot(BattleBalanceShowroom v, int player, CanonicalBalanceBundle bundle, ShowroomBatchOptions batch = null)
             {
                 a = v.Authority;
                 p = player;
                 slots = Slots(v,p);
                 data = bundle;
+                options = batch;
             }
 
             int Grade(int slot) => a.GetBoardGrade(p,slot);
@@ -200,47 +208,73 @@ namespace MyDefenseGame.Editor
                 if (Eliminated) return false;
                 if (a.IsMythicChoiceActive(p))
                 {
-                    int choice = Enumerable.Range(0,3).OrderBy(i => a.GetMythicChoiceCandidate(p,i)).First();
+                    if (options?.autoFreeReroll == true && a.CanProgressFreeReroll(p))
+                    {
+                        Check(a.TryProgressFreeReroll(p), "무료 신화 리롤 또는 잔액 검증 실패");
+                        FreeRerolls++;
+                        return true;
+                    }
+                    int choice = Enumerable.Range(0,3).OrderBy(i => a.IsMythicCandidateLocked(p,i))
+                        .ThenBy(i => a.GetMythicChoiceCandidate(p,i)).First();
                     Check(a.TryProgressChoice(p,choice), "신화 선택 실패");
+                    Mythics++;
                     if (firstMythic == 0) firstMythic = wave;
                     return true;
                 }
 
-                int injector = Array.FindIndex(slots, i => a.IsBoardInjector(p,i));
-                if (injector >= 0 && slots.Any(i => Alien(i) > 0))
+                int injector = options?.autoInject == false ? -1 : Array.FindIndex(slots, i => a.IsBoardInjector(p,i));
+                if (injector >= 0)
                 {
-                    int to = slots.Where(i => Alien(i) > 0).OrderBy(i => !string.IsNullOrEmpty(a.GetBoardMutationType(p,i)))
-                        .ThenByDescending(Grade).First();
-                    Check(a.TryProgressInjector(p,slots[injector],to), "인젝터 사용 실패");
-                    injectors++;
-                    return true;
+                    int to = slots.Where(i => Alien(i) > 0 && !a.IsBoardMutationSealed(p,i))
+                        .OrderBy(i => !string.IsNullOrEmpty(a.GetBoardMutationType(p,i)))
+                        .ThenByDescending(Grade).DefaultIfEmpty(-1).First();
+                    if (to >= 0)
+                    {
+                        Check(a.TryProgressInjector(p,slots[injector],to), "인젝터 사용 실패");
+                        Injectors++;
+                        return true;
+                    }
                 }
 
                 // Prefer the tile nearer the shared lane. Do not discard units to make space.
+                bool hasSpace = slots.Any(i => !a.IsBoardOccupied(p,i));
                 for (int i = 0; i < slots.Length; i++)
                 {
                     int to = slots[i];
                     long id = Alien(to);
                     if (id <= 0 || Grade(to) >= 4) continue;
+                    if (options?.DeferEarlyMerge(wave,Grade(to),hasSpace) == true) continue;
                     for (int j = i+1; j < slots.Length; j++)
                     {
                         int from = slots[j];
                         if (Alien(from) != id || Grade(from) != Grade(to)) continue;
                         Check(a.TryProgressMerge(p,from,to), "합성 실패");
-                        merges++;
+                        Merges++;
                         return true;
                     }
                 }
 
                 int mythics = slots.Count(i => Grade(i) == 4 && Alien(i) > 0);
+                if (options?.autoMutate == true && mythics > 0)
+                {
+                    foreach (int i in slots)
+                    {
+                        if (Grade(i) != 4 || !a.TryGetMutationAction(p,i,out bool initial,out int mutationCost) || !initial) continue;
+                        if (GoldLeft < mutationCost) return false;
+                        Check(a.TryProgressMutation(p,i), "신화 변이 실패");
+                        Mutations++;
+                        return true;
+                    }
+                }
                 if (Resonance < ResonanceGoal(mythics,target,defer))
                 {
                     Check(data.Resonance.TryGet(CanonicalResonanceTrack.MYTHIC,Resonance+1,out var upgrade), "공명 비용 누락");
                     if (GoldLeft < upgrade.RequiredGold) return false;
                     Check(a.TryProgressResonance(p,CanonicalResonanceTrack.MYTHIC), "공명 실패");
+                    UpgradeGold += upgrade.RequiredGold;
                     return true;
                 }
-                if (!allowKidnap || slots.All(i => a.IsBoardOccupied(p,i))) return false;
+                if (!allowKidnap || !hasSpace) return false;
                 Check(data.Summon.TryGetCost(a.GetKidnapCount(p),out int cost), "납치 비용 누락");
                 if (GoldLeft < cost) return false;
                 Check(a.TryProgressKidnap(p), "P" + p + " 납치 실패");
@@ -255,7 +289,7 @@ namespace MyDefenseGame.Editor
                 foreach (int i in slots) if (Alien(i) > 0) grades[Grade(i)]++;
                 var mythics = slots.Where(i => Grade(i) == 4).Select(Alien);
                 return $"P{p} earned={earned} spent={spent} left={GoldLeft} kidnap={a.GetKidnapCount(p)} " +
-                    $"merge={merges} injector={injectors} res={Resonance} first={firstMythic} " +
+                    $"merge={Merges} injector={Injectors} res={Resonance} first={firstMythic} " +
                     $"grades={string.Join("/",grades)} ids={string.Join(",",mythics)} out={Eliminated}";
             }
         }
