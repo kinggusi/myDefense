@@ -147,6 +147,8 @@ namespace MyDefenseGame.Editor
         static IEnumerator Prepare(BattleBalanceShowroom v, int port, string map, int level, int gold)
         {
             var settings = v.Settings;
+            // Legacy menu comparisons always use one shared level and the full roster.
+            settings.useGrowthProfiles = false;
             settings.realRules = false;
             settings.serverPort = port;
             settings.accountLevel = level;

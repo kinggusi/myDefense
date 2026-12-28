@@ -25,6 +25,8 @@ namespace MyDefense.Auth
             return new SecureCredentialStore(directory, endpoint);
 #elif UNITY_ANDROID && !UNITY_EDITOR
             return new NativeSecureCredentialStore(endpoint, new AndroidCredentialVault(NativeScope(logicalProfile, endpoint)));
+#elif UNITY_IOS && !UNITY_EDITOR
+            return new NativeSecureCredentialStore(endpoint, new IosCredentialVault(NativeScope(logicalProfile, endpoint)));
 #else
             throw new PlatformNotSupportedException("Secure account storage is unavailable on this platform.");
 #endif

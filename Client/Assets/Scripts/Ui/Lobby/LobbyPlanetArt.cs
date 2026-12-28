@@ -50,16 +50,47 @@ namespace MyDefense.Lobby
 
         public void Fit(Vector2 body)
         {
-            // Retain the entire globe above the planet name on shorter phones.
+            // The globe, orbit and crew are painted into a single 1086 x 1448 window.
+            // Fit the visible illustration above the action deck, then pin labels to
+            // their positions in the source, not to a fraction of the phone height.
             if (body.x <= 0 || body.y <= 0) return;
             var rect = (RectTransform)transform;
-            float half = Mathf.Min(.46f, .465f * .69f * body.y / body.x);
-            ShopCatalogView.Stretch(rect, .5f-half, .31f, .5f+half, 1);
+            float deck = 453 * MidnightLobbyPresentation.HomeDeckScale(body.y);
+            float width = Mathf.Min(body.x, (body.y-deck)/1.105f);
+            if (width <= 0) return;
+            float top = (body.y-deck-width*1.105f)*.45f;
+            float artHeight = width*1.215f;
+            float half = .5f*width/body.x;
+            MidnightLobbyPresentation.Top(rect,.5f-half,.5f+half,top,top+artHeight);
+            // Shorten the space between the orbital display and the deck, keeping the
+            // horizon at the same screen height. The source UVs stay canonical.
+            rect.localScale=new Vector3(.984f,.932f,1);
+            rect.anchoredPosition+=Vector2.down*(.008f*width);
             var crop = GetComponent<MidnightArtworkCrop>();
-            crop.focalPoint = new Vector2(.5f,.54f);
+            crop.focalPoint = new Vector2(.5f,1);
             crop.Refresh();
             var uv = GetComponent<RawImage>().uvRect;
             if (surface) surface.SetVector("_BoundsUV", new Vector4(uv.x,uv.y,uv.width,uv.height));
+
+            void Place(string name,float left,float right,float y,float height)
+            {
+                if (!(transform.parent.Find(name) is RectTransform target)) return;
+                float center=(left+right)*.5f;
+                float radius=(right-left)*.5f/target.localScale.x;
+                float start=top+(y-height*.5f)*width;
+                MidnightLobbyPresentation.Top(target,center-radius,center+radius,
+                    start,start+height*width/target.localScale.y);
+            }
+            Place("MidnightPlanetName",.32f,.69f,.571f,.104f);
+            Place("AlphaPreviousPlanet",.18f,.32f,.578f,.10f);
+            Place("AlphaNextPlanet",.69f,.83f,.578f,.10f);
+            Place("MidnightProgressPlate",.27f,.74f,.691f,.079f);
+            foreach (var stop in stops)
+            {
+                var tick=stop.rectTransform;
+                tick.anchorMin=tick.anchorMax=new Vector2(.5f,1);
+                tick.anchoredPosition=new Vector2(tick.anchoredPosition.x,-top-.632f*width);
+            }
         }
 
         public void Select(string mapId, bool unlocked, int bestWave, int maxWave)
@@ -83,7 +114,7 @@ namespace MyDefense.Lobby
             {
                 stops[i].color = i == index ? (unlocked ? new Color(.31f,.93f,1) : Color.white)
                     : new Color(.57f,.71f,.91f,.4f);
-                stops[i].rectTransform.sizeDelta = new Vector2(i == index ? 22 : 10, 6);
+                stops[i].rectTransform.sizeDelta = new Vector2(i == index ? 24 : 17, 8);
             }
         }
 

@@ -69,7 +69,7 @@
       "order" : 9,
       "hpMultiplier" : 11.00,
       "speedMultiplier" : 1.25,
-      "bossHpMultiplier" : 3.00,
+      "bossHpMultiplier" : 2.70,
       "enabled" : true
     }
   ]

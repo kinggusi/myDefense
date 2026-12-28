@@ -1,5 +1,6 @@
 using UnityEngine;
 using MyDefense.Battle;
+using MyDefense.Battle.Presentation;
 using MyDefense.Shared.Contracts;
 using System.Collections;
 using System.Collections.Generic;
@@ -130,15 +131,70 @@ public class MonsterStat : MonoBehaviour, IDamageable
         Renderer rend = GetComponent<Renderer>();
         if (rend != null)
         {
-            Color originalColor = rend.material.color;
+            var tint = new BattleRendererTint(rend);
+            Color color = tint.Original;
             float alpha = 1.0f;
             while (alpha > 0)
             {
-                alpha -= Time.deltaTime;
-                rend.material.color = new Color(originalColor.r, originalColor.g, originalColor.b, alpha);
+                alpha = Mathf.Max(0f, alpha - Time.deltaTime);
+                color.a = tint.Original.a * alpha;
+                tint.Apply(color);
                 yield return null;
             }
         }
         Destroy(gameObject);
+    }
+}
+
+namespace MyDefense.Battle.Presentation
+{
+    // Keep the prefab's shared material. Renderer.material would clone it on every spawn/death.
+    internal readonly struct BattleRendererTint
+    {
+        private readonly Renderer _renderer;
+        private readonly MaterialPropertyBlock _block;
+        private readonly int _property;
+        private readonly bool _indexed;
+        public readonly Color Original;
+
+        public BattleRendererTint(Renderer renderer)
+        {
+            this = default;
+            var material = renderer != null ? renderer.sharedMaterial : null;
+            if (material == null || material.shader == null) return;
+            _property = MainColorProperty(material);
+            if (_property == -1) return;
+
+            _renderer = renderer;
+            _block = new MaterialPropertyBlock();
+            // Only an existing per-material block takes priority over the renderer-wide block.
+            if (renderer.HasPropertyBlock()) renderer.GetPropertyBlock(_block, 0);
+            _indexed = !_block.isEmpty;
+            if (!_indexed) renderer.GetPropertyBlock(_block);
+            Original = _block.HasColor(_property) ? _block.GetColor(_property) : material.GetColor(_property);
+        }
+
+        private static int MainColorProperty(Material material)
+        {
+            var shader = material.shader;
+            int count = shader.GetPropertyCount();
+            for (int i = 0; i < count; i++)
+                if ((shader.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.MainColor) != 0)
+                    return shader.GetPropertyNameId(i);
+            if (material.HasColor("_Color")) return Shader.PropertyToID("_Color");
+            if (material.HasColor("_BaseColor")) return Shader.PropertyToID("_BaseColor");
+            return -1;
+        }
+
+        public void Apply(Color color)
+        {
+            if (_renderer == null) return;
+            // Other effects can update the block between fade frames.
+            if (_indexed) _renderer.GetPropertyBlock(_block, 0);
+            else _renderer.GetPropertyBlock(_block);
+            _block.SetColor(_property, color);
+            if (_indexed) _renderer.SetPropertyBlock(_block, 0);
+            else _renderer.SetPropertyBlock(_block);
+        }
     }
 }

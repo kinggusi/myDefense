@@ -1,0 +1,24 @@
+[Unit]
+Description=Measure MyDefense staging network traffic and guard the API
+After=network.target
+
+[Service]
+Type=oneshot
+# A preserved DynamicUser runtime directory is private to the unit; nginx
+# workers must be able to stat the time-limited markers after this job exits.
+User=mydefense-traffic
+Group=mydefense-traffic
+StateDirectory=mydefense-traffic
+StateDirectoryMode=0700
+RuntimeDirectory=mydefense-traffic
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/mydefense/traffic.py
+TimeoutStartSec=20s
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

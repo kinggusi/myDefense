@@ -10,6 +10,66 @@ namespace MyDefenseGame.Editor.Tests
     public sealed class ShowroomWavePlanTests
     {
         private CanonicalBalanceBundle _bundle;
+
+        [TestCase(1,1,0,true)]
+        [TestCase(10,2,3,true)]
+        [TestCase(50,4,4,true)]
+        [TestCase(100,4,5,true)]
+        [TestCase(100,8,5,false)]
+        [TestCase(100,1,6,false)]
+        [TestCase(0,1,0,false)]
+        [TestCase(11,1,0,false)]
+        public void BatchOnlyAcceptsSupportedSettings(int runs, int speed, int resonance, bool expected)
+        {
+            var options = new ShowroomBatchOptions { runs = runs, speed = speed, resonance = resonance };
+            Assert.AreEqual(expected,options.Valid);
+            options.Copy().speed = -1;
+            Assert.AreEqual(speed,options.speed);
+        }
+
+        [Test] public void BatchRejectsFusionTicksRunningAtWallTimeDuringAcceleration()
+        {
+            Assert.True(ShowroomGrowthTrial.TrialClockMatches(20,1200,1f/60));
+            Assert.False(ShowroomGrowthTrial.TrialClockMatches(20,300,1f/60));
+            Assert.False(ShowroomGrowthTrial.TrialClockMatches(5,1200,1f/60));
+            Assert.False(ShowroomGrowthTrial.TrialClockMatches(5,-1,1f/60));
+        }
+
+        [Test] public void BatchReplayRoundTripsBothPlayersAndRejectsStaleOrCorruptData()
+        {
+            var replay = new ShowroomBatchReplay
+            {
+                balanceVersion = "A", contentHash = "B", battleVersion = "C", battleHash = "D",
+                wave = 80, settings = new BattleBalanceShowroomSettings { useGrowthProfiles = true },
+                options = new ShowroomBatchOptions(), gold = new[] {0,301}, resonance = new[] {5,2},
+                kidnaps = new[] {44,35}, board = new[]
+                {
+                    new ShowroomBoardExport { player = 1, slot = 23, alienId = 29, grade = 4, level = 1 },
+                    new ShowroomBoardExport { player = 2, slot = 23, injector = true, dna = "SWIFT", grade = 255 }
+                }
+            };
+            replay.settings.Growth(1).SetOwned(29,true);
+            replay = UnityEngine.JsonUtility.FromJson<ShowroomBatchReplay>(UnityEngine.JsonUtility.ToJson(replay));
+            bool Valid() => replay.Matches("A","B","C","D");
+            Assert.True(Valid());
+            Assert.True(replay.settings.Growth(1).Owns(29));
+            Assert.False(replay.settings.Growth(2).Owns(29));
+            Assert.False(replay.Matches("A","changed","C","D"));
+            Assert.False(replay.Matches("A","B","C","changed"));
+            replay.wave = 81;
+            Assert.False(Valid());
+            replay.wave = 80;
+            replay.board[1].player = 1;
+            Assert.False(Valid());
+            replay.board = System.Array.Empty<ShowroomBoardExport>();
+            Assert.True(Valid());
+            replay.gold[0] = -1;
+            Assert.False(Valid());
+            replay.gold[0] = 0;
+            replay.resonance = new[] {1};
+            Assert.False(Valid());
+        }
+
         [OneTimeSetUp] public void Load()
         {
             var loaded = CanonicalBalanceLoader.Load(new StreamingAssetsCanonicalBalanceFileSource(),
@@ -433,7 +493,7 @@ namespace MyDefenseGame.Editor.Tests
             Assert.That(adjusted.TeamHp,Is.EqualTo(8010*2.05*10.5).Within(.1));
             Assert.True(ShowroomWavePlan.TryPreview(_bundle,"SUN",80,false,out var boss));
             Assert.AreEqual(1,boss.Count);
-            Assert.That(boss.TeamHp,Is.EqualTo(88110).Within(.01));
+            Assert.That(boss.TeamHp,Is.EqualTo(2670 * 11 * 2.7).Within(.01));
             Assert.AreEqual(30,boss.BossSeconds);
         }
 

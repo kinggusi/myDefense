@@ -9,6 +9,35 @@ using UnityEngine.UI;
 
 public sealed class LobbyUnitPortraitTests
 {
+    [Test] public void MidnightMissingPortraitUsesOnlyMatchingFrontAndRetainsAuthoredLegend()
+    {
+        var catalog=Resources.Load<LobbyUnitPortraitCatalog>(LobbyUnitPortraitCatalog.ResourcePath);
+        Assert.AreSame(catalog.Find(1,"LEGEND"),LobbyUnitPortraitCatalog.ForDisplay(1,"LEGEND",catalog));
+        Assert.IsNull(LobbyUnitPortraitCatalog.ForDisplay(1,"NORMAL",catalog));
+        Assert.IsNull(LobbyUnitPortraitCatalog.ForDisplay(MyDefense.Battle.Presentation.BattleRosterArt.Count + 1,"MYTHIC",catalog));
+        var front=LobbyUnitPortraitCatalog.ForDisplay(22,"NORMAL",catalog);
+        Assert.NotNull(front);
+        Assert.AreSame(Resources.Load<Texture2D>("Battle/Roster/Normal"),front.texture);
+        Assert.AreEqual(0,front.rect.x);
+        Assert.AreEqual(front.texture.height,front.rect.yMax);
+        Assert.AreSame(front,LobbyUnitPortraitCatalog.ForDisplay(22,"NORMAL",catalog));
+        Assert.NotNull(LobbyUnitPortraitCatalog.ForDisplay(29,"MYTHIC",catalog));
+    }
+
+    [TestCase(41, 0)] [TestCase(42, 1)] [TestCase(43, 2)] [TestCase(44, 3)]
+    public void MythicFallbackUsesCorrectLastRowPortraitAndCachesByIdentity(int id, int column)
+    {
+        var atlas = Resources.Load<Texture2D>("Battle/Roster/AugmentPortraits");
+        Assert.NotNull(atlas);
+        var portrait = LobbyUnitPortraitCatalog.ForDisplay(id, "MYTHIC", null);
+        Assert.NotNull(portrait);
+        Assert.AreSame(atlas, portrait.texture);
+        float size = atlas.width / 4f;
+        Assert.AreEqual(new Rect(column * size, 0, size, size), portrait.rect);
+        Assert.IsNull(LobbyUnitPortraitCatalog.ForDisplay(id, "LEGEND", null));
+        Assert.AreSame(portrait, LobbyUnitPortraitCatalog.ForDisplay(id, "MYTHIC", null));
+    }
+
     private const long UnmappedId = long.MaxValue;
     [Serializable] private sealed class CanonicalDocument { public CanonicalAlien[] values; }
     [Serializable] private sealed class CanonicalAlien { public long alienId; public string grade; public string name; }

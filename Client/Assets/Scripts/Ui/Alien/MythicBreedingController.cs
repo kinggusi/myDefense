@@ -184,13 +184,14 @@ public sealed class MythicBreedingController : MonoBehaviour
                 button.gameObject.SetActive(true);
                 button.GetComponentInChildren<Text>().text = "신화 " + (candidate.alienId - 28) + "\n" + candidate.name + "  Lv." + candidate.level + (selected ? "  ✓" : string.Empty);
                 button.interactable = canSelectParents && candidate.selectable;
-                if(MidnightLobbyTheme.Enabled)view.StyleSelection(button,selected);
+                if(MidnightLobbyTheme.Enabled)view.StyleCandidate(button,candidate,selected);
                 button.onClick.AddListener(() => ToggleParent(captured));
             }
 
         view.parentSelectionText.text = selectedParents.Count == 0
             ? "서로 다른 보유 신화 2종을 선택하세요."
             : "선택 부모: " + string.Join(" + ", selectedParents);
+        if(MidnightLobbyTheme.Enabled)view.ShowParents(candidates?.candidates,selectedParents);
 
         bool breeding = active != null && active.status == "BREEDING";
         view.primaryActionButton.gameObject.SetActive(!breeding);

@@ -801,7 +801,7 @@ public class BalanceDataValidator {
                     || planet.order() != index + 1 || !expectedOrder.get(index).equals(planet.mapId())
                     || !positive(planet.hpMultiplier()) || !positive(planet.speedMultiplier())
                     || planet.bossHpMultiplier() == null
-                    || planet.bossHpMultiplier().compareTo(new BigDecimal("3.00")) != 0
+                    || planet.bossHpMultiplier().compareTo(new BigDecimal("SUN".equals(planet.mapId()) ? "2.70" : "3.00")) != 0
                     || planet.hpMultiplier().compareTo(expectedHp.get(index)) != 0
                     || planet.speedMultiplier().compareTo(expectedSpeed.get(index)) != 0) {
                 throw new IllegalStateException("Invalid PlanetBattle row: " + planet.mapId());

@@ -364,8 +364,7 @@ namespace MyDefense.Battle.Presentation
                 SafeDivide(0.55f, tileScale.x),
                 SafeDivide(0.55f, tileScale.y),
                 SafeDivide(0.55f, tileScale.z));
-            Renderer renderer = unit.GetComponent<Renderer>();
-            if (renderer != null) renderer.material.color = playerSlot == 1 ? Color.cyan : Color.magenta;
+            ApplyPlayerTint(unit.GetComponent<Renderer>(), playerSlot);
             ConfigureUnitData(unit, playerSlot, slotIndex, alienId, grade);
             if (unit.TryGetComponent(out UnitAttack attack)) attack.BindBoardAuthority(_authority);
             ApplyAttackSnapshot(unit, playerSlot, alienId);
@@ -822,6 +821,11 @@ namespace MyDefense.Battle.Presentation
                 SafeDivide(0.55f, tileScale.x),
                 SafeDivide(0.55f, tileScale.y),
                 SafeDivide(0.55f, tileScale.z));
+        }
+
+        private static void ApplyPlayerTint(Renderer renderer, int playerSlot)
+        {
+            new BattleRendererTint(renderer).Apply(playerSlot == 1 ? Color.cyan : Color.magenta);
         }
 
         private static void ApplyGradeVisual(Transform unit, byte grade, long alienId)

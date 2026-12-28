@@ -174,7 +174,7 @@ public sealed class QuestController : MonoBehaviour
                 button.interactable = milestone.unlocked && !milestone.claimed && !requesting && boardFresh;
                 int points = milestone.requiredActivityPoints;
                 button.onClick.AddListener(() => ClaimMilestone(cycle.cycleType, points));
-                view.StyleMidnightMilestone(button,points,QuestClientContract.FormatReward(milestone.reward),milestone.claimed);
+                view.StyleMidnightMilestone(button,points,QuestClientContract.FormatReward(milestone.reward),milestone.claimed,milestone.unlocked);
             }
 
         if (cycle.quests != null)

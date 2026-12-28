@@ -156,7 +156,7 @@ namespace MyDefense.Lobby
             if (!Current || !AlphaBattleAccess.Allows(auth.ApiBaseUrl))
             {
                 progress.text = "협동 전투 준비 중";
-                notice.text = "튜토리얼에서 전투를 연습해 보세요.";
+                ShowHint("튜토리얼에서 연습");
                 scope = null;
                 yield break;
             }
@@ -197,6 +197,12 @@ namespace MyDefense.Lobby
             index = (index + direction + data.planets.Length) % data.planets.Length;
             Render();
         }
+        void ShowHint(string hint)
+        {
+            notice.resizeTextMaxSize=hint==null?notice.fontSize:Mathf.RoundToInt(notice.fontSize*.62f);
+            notice.fontStyle=hint==null?FontStyle.BoldAndItalic:FontStyle.Bold;
+            notice.text=hint??"자동 매칭";
+        }
         void Render()
         {
             previous.interactable = next.interactable = !busy && Current && data != null;
@@ -207,8 +213,8 @@ namespace MyDefense.Lobby
             if (art != null) art.Select(selected.mapId, selected.unlocked, selected.bestWave, data.maxWave);
             planet.text = Name(selected.mapId);
             progress.text = selected.unlocked ? $"최고 기록   {selected.bestWave} / {data.maxWave}" : "미해금";
-            notice.text = selected.unlocked ? "자동 매칭  ·  두 명이 준비되면 하트 1 소모" : "이전 행성을 클리어하면 열립니다.";
-            if (recheck) notice.text = "전투 시작을 눌러 이전 전투를 확인하세요.";
+            ShowHint(recheck ? "전투 시작으로 재확인" : selected.unlocked ? null : "이전 행성 클리어 필요");
+            MidnightLobbyPresentation.SetMatchCost(play,selected.unlocked && !recheck);
         }
         IEnumerator Refresh()
         {
@@ -222,7 +228,8 @@ namespace MyDefense.Lobby
             {
                 data = null; busy = false; Render();
                 progress.text = "행성 정보 확인 필요";
-                notice.text = "전투 시작을 눌러 다시 조회하세요.";
+                MidnightLobbyPresentation.SetMatchCost(play,false);
+                ShowHint("전투 시작으로 재조회");
                 play.interactable = true;
                 yield break;
             }
@@ -470,7 +477,8 @@ namespace MyDefense.Lobby
                 view.Close();
                 previous.interactable = next.interactable = friend.interactable = play.interactable = false;
                 progress.text = "계정 확인 필요";
-                notice.text = "다시 로그인해 주세요.";
+                MidnightLobbyPresentation.SetMatchCost(play,false);
+                ShowHint("다시 로그인해 주세요.");
                 previousMatch = null;
                 scope = null;
                 return;

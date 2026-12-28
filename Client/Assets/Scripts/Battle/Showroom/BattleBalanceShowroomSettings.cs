@@ -1,9 +1,38 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace MyDefense.Battle.Showroom
 {
+    [Serializable]
+    public sealed class ShowroomGrowthProfile
+    {
+        public int level = 1;
+        public long[] unlockedMythicIds = Array.Empty<long>();
+        // No account identifier, token or raw attack catalog belongs in settings or replay files.
+        public string accountDigest = "";
+        public bool IsAccount => !string.IsNullOrEmpty(accountDigest);
+        public bool Owns(long id) => unlockedMythicIds != null && Array.IndexOf(unlockedMythicIds, id) >= 0;
+        public void SetPreset(int newLevel, long[] mythicIds, int count)
+        {
+            level = newLevel;
+            unlockedMythicIds = mythicIds.OrderBy(id => id).Take(count).ToArray();
+            accountDigest = "";
+        }
+        public void SetOwned(long id, bool value)
+        {
+            if (IsAccount || value == Owns(id)) return;
+            unlockedMythicIds = value ? unlockedMythicIds.Append(id).OrderBy(i => i).ToArray()
+                : unlockedMythicIds.Where(i => i != id).ToArray();
+        }
+        public bool Valid(int maxLevel, long[] mythics) =>
+            level >= 1 && level <= maxLevel && unlockedMythicIds != null
+            && unlockedMythicIds.Length <= mythics.Length && unlockedMythicIds.All(id => Array.IndexOf(mythics, id) >= 0)
+            && unlockedMythicIds.Distinct().Count() == unlockedMythicIds.Length
+            && (!IsAccount || (level == 1 && accountDigest.Length == 32 && accountDigest.All(Uri.IsHexDigit)));
+    }
+
     [Serializable]
     public sealed class BattleBalanceShowroomSettings
     {
@@ -25,6 +54,14 @@ namespace MyDefense.Battle.Showroom
         public bool showRange = true;
         public bool sameSpecies;
         public int previewVisual = -1;
+        public bool useGrowthProfiles;
+        [SerializeField] private ShowroomGrowthProfile player1 = new(), player2 = new();
+        public ShowroomGrowthProfile Growth(int player) => player switch
+        {
+            1 => player1 ??= new ShowroomGrowthProfile(),
+            2 => player2 ??= new ShowroomGrowthProfile(),
+            _ => throw new ArgumentOutOfRangeException(nameof(player))
+        };
         public static bool IsBossType(string type) =>
             string.Equals(type, "WAVE_BOSS", StringComparison.OrdinalIgnoreCase)
             || string.Equals(type, "BOSS", StringComparison.OrdinalIgnoreCase);
@@ -40,6 +77,8 @@ namespace MyDefense.Battle.Showroom
                 || !BalanceLabSettings.Bound(spawnInterval, 0, 30) || !BalanceLabSettings.Bound(bossSeconds, 1, 3600)
                 || monsterCount < 1 || monsterCount > 100) error = "적 수치 범위를 확인하세요.";
             else if (Array.IndexOf(Dnas, dna) < 0 || previewVisual < -1 || previewVisual > 3) error = "DNA/미리보기 외형을 확인하세요.";
+            else if (useGrowthProfiles && (player1?.unlockedMythicIds == null || player2?.unlockedMythicIds == null))
+                error = "P1·P2 성장 설정을 확인하세요.";
             return error == null;
         }
         public BattleBalanceShowroomSettings Copy() => JsonUtility.FromJson<BattleBalanceShowroomSettings>(JsonUtility.ToJson(this));
@@ -68,8 +107,14 @@ namespace MyDefense.Battle.Showroom
         {
             var preset = JsonUtility.FromJson<ShowroomBoardPreset>(json);
             if (preset == null || preset.schema != 1 || preset.settings == null || preset.slots == null
-                || preset.slots.Length > 48 || preset.Encode() != json)
+                || preset.slots.Length > 48 || string.IsNullOrEmpty(preset.checksum) || preset.checksum.Length != 32)
                 throw new FormatException("손상되었거나 지원하지 않는 보드 파일입니다.");
+            // Schema 1 boards written before growth profiles must be checked against their
+            // original bytes, not against a current reserialization with new default fields.
+            string marker = "\"checksum\":\"" + preset.checksum + "\"";
+            if (json.IndexOf(marker, StringComparison.Ordinal) < 0 ||
+                Hash128.Compute(json.Replace(marker, "\"checksum\":\"\"")).ToString() != preset.checksum)
+                throw new FormatException("보드 파일 체크섬이 일치하지 않습니다.");
             return preset;
         }
     }

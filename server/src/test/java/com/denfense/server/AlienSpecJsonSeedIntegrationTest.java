@@ -60,6 +60,43 @@ public class AlienSpecJsonSeedIntegrationTest {
 
     @Test
     @Transactional
+    void migrateOnlyLegacyCombatProfilesWithoutResettingOwnership() {
+        for (AlienSpec spec : alienSpecRepository.findAll()) {
+            if (spec.getId() > 28) continue;
+            spec.setAtkSpeed(1.0);
+            spec.setRange(3.5);
+        }
+        alienSpecRepository.findById(1L).orElseThrow().setDescription("custom");
+        alienSpecRepository.findById(2L).orElseThrow().setAtkSpeed(1.8);
+        User owner = userRepository.save(new User("legacy-role-owner", "fixture"));
+        UserAlien owned = new UserAlien(owner, alienSpecRepository.findById(23L).orElseThrow());
+        owned.setLevel(9);
+        owned.setPieces(17);
+        entityManager.persist(owned);
+        entityManager.flush();
+        entityManager.clear();
+
+        for (int pass = 0; pass < 2; pass++) {
+            assertThat(seedService.seed().insertedCount()).isZero();
+            entityManager.flush();
+            entityManager.clear();
+            for (AlienSpecBalance row : balanceRegistry.getAllAlienSpecs()) {
+                if (row.alienId() <= 2 || row.alienId() > 28) continue;
+                AlienSpec saved = alienSpecRepository.findById(row.alienId()).orElseThrow();
+                assertThat(saved.getAtkSpeed()).isEqualTo(row.attackSpeed());
+                assertThat(saved.getRange()).isEqualTo(row.attackRange());
+            }
+            assertThat(alienSpecRepository.findById(1L).orElseThrow().getRange()).isEqualTo(3.5);
+            assertThat(alienSpecRepository.findById(2L).orElseThrow().getAtkSpeed()).isEqualTo(1.8);
+            UserAlien restored = entityManager.find(UserAlien.class, owned.getId());
+            assertThat(restored.getAlienSpec().getId()).isEqualTo(23L);
+            assertThat(restored.getLevel()).isEqualTo(9);
+            assertThat(restored.getPieces()).isEqualTo(17);
+        }
+    }
+
+    @Test
+    @Transactional
     void upgradingOriginalMythicLabelsPreservesOwnedUnitAndCustomMetadata() {
         AlienSpec diad = alienSpecRepository.findById(29L).orElseThrow();
         diad.setName("MYTHIC 1");

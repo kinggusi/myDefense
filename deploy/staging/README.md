@@ -3,7 +3,7 @@
 운영 배포가 아니다. dev 푸시 → Balance Sync → 서버 테스트 → 별도 러너의 MySQL 검증 →
 검증된 JAR 두 개 업로드 → 서버에서 3분 간격으로 조회한다. SSH 22는 관리자 IP로
 제한하며 Actions에 SSH 키·DB 비밀번호를 제공하지 않는다. TCP 3306, 8080은 로컬 전용이다.
-공개 HTTPS·Nginx와 Unity 앱 배포는 별도 단계다.
+공개 HTTPS와 Unity 앱 배포는 별도 단계다. [Nginx 내부 검증 및 트래픽 감시](#nginx-내부-검증-및-트래픽-감시)는 최초 API 기동 후 테스트 계정 HTTPS 설정 전에 설치한다.
 
 ## 스테이징 테스트 계정
 
@@ -66,6 +66,41 @@ curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/internal/ready
    staging과 local/dev를 함께 켜지 않는다. 개발자 로그인, 직접 전투 등록·임의 정산,
    모의 광고, 개발용 재화 지급과 내부 관리 경로는 외부에 열지 않는다.
    공개 접속 전에는 인증·테스트 사용자 범위·요청 제한을 따로 검증한다.
+
+## Nginx 내부 검증 및 트래픽 감시
+
+1. Ubuntu의 Nginx 기본 패키지(www-data), Python 3, systemd, curl, iproute2와
+   API의 `/internal/ready` 200을 확인한다. 검토한 `edge/` 폴더에서
+   `sudo bash install-edge.sh`를 **최초 1회만** 실행한다. 8081 사용 중이거나
+   같은 설정 파일이 있으면 덮어쓰지 않는다. 기존 공개 사이트·방화벽은 바꾸지 않는다.
+2. 설치 중 Nginx 설정 검사, 루프백의 내부 경로 차단(404), 비로그인(401),
+   인증 요청 폭주(429)와 일반 API 분리, 임시 마커 차단과 복구를 확인한다.
+   실패 시 새로 설치한 설정을 제거하고 재로드를 시도한다. 전용 비로그인 계정과
+   트래픽 기록은 유지한다. 실패 후에는 `sudo nginx -t`와 서비스 상태를 확인한다.
+3. `127.0.0.1:8081` 검증용이다. 외부 HTTPS 보호는 **아직 아니다**.
+   추후 전용 TLS server에만 `include /etc/nginx/snippets/mydefense-api.conf;`를 넣고
+   별도 인증·노출 경로·로그·부하 검증 후 공개한다. 실제 연결 IP 기준 인증은 초당
+   2건(burst 6), 나머지 API는 초당 10건(burst 30)이다. 공유 IP에서는 한도를 공유한다.
+   앞단 프록시나 CDN을 추가했다면 실제 IP 신뢰 범위를 재설계한다.
+4. 기본 IPv4 경로의 NIC에서 설치 후 약 1분마다 송수신량을 누적한다(UTC 월별).
+   3 TB 기준 추정 70/85/95% 도달 시 시스템 저널에 경고한다(이메일 아님).
+   분당 송신 128 MiB 이상이면 해당 Nginx API만 마지막 감지 후 약 100~200초간
+   429를 반환한다. SSH·DB·배포 헬스체크에는 적용하지 않는다. 다른 프로세스의
+   트래픽도 감지하며, 인터페이스 변경·재부팅·누락 구간에는 오차가 생길 수 있다.
+
+```bash
+sudo systemctl is-active nginx mydefense-traffic.timer
+sudo cat /var/lib/mydefense-traffic/state.json
+sudo journalctl -u mydefense-traffic.service -n 30 --no-pager
+sudo test -f "/run/mydefense-traffic/blocked-$(($(date +%s)/100))" && echo LIMITED || echo NORMAL
+```
+
+감시 중지는 `sudo systemctl disable --now mydefense-traffic.timer`. 기존 임시 제한은
+시간이 지나면 자동 만료되고, 고정 요청 제한은 남는다. 재개는 `sudo systemctl enable --now mydefense-traffic.timer`.
+AWS 비용 상한이 아니다. [예산 알림](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)은
+지연될 수 있다. 알림 시 Bills에서 서비스·리전·항목별 비용, Lightsail에서 전송량과
+추가 리소스를 확인한다. 급증 원인이 공개 API라면 먼저 그 경로의 외부 접근만 제한한다.
+인스턴스 [정지만으로는 기본 과금이 끝나지 않는다](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-frequently-asked-questions-faq-billing-and-account-management.html).
 
 ## 검증 및 복구
 

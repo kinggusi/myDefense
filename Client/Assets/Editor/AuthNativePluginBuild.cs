@@ -12,7 +12,26 @@ public sealed class AuthNativePluginBuild : AssetPostprocessor
             plugin.SetCompatibleWithEditor(false);
             plugin.SetCompatibleWithPlatform(BuildTarget.Android, true);
         }
+        if (assetPath == "Assets/Plugins/iOS/MyDefenseCredentialVault.mm")
+        {
+            plugin.SetCompatibleWithAnyPlatform(false);
+            plugin.SetCompatibleWithEditor(false);
+            plugin.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+        }
     }
+
+#if UNITY_IOS
+    [UnityEditor.Callbacks.PostProcessBuild(100)]
+    public static void LinkSecurityFramework(BuildTarget target, string path)
+    {
+        if (target != BuildTarget.iOS) return;
+        string projectPath = UnityEditor.iOS.Xcode.PBXProject.GetPBXProjectPath(path);
+        var project = new UnityEditor.iOS.Xcode.PBXProject();
+        project.ReadFromFile(projectPath);
+        project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "Security.framework", false);
+        project.WriteToFile(projectPath);
+    }
+#endif
 }
 
 #if UNITY_ANDROID

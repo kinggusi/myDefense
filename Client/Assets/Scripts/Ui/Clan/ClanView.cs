@@ -121,6 +121,7 @@ namespace MyDefense.Clans
                 }
                 if(results?.clans!=null)foreach(var c in results.clans)
                 {
+                    if(midnightApplied){RenderRecommendation(c,busy);continue;}
                     var row=Row("Clan_"+c.clanId,225);Emblem(row,"Emblem",.035f,.17f,.215f,.83f,true);
                     var name=Label(row,"Name",c.name,34,.25f,.62f,.73f,.91f,TextAnchor.MiddleLeft);name.fontStyle=FontStyle.Bold;
                     Label(row,"Mode",$"{ClanClientContract.ModeName(c.joinMode)} · {c.memberCount}/{c.maximumMembers}명",25,.25f,.39f,.73f,.62f,TextAnchor.MiddleLeft).color=Muted;
@@ -131,6 +132,7 @@ namespace MyDefense.Clans
             }
             else
             {
+                if(midnightApplied&&section!="MANAGE")scroll.viewport.offsetMax=new Vector2(0,-151);
                 RenderIdentity(state);
                 if(section=="MANAGE"&&ClanClientContract.Officer(state.role))RenderManagement(state);
                 else RenderHome(state);
@@ -139,6 +141,23 @@ namespace MyDefense.Clans
         }
         private void RenderIdentity(ClanStatus state)
         {
+            if(midnightApplied)
+            {
+                var hero=Row("ClanIdentity",505,false);
+                var clan=state.clan.clan;
+                if(CrestVariant(clan)==0)
+                    MidnightPanelArt.Place(hero,"Station","clan",2,new Rect(5,159,502,184),0,.276f,1,1);
+                else
+                {
+                    MidnightLobbyTheme.Art(hero,"StationSky",MidnightLobbyTheme.BackgroundResource,0,.276f,1,1);
+                    PlaceCrest(hero,clan,.299f,.284f,.701f,.995f);
+                }
+                var heading=Label(hero,"ClanName",clan.name,82,.025f,.092f,.975f,.277f);
+                MidnightLobbyTheme.DisplayTypography(heading,82);heading.resizeTextMinSize=35;heading.color=new Color(.39f,.99f,1);
+                Label(hero,"ClanMode",$"{ClanClientContract.ModeName(clan.joinMode)}  ·  {clan.memberCount}/{clan.maximumMembers}명",37,.06f,0,.94f,.131f);
+                if(state.role=="LEADER")AddAction(hero,"Settings","설정",.82f,.765f,.975f,.961f,()=>SettingsRequested?.Invoke());
+                return;
+            }
             var identity=Row("ClanIdentity",245);Emblem(identity,"Emblem",.035f,.13f,.23f,.87f,true);
             var name=Label(identity,"ClanName",state.clan.clan.name,37,.27f,.60f,.82f,.91f,TextAnchor.MiddleLeft);name.fontStyle=FontStyle.Bold;
             Label(identity,"ClanMode",$"{ClanClientContract.ModeName(state.clan.clan.joinMode)} · {state.clan.clan.memberCount}/{state.clan.clan.maximumMembers}명",27,.27f,.38f,.96f,.60f,TextAnchor.MiddleLeft).color=Muted;
@@ -151,11 +170,47 @@ namespace MyDefense.Clans
             Label(notice,"Preview",Preview(string.IsNullOrWhiteSpace(state.clan.notice)?"아직 공지가 없어요.":state.clan.notice,33),25,.18f,.10f,.79f,.90f,TextAnchor.MiddleLeft);
             AddAction(notice,"Notice","전체보기",.80f,.19f,.965f,.81f,()=>ShowInformation(state.clan),false);
             var header=Row("MemberHeading",85,false);var text=Label(header,"Title","멤버  "+state.clan.clan.memberCount+"명",34,.015f,0,.55f,1,TextAnchor.MiddleLeft);text.fontStyle=FontStyle.Bold;
+            if(midnightApplied)
+            {
+                var noticeTitle=notice.Find("Label").GetComponent<Text>();
+                notice.GetComponent<LayoutElement>().preferredHeight=120;
+                MidnightPanelArt.Place(notice,"Horn","clan",2,new Rect(32,436,36,39),.022f,.18f,.096f,.82f);
+                MidnightSecondaryPresentation.Place(noticeTitle,.1f,.07f,.26f,.93f);
+                MidnightLobbyTheme.DisplayTypography(noticeTitle,44);noticeTitle.color=Color.white;
+                MidnightSecondaryPresentation.Place(notice.Find("Preview"),.246f,.04f,.776f,.96f);
+                MidnightSecondaryPresentation.Place(notice.Find("Notice"),.79f,.16f,.98f,.84f);
+                MidnightPanelArt.Place(header,"Group","clan",2,new Rect(25,499,40,30),.018f,.138f,.102f,.862f);
+                MidnightLobbyTheme.DisplayTypography(text,45);
+                MidnightSecondaryPresentation.Place(text,.113f,0,.605f,1);
+            }
             if(ClanClientContract.Officer(state.role))AddAction(header,"Manage","가입 신청  "+(state.clan.applications?.Length??0),.63f,.08f,.985f,.92f,()=>CommandRequested?.Invoke("SECTION_MANAGE",0,0),false);
             RenderMembers(state.clan,state);
             var row=Row("LeaveActions",90,false);string op=state.role=="LEADER"?"DISBAND":"LEAVE";
             if(state.role!="LEADER"||state.clan.clan.memberCount==1)AddAction(row,op,ClanClientContract.ActionName(op),.64f,.1f,.985f,.9f,()=>CommandRequested?.Invoke(op,state.clan.clan.clanId,0));
             else Label(row,"TransferHint","탈퇴하려면 멤버에게 클랜장을 위임해 주세요.",23,.025f,0,.975f,1,TextAnchor.MiddleLeft).color=Muted;
+            if(midnightApplied&&row.Find(op)!=null)MidnightSecondaryPresentation.Place(row.Find(op),.34f,.08f,.66f,.92f);
+        }
+
+        // The clan contract has no custom badge; use the same stable fallback in every view.
+        private static int CrestVariant(ClanSummary clan)=>(int)((clan.clanId-1)%3);
+        private static void PlaceCrest(Transform parent,ClanSummary clan,float x0,float y0,float x1,float y1)
+        {
+            int top=341+111*CrestVariant(clan);
+            MidnightPanelArt.Place(parent,"Emblem","clan",0,new Rect(39,top,114,96),x0,y0,x1,y1);
+        }
+
+        private void RenderRecommendation(ClanSummary clan,bool busy)
+        {
+            var row=Row("Clan_"+clan.clanId,205);
+            PlaceCrest(row,clan,.04f,.025f,.279f,.975f);
+            var heading=Label(row,"Name",clan.name,56,.307f,.445f,.76f,.895f,TextAnchor.MiddleLeft);
+            MidnightLobbyTheme.DisplayTypography(heading,56);heading.resizeTextMinSize=27;
+            MidnightPanelArt.Place(row,"People","clan",0,new Rect(171,393,28,27),.31f,.165f,.37f,.435f);
+            var mode=Label(row,"Mode",$"{clan.memberCount}/{clan.maximumMembers}  ·  {ClanClientContract.ModeName(clan.joinMode)}",35,.385f,.114f,.76f,.488f,TextAnchor.MiddleLeft);
+            mode.resizeTextMinSize=25;
+            var detail=Button(row,"Detail","보기",.79f,.282f,.975f,.722f);
+            MidnightLobbyTheme.Typography(detail.GetComponentInChildren<Text>(),41);
+            detail.onClick.AddListener(()=>DetailRequested?.Invoke(clan));detail.interactable=!busy;
         }
         private void ShowInformation(ClanDetail detail)
         {
@@ -193,12 +248,30 @@ namespace MyDefense.Clans
             {
                 bool self=member.userId==viewer.userId;
                 var row=Row("Member_"+member.userId,132);var surface=row.GetComponent<ClanSurfaceGraphic>();surface.color=self?new Color(.065f,.16f,.23f,.95f):new Color(.035f,.07f,.12f,.18f);surface.border=self?new Color(.18f,.38f,.5f,.65f):new Color(0,0,0,0);
-                Emblem(row,"Avatar",.025f,.17f,.13f,.83f,false);
-                Label(row,"Name",member.displayName+(self?" (나)":""),30,.17f,.13f,.62f,.87f,TextAnchor.MiddleLeft).fontStyle=FontStyle.Bold;
+                if(midnightApplied)
+                {
+                    int top=member.role=="LEADER"?542:self?616:member.userId%2==0?691:766;
+                    MidnightPanelArt.Place(row,"Avatar","clan",2,new Rect(37,top,77,61),.028f,.022f,.19f,.978f);
+                    surface.color=new Color(.05f,.094f,.17f,.98f);
+                }
+                else Emblem(row,"Avatar",.025f,.17f,.13f,.83f,false);
+                var memberName=Label(row,"Name",member.displayName+(self?" (나)":""),30,.17f,.13f,.62f,.87f,TextAnchor.MiddleLeft);
+                memberName.fontStyle=FontStyle.Bold;
+                if(midnightApplied)
+                {
+                    MidnightSecondaryPresentation.Place(memberName,.223f,.075f,.642f,.934f);
+                    MidnightLobbyTheme.DisplayTypography(memberName,45);memberName.resizeTextMinSize=23;
+                }
                 var badge=Surface(row,"RoleBadge",.64f,.31f,.83f,.69f,new Color(.10f,.15f,.22f,.9f));badge.border=new Color(.26f,.38f,.50f,.6f);badge.corner=10;badge.raycastTarget=false;
                 Label(badge.transform,"Role",ClanClientContract.RoleName(member.role),23,.04f,.06f,.96f,.94f).color=member.role=="MEMBER"?Muted:new Color(.88f,.73f,.39f);
                 if(!self){var line=Surface(row,"Divider",.17f,0,.98f,.012f,new Color(.2f,.34f,.46f,.6f));line.thickness=0;line.raycastTarget=false;}
                 string[] actions=ClanClientContract.MemberActions(viewer.role,viewer.userId,member);
+                if(midnightApplied)
+                {
+                    MidnightSecondaryPresentation.Place(badge,actions.Length>0?.65f:.76f,.256f,actions.Length>0?.84f:.964f,.744f);
+                    var role=badge.transform.Find("Role").GetComponent<Text>();
+                    MidnightLobbyTheme.DisplayTypography(role,31);role.color=Ink;
+                }
                 if(actions.Length>0)AddAction(row,"MemberActions","···",.86f,.19f,.975f,.81f,()=>ShowActions(member.displayName,actions,op=>CommandRequested?.Invoke(op,detail.clan.clanId,member.userId)));
             }
         }
@@ -239,12 +312,44 @@ namespace MyDefense.Clans
             var button=Button(body,"Join",ClanClientContract.ActionName(op),0,0,1,1);
             MidnightLobbyPresentation.BottomBox((RectTransform)button.transform,0,1,0,100);
             detailJoin=button;detailClan=detail.clan;
+            if(midnightApplied)
+            {
+                modal.GetComponent<Image>().color=new Color(.005f,.012f,.04f,.69f);
+                var title=panel.Find("Title").GetComponent<Text>();
+                MidnightLobbyTheme.DisplayTypography(title,74);
+                MidnightSecondaryPresentation.Place(title,.066f,.87f,.80f,.988f);
+                var close=panel.Find("Close");
+                MidnightSecondaryPresentation.Place(close,.855f,.887f,.967f,.972f);
+                var cross=close.GetComponentInChildren<Text>();cross.text="×";MidnightLobbyTheme.Typography(cross,55);
+                if(CrestVariant(detail.clan)==0)
+                    MidnightPanelArt.Place(panel,"Crest","clan",1,new Rect(29,301,453,183),.012f,.571f,.988f,.89f);
+                else PlaceCrest(panel,detail.clan,.256f,.571f,.744f,.89f);
+                ShopCatalogView.Stretch(body,.065f,.05f,.935f,.57f);
+                MidnightSecondaryPresentation.Place(name,0,.796f,1,1);
+                MidnightLobbyTheme.DisplayTypography(name,77);name.resizeTextMinSize=31;name.alignment=TextAnchor.MiddleCenter;
+                MidnightSecondaryPresentation.Place(mode,0,.65f,1,.812f);
+                MidnightLobbyTheme.Typography(mode,40);mode.alignment=TextAnchor.MiddleCenter;
+                MidnightSecondaryPresentation.Place(leader,0,.522f,1,.662f);
+                MidnightLobbyTheme.Typography(leader,37,FontStyle.Normal);leader.resizeTextMinSize=23;leader.alignment=TextAnchor.MiddleCenter;
+                ShopCatalogView.Stretch(viewport,.03f,.274f,.97f,.47f);
+                detailDescription.alignment=TextAnchor.UpperCenter;detailDescription.fontSize=40;
+                MidnightSecondaryPresentation.Place(button,0,.015f,1,.262f);
+                var joinLabel=button.GetComponentInChildren<Text>();
+                MidnightLobbyTheme.DisplayTypography(joinLabel,70);joinLabel.resizeTextMinSize=27;
+            }
             RefreshEligibility(state,policy,canAct,elapsed,false);
             button.onClick.AddListener(()=>{CloseModal();join(op);});
         }
         private void FitDetail()
         {
             detailBounds=safeRoot.rect.size;
+            if(midnightApplied)
+            {
+                detailPanel.anchoredPosition=new Vector2(0,Mathf.Clamp((detailBounds.y-1140)*.16f,0,62)*-1);
+                detailPanel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,1140);
+                detailPanel.localScale=Vector3.one*Mathf.Min(1,detailBounds.y*.95f/1140);
+                return;
+            }
             // Header and footer stay visible. Only the introduction scrolls at the height cap.
             const float minimumLayoutHeight=600;
             float available=Mathf.Max(0,detailBounds.y*.95f);
@@ -320,14 +425,21 @@ namespace MyDefense.Clans
         {
             midnightApplied=true;
             safeRoot.offsetMin=new Vector2(48,MidnightLobbyTheme.ContentBottom+Mathf.Max(0,lastBottom));safeRoot.offsetMax=new Vector2(-48,-165);
-            var backdrop=safeRoot.Find("Backdrop")?.GetComponent<ClanSurfaceGraphic>();if(backdrop!=null)backdrop.color=new Color(.025f,.055f,.1f,.20f);
-            MidnightLobbyPresentation.Top(titleText.rectTransform,.015f,.70f,35,195);MidnightLobbyTheme.DisplayTypography(titleText,120);
-            MidnightLobbyPresentation.Top(subtitleText.rectTransform,.025f,.975f,192,255);MidnightLobbyTheme.Typography(subtitleText,29,FontStyle.Normal);
-            MidnightLobbyPresentation.Top((RectTransform)createButton.transform,.72f,.975f,105,185);
-            MidnightLobbyPresentation.Top(toolbar,.025f,.975f,275,365);
-            MidnightLobbyPresentation.Top(listTitle.rectTransform,.025f,.75f,380,445);MidnightLobbyTheme.Typography(listTitle,40);
-            MidnightLobbyPresentation.Top((RectTransform)refreshButton.transform,.79f,.975f,joined?105:380,joined?185:445);
-            scroll.viewport.anchorMin=new Vector2(.015f,0);scroll.viewport.anchorMax=new Vector2(.985f,1);
+            var backdrop=safeRoot.Find("Backdrop")?.GetComponent<ClanSurfaceGraphic>();if(backdrop!=null)backdrop.enabled=false;
+            var badge=MidnightPanelArt.Place(safeRoot,"HeaderShield","clan",0,new Rect(28,103,80,62),0,0,1,1);
+            MidnightLobbyPresentation.Top(badge.rectTransform,.009f,.174f,38,163);
+            titleText.text=joined?"내 클랜":"클랜";subtitleText.gameObject.SetActive(!joined);
+            MidnightLobbyPresentation.Top(titleText.rectTransform,.188f,.681f,23,189);MidnightLobbyTheme.DisplayTypography(titleText,120);
+            MidnightLobbyPresentation.Top(subtitleText.rectTransform,.025f,.975f,171,246);MidnightLobbyTheme.Typography(subtitleText,37,FontStyle.Normal);subtitleText.color=Ink;
+            MidnightLobbyPresentation.Top((RectTransform)createButton.transform,.684f,.989f,76,164);
+            MidnightLobbyPresentation.Top(toolbar,.01f,.985f,268,370);
+            MidnightLobbyPresentation.Top(listTitle.rectTransform,.012f,.75f,404,485);MidnightLobbyTheme.DisplayTypography(listTitle,64);
+            MidnightLobbyPresentation.Top((RectTransform)refreshButton.transform,.79f,.975f,joined?51:411,joined?136:477);
+            MidnightLobbyTheme.Typography(searchInput.textComponent,33,FontStyle.Normal);
+            if(searchInput.placeholder is Text prompt)MidnightLobbyTheme.Typography(prompt,33,FontStyle.Normal);
+            var layout=content.GetComponent<VerticalLayoutGroup>();layout.padding=new RectOffset(3,3,joined?3:42,12);
+            layout.spacing=joined?13:18;
+            scroll.viewport.anchorMin=new Vector2(-.009f,0);scroll.viewport.anchorMax=new Vector2(1.009f,1);
             scroll.viewport.offsetMin=new Vector2(0,joined?105:190);scroll.viewport.offsetMax=new Vector2(0,joined?-275:-460);
             MidnightLobbyPresentation.BottomBox((RectTransform)previousButton.transform,.08f,.28f,95,75);
             MidnightLobbyPresentation.BottomBox((RectTransform)nextButton.transform,.72f,.92f,95,75);
@@ -335,6 +447,8 @@ namespace MyDefense.Clans
             MidnightLobbyPresentation.BottomBox(statusText.rectTransform,.025f,retryButton.gameObject.activeSelf?.64f:.975f,8,75);MidnightLobbyTheme.Typography(statusText,25,FontStyle.Normal);
             MidnightLobbyPresentation.BottomBox((RectTransform)retryButton.transform,.67f,.975f,8,75);
             foreach(var button in new[]{refreshButton,searchButton,createButton,previousButton,nextButton,retryButton})StyleMidnightButton(button);
+            MidnightLobbyTheme.DisplayTypography(createButton.GetComponentInChildren<Text>(true),43);
+            MidnightLobbyTheme.Typography(searchButton.GetComponentInChildren<Text>(true),41);
         }
         public static void StyleMidnightButton(Button button)
         {
