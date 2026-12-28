@@ -22,7 +22,10 @@
 
 - 자동 검사: Local에서 `LobbyBattleFlowTests.EditorStagingPinsGuestAndFusionForTheSessionOnly`, `AuthClientTests`, `DevelopmentLoginTests`, `MobileCredentialStoreTests`, `BattleRunnerLifecycleTests`를 실행한다. 신규 검사는 가상 설정과 복사본만 사용하며 외부 서버에 연결하지 않는다.
 - 기존 Feature Test Hub의 `P1-5-7-AUTH`는 로그인 UI 전용이다. 실기 검증은 SampleScene → Battle에서 한다. 신규 테스트 씬이나 Build Settings 변경 없음.
-- 컴파일·자동 검사 및 독립 리뷰: 결과 대기. 미승인 상태를 우회하거나 실제 인증값을 로그에 남기지 않는다.
+- 전투 진입 보완(`feature/user-battle-ready-fix`): 개발 전용 상태 2개와 인스턴스 RPC 2개 때문에 Editor와 비개발 Android의 전투 상태 크기(1515/1513워드) 및 Kidnap 요청 번호(14/13)가 달랐다. 테스트용 강제 지급은 한 번의 권위 호출에 한정하고 테스트 RPC는 개발 빌드의 별도 정적 경로로 옮겼다. Alpha에서는 테스트 요청을 허용하지 않는다.
+- 1차 수정 후 실기에서는 PC 참가 시 `PlayerRefs`, PC 방장 시 `PeerReady`에서 대기했다. 별도 컴파일 실험에서 partial 파일 입력 순서만 바꾸면 Player1Ref의 속성 인덱스가 35에서 39로, Kidnap 요청 번호가 13에서 17로 이동했다. 2차로 네트워크 속성과 인스턴스 RPC를 본체 파일에 모았다. 파일 순서를 바꾼 Editor·Android 컴파일에서도 속성 76개와 인스턴스 RPC 19개가 기준 순서와 일치했다.
+- Unity 6000.3.4f1 Android 대상 EditMode 선별 369/369 통과(신규 11건), 독립 리뷰 통과. 수정 후 Editor와 기존 Windows 로컬 Android 스테이징 빌드의 컴파일된 5개 네트워크 동작 크기, 125개 속성의 타입·오프셋·크기, 21개 인스턴스 RPC의 인자·번호·방향을 비교해 차이 0건을 확인했다. 이는 GitHub에서 빌드한 APK와의 호환 확인이 아니다. 실기는 같은 수정본으로 빌드한 APK와 Editor에서 아래 절차로 확인한다.
+- PC와 Android가 번갈아 방을 만들고 상대가 초대 코드로 입장한다. 각 방향에서 PC Console의 `[AlphaEntry]` 등록 완료와 양쪽 첫 Wave, Kidnap 동기화, 하트 1회 차감을 확인한다. 멈추면 `host`와 `waiting` 단계만 기록한다. `PlayerRefs`는 플레이어 복제, `Snapshots`는 호스트의 유닛 정보, `PeerReady`는 서버에서 상대의 준비 확인을 기다리는 상태다. 인증 정보는 기록하지 않는다.
 
 ### 두 담당자 공통 체크리스트
 

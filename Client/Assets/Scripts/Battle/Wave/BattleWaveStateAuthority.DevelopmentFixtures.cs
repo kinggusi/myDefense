@@ -9,7 +9,7 @@ namespace MyDefense.Battle
     {
         public void RequestDevelopmentMythicFixture(long alienId, string mutationType)
         {
-            if (!IsSpawnedForAccess || Object == null || !Object.IsValid || Runner == null)
+            if (Alpha != null || !IsSpawnedForAccess || Object == null || !Object.IsValid || Runner == null)
                 return;
 
             if (!TryResolvePlayerSlot(Runner.LocalPlayer, out int playerSlot))
@@ -22,17 +22,44 @@ namespace MyDefense.Battle
             }
 
             NetworkString<_16> networkMutation = mutationType;
-            RPC_RequestDevelopmentMythicFixture(alienId, networkMutation);
+            RPC_RequestDevelopmentMythicFixture(Runner, Object.Id, alienId, networkMutation);
         }
 
-        [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
-        private void RPC_RequestDevelopmentMythicFixture(
+        // Static fixture RPCs do not consume instance RPC indices. Editor and release
+        // peers must have identical BattleWaveStateAuthority layouts and command IDs.
+        private static bool TryGetFixtureAuthority(NetworkRunner runner, NetworkId id, PlayerRef source,
+            out BattleWaveStateAuthority authority, out int playerSlot)
+        {
+            authority = null;
+            playerSlot = 0;
+            if (runner == null || !runner.IsRunning || !runner.IsServer || !source.IsRealPlayer
+                || !runner.TryFindObject(id, out var obj) || obj == null || !obj.IsValid
+                || !obj.TryGetComponent(out authority) || !authority.IsSpawnedForAccess
+                || authority.Runner != runner || !authority.HasStateAuthority || authority.Alpha != null)
+                return false;
+
+            var lifecycle = authority.ResolveLocalLifecycle();
+            return lifecycle != null && lifecycle.PlayerRoster.TryGet(source, out var identity)
+                && authority.TryResolvePlayerSlot(source, out playerSlot) && playerSlot == identity.PlayerSlot;
+        }
+
+        [Rpc(InvokeLocal = false)]
+        private static void RPC_RequestTestInjector(NetworkRunner runner, NetworkId id, RpcInfo info = default)
+        {
+            if (TryGetFixtureAuthority(runner, id, info.Source, out var authority, out _))
+                authority.ProcessKidnap(info.Source, forceInjector: true);
+        }
+
+        [Rpc(InvokeLocal = false)]
+        private static void RPC_RequestDevelopmentMythicFixture(
+            NetworkRunner runner,
+            NetworkId id,
             long alienId,
             NetworkString<_16> mutationType,
             RpcInfo info = default)
         {
-            if (TryResolvePlayerSlot(info.Source, out int playerSlot))
-                ApplyDevelopmentMythicFixture(playerSlot, alienId, mutationType.ToString());
+            if (TryGetFixtureAuthority(runner, id, info.Source, out var authority, out int playerSlot))
+                authority.ApplyDevelopmentMythicFixture(playerSlot, alienId, mutationType.ToString());
         }
 
         private void ApplyDevelopmentMythicFixture(int playerSlot, long alienId, string mutationType)

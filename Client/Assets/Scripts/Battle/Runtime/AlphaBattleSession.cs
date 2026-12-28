@@ -225,7 +225,20 @@ namespace MyDefense.Battle.Runtime
             if (Connected && Preparing)
             {
                 _overlay.Show("전투 준비 중", "두 플레이어와 유닛 정보를 확인하고 있습니다.", CancelLabel, Cancel);
-                while (Preparing && Connected && LastError == null && !ReadyToRegister()) yield return null;
+                var lastWait = EntryWait.None;
+                double reportAfter = Time.realtimeSinceStartupAsDouble + 5;
+                while (Preparing && Connected && LastError == null)
+                {
+                    var wait = PendingEntry();
+                    if (wait == EntryWait.None) break;
+                    if (wait != lastWait && Time.realtimeSinceStartupAsDouble >= reportAfter)
+                    {
+                        Debug.Log($"[AlphaEntry] host={Ticket.Host} waiting={wait}{DescribeReplication(wait)}");
+                        lastWait = wait;
+                        reportAfter = Time.realtimeSinceStartupAsDouble + 5;
+                    }
+                    yield return null;
+                }
                 if (Preparing && Connected && LastError == null)
                     yield return ConfirmEntry();
             }
@@ -318,17 +331,55 @@ namespace MyDefense.Battle.Runtime
         public void EnsureRegistered() => _configured = _ready != null;
         public bool RetryRegistration() => false; // Only the timed, idempotent loop below may submit.
 
-        private bool ReadyToRegister()
+        private enum EntryWait
         {
-            if (!_configured || _authority == null || !_authority.IsSpawnedForAccess || _authority.Runner != _lifecycle.Runner
-                || _authority.IsAuthoritative != Ticket.Host || _authority.AuthoritativeMapId.ToString() != Ticket.Map
-                || _authority.Player1UserId.ToString() != _match.hostPlayerId || _authority.Player2UserId.ToString() != _match.clientPlayerId
-                || !_authority.Player1Ref.IsRealPlayer || !_authority.Player2Ref.IsRealPlayer
-                || _authority.Player1Ref == _authority.Player2Ref
-                || _authority.Player1ConnectionState != PlayerConnectionState.CONNECTED
-                || _authority.Player2ConnectionState != PlayerConnectionState.CONNECTED
-                || (Ticket.Host ? _authority.Player1Ref : _authority.Player2Ref) != _lifecycle.Runner.LocalPlayer) return false;
-            return !Ticket.Host || _authority.BothEntrySnapshotsReady;
+            None, Spawn, Runner, Authority, PlayerRefs, LocalSlot, Connection, Players, Map, Scene, Snapshots
+        }
+
+        private bool ReadyToRegister() => PendingEntry() == EntryWait.None;
+
+        // Log only comparisons, never the roster, room or raw replicated data. Do not
+        // dereference network properties until this runner owns a valid spawned object.
+        private string DescribeReplication(EntryWait wait)
+        {
+            if (wait == EntryWait.Spawn || wait == EntryWait.Runner || wait == EntryWait.Authority)
+                return string.Empty;
+            var first = _authority.Player1Ref;
+            var second = _authority.Player2Ref;
+            var map = _authority.AuthoritativeMapId;
+            bool mapMatches = map.Length == Ticket.Map.Length && map.Equals(Ticket.Map);
+            bool initialGold = _authority.Player1InitialInGameGold == BattleWaveStateAuthority.DefaultInitialInGameGold
+                && _authority.Player2InitialInGameGold == BattleWaveStateAuthority.DefaultInitialInGameGold;
+            return $" validRefs={first.IsRealPlayer}/{second.IsRealPlayer} sameRef={first == second}"
+                + $" localMatch={(Ticket.Host ? first : second) == _lifecycle.Runner.LocalPlayer}"
+                + $" connected={_authority.Player1ConnectionState == PlayerConnectionState.CONNECTED}"
+                + $"/{_authority.Player2ConnectionState == PlayerConnectionState.CONNECTED}"
+                + $" mapMatch={mapMatches} initialGoldMatch={initialGold} configured={_configured}";
+        }
+
+        private EntryWait PendingEntry()
+        {
+            if (_authority == null || !_authority.IsSpawnedForAccess || _authority.Object == null || !_authority.Object.IsValid)
+                return EntryWait.Spawn;
+            if (_authority.Runner != _lifecycle.Runner) return EntryWait.Runner;
+            if (_authority.IsAuthoritative != Ticket.Host) return EntryWait.Authority;
+            var players = PendingPlayers(Ticket.Host, _lifecycle.Runner.LocalPlayer, _authority.Player1Ref, _authority.Player2Ref,
+                _authority.Player1ConnectionState, _authority.Player2ConnectionState);
+            if (players != EntryWait.None) return players;
+            if (_authority.Player1UserId.ToString() != _match.hostPlayerId || _authority.Player2UserId.ToString() != _match.clientPlayerId)
+                return EntryWait.Players;
+            if (_authority.AuthoritativeMapId.ToString() != Ticket.Map) return EntryWait.Map;
+            if (!_configured) return EntryWait.Scene;
+            return Ticket.Host && !_authority.BothEntrySnapshotsReady ? EntryWait.Snapshots : EntryWait.None;
+        }
+
+        private static EntryWait PendingPlayers(bool host, PlayerRef local, PlayerRef first, PlayerRef second,
+            PlayerConnectionState firstState, PlayerConnectionState secondState)
+        {
+            if (!first.IsRealPlayer || !second.IsRealPlayer || first == second) return EntryWait.PlayerRefs;
+            if ((host ? first : second) != local) return EntryWait.LocalSlot;
+            return firstState != PlayerConnectionState.CONNECTED || secondState != PlayerConnectionState.CONNECTED
+                ? EntryWait.Connection : EntryWait.None;
         }
 
         internal static bool ValidReady(BattleSessionRosterRegisterResponse r, string session) =>
@@ -338,11 +389,16 @@ namespace MyDefense.Battle.Runtime
         private IEnumerator ConfirmEntry()
         {
             _settlement = _lifecycle.GetComponent<BattleSettlementCoordinator>();
-            if (_settlement == null || !_settlement.IsConfigured) yield break;
+            if (_settlement == null || !_settlement.IsConfigured)
+            {
+                Debug.LogWarning($"[AlphaEntry] host={Ticket.Host} settlement not configured");
+                yield break;
+            }
             var json = JsonUtility.ToJson(_ready);
             if (Ticket.Resume) _overlay.Show("전투 복귀 중", "기존 전투를 확인하고 있습니다. 추가 하트 소모 없음");
             else _overlay.Show("전투 시작 확인 중", "양쪽 준비가 끝나면 하트 1개가 사용됩니다.");
             int failures = 0;
+            bool waitingForPeer = false;
             while (Preparing && Connected && ReadyToRegister())
             {
                 IsRequestInFlight = true;
@@ -354,6 +410,7 @@ namespace MyDefense.Battle.Runtime
                 if (Ticket.Resume && (response?.status == "WAITING" || !Connected || !ReadyToRegister())) yield break;
                 if (!ValidReady(response, Ticket.Session))
                 {
+                    Debug.LogWarning($"[AlphaEntry] host={Ticket.Host} invalid ready response HTTP={result?.Status ?? 0}");
                     if (++failures >= 3 || (result != null && result.Status >= 400 && result.Status < 500
                         && result.Status != 408 && result.Status != 429))
                     {
@@ -363,9 +420,15 @@ namespace MyDefense.Battle.Runtime
                 }
                 else if (response.status == "REGISTERED")
                 {
+                    Debug.Log($"[AlphaEntry] host={Ticket.Host} registered");
                     IsRegistered = true;
                     if (Connected && Ticket.IsCurrent) Registered?.Invoke();
                     yield break;
+                }
+                else if (!waitingForPeer)
+                {
+                    Debug.Log($"[AlphaEntry] host={Ticket.Host} waiting=PeerReady");
+                    waitingForPeer = true;
                 }
                 yield return new WaitForSecondsRealtime(1f);
             }

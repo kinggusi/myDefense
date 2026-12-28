@@ -68,7 +68,7 @@ namespace MyDefense.Battle
 
         public bool TryProgressKidnap(int player)
         {
-            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player) || ForceNextInjector) return false;
+            if (!CanRunProgressTrial(player) || IsMythicChoiceActive(player)) return false;
             int count = GetKidnapCount(player), gold = GetInGameGoldForPlayerSlot(player);
             var board = player == 1 ? Player1BoardOccupied : Player2BoardOccupied;
             int empty = FindFirstEmptyBoardSlot(board);
