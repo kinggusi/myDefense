@@ -292,11 +292,18 @@ public sealed class UpgradeLabUiTests
             Assert.AreEqual(dto.canUpgrade,view.upgradeButton.interactable);
             Assert.AreEqual(state==7,view.transform.Find("UpgradeLabMaterials/MaterialCard2").gameObject.activeSelf);
             Assert.AreEqual(state==2,view.transform.Find("UpgradeLabMaterials/MaterialEmptyState").gameObject.activeSelf);
+            if (!dto.maxLevelReached)
+            {
+                // Two wide cards place costs beside their icons; three narrow cards stack them below.
+                bool stacked = dto.requiredGrowthCell > 0;
+                Assert.AreEqual(stacked ? .055f : .15f, view.piecesText.rectTransform.anchorMin.y, .0001f);
+                Assert.AreEqual(stacked ? .045f : .15f, view.goldText.rectTransform.anchorMin.y, .0001f);
+            }
             if(state==0)
             {
                 Assert.IsTrue(view.universalPieceText.gameObject.activeSelf);Assert.AreEqual("공용 왹져DNA 15개",view.universalPieceText.text);
                 Assert.IsFalse(first.Find("SubstitutionText").gameObject.activeSelf);Assert.AreEqual("",first.Find("SubstitutionText").GetComponent<Text>().text);
-                Assert.AreEqual("35 / 5",view.piecesText.text);Assert.AreEqual(.055f,view.piecesText.rectTransform.anchorMin.y,.0001f);
+                Assert.AreEqual("35 / 5",view.piecesText.text);
                 Assert.AreSame(MidnightShopIconAtlas.Get(MidnightShopIconAtlas.Icon.Shards),first.Find("ShopAtlasIcon").GetComponent<Image>().sprite);
             }
         }
