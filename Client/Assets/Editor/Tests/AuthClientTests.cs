@@ -125,10 +125,25 @@ public sealed class AuthClientTests
         }
     }
 
+    private sealed class LocalServerScope : IDisposable
+    {
+        private readonly string api = SessionState.GetString(RuntimeEnvironmentConfig.EditorApiKey, "");
+        private readonly string photon = SessionState.GetString(RuntimeEnvironmentConfig.EditorPhotonKey, "");
+
+        public LocalServerScope() => EditorServerMenu.SelectLocal();
+
+        public void Dispose()
+        {
+            SessionState.SetString(RuntimeEnvironmentConfig.EditorPhotonKey, photon);
+            SessionState.SetString(RuntimeEnvironmentConfig.EditorApiKey, api);
+        }
+    }
+
     [Test] public void SessionReplacementDuringDevelopmentLoginCannotSaveResponse()
     {
+        using var localServer = new LocalServerScope();
         string previousEnvironment = Environment.GetEnvironmentVariable("MYDEFENSE_ENV");
-        string previousSelection = DevelopmentLoginPolicy.SelectedAccount;
+        string previousSelection = SessionState.GetString(DevelopmentLoginPolicy.SelectionKey, "");
         try
         {
             Environment.SetEnvironmentVariable("MYDEFENSE_ENV", "local");
@@ -403,6 +418,7 @@ public sealed class AuthClientTests
     }
     [Test] public void LegacyLobbyRequiresExplicitDevelopmentEnvironmentAndFlag()
     {
+        using var localServer = new LocalServerScope();
         string env = Environment.GetEnvironmentVariable("MYDEFENSE_ENV"), flag = Environment.GetEnvironmentVariable("MYDEFENSE_LEGACY_LOBBY");
         try
         {

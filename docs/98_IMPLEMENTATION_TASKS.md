@@ -6,6 +6,8 @@
 
 ## 0. 사용 방법
 
+> 사용자 지정 User/System · [USER-EDITOR-STAGING](test-reports/USER-EDITOR-STAGING.md) **부분 완료**: Windows Unity Editor에서 `Tools/MyDefense/Server/Local` 또는 `Staging` 선택 후 SampleScene을 재생한다. Staging은 별도 승인된 게스트와 해당 세션의 Photon 설정 복사본을 사용한다. APK·서버·기본 로컬 설정은 변경하지 않는다. 자동 검증·독립 리뷰 후 Android 106과의 협동 진입을 두 담당자가 확인해야 완료다.
+
 > User/System · 로컬 작업 통합 **검증 대기**: [로비 화면](UI-LOBBY-SCREENS.md)·신화 초상화 41~44, [쇼룸 및 밸런스](BALANCE_LAB_GUIDE.md), 로컬 DB 경로, [모바일 보안 저장소](test-reports/AUTH-MOBILE-STORAGE-2026-10-15.md), [스테이징 트래픽 감시](../deploy/staging/README.md)를 통합한다. Android 승인 및 매칭 조건과 B40~B54 전투 변경을 유지한다. iOS는 저장소 소스만 포함하며 Xcode·실기 검증 및 배포는 미완료다. Android 로비와 두 기기의 전투 진입은 두 담당자가 확인하기 전까지 완료로 처리하지 않는다.
 
 > 2026-12-28 Battle · [B54 발밑 등급 효과](test-reports/BATTLE-B54-GRADE-FOOTLIGHTS.md) · 노말은 흰빛, 에픽부터는 등급별 빛과 불티를 표시한다. 선택·합성 표시와 변이 아이콘을 유지했다. Unity 선별 296건, 화면 검사 2건, Windows 개발 빌드와 독립 검토를 통과했다. 두 PC와 휴대폰은 **검증 대기**다.

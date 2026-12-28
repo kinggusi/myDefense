@@ -13,6 +13,7 @@ namespace MyDefense.Auth
             get
             {
 #if UNITY_EDITOR
+                if (RuntimeEnvironmentConfig.IsEditorStaging) return "";
                 return UnityEditor.SessionState.GetString(SelectionKey, "");
 #else
                 return "";

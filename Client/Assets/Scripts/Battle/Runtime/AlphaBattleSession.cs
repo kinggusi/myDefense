@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 
 namespace MyDefense.Battle.Runtime
 {
-    // Only the dedicated staging player can use non-loopback alpha routes.
+    // Only the dedicated staging player or an explicitly pinned Editor can use remote alpha routes.
     // Development roster registration has its own, unchanged local-only gate.
     public static class AlphaBattleAccess
     {
@@ -20,9 +20,25 @@ namespace MyDefense.Battle.Runtime
 #if UNITY_ANDROID && MYDEFENSE_ANDROID_STAGING && !UNITY_EDITOR
             return Evaluate(endpoint, RuntimeEnvironmentConfig.EnvironmentName, false, RuntimeEnvironmentConfig.ApiBaseUrl);
 #else
+#if UNITY_EDITOR
+            if (RuntimeEnvironmentConfig.IsEditorStaging)
+                return Evaluate(endpoint, RuntimeEnvironmentConfig.EnvironmentName, false, RuntimeEnvironmentConfig.ApiBaseUrl);
+#endif
             return Evaluate(endpoint, RuntimeEnvironmentConfig.EnvironmentName, Application.isEditor || Debug.isDebugBuild, null);
 #endif
         }
+
+#if UNITY_EDITOR
+        public static Fusion.Photon.Realtime.FusionAppSettings EditorStagingSettings(Fusion.Photon.Realtime.FusionAppSettings source)
+        {
+            if (!RuntimeEnvironmentConfig.IsEditorStaging || source == null
+                || !Guid.TryParseExact(RuntimeEnvironmentConfig.PhotonFusionAppId, "D", out var id) || id == Guid.Empty)
+                throw new InvalidOperationException("Editor staging Photon settings are unavailable.");
+            var copy = source.GetCopy();
+            copy.AppIdFusion = id.ToString("D");
+            return copy;
+        }
+#endif
 
         public static bool Evaluate(string endpoint, string environment, bool development, string pinnedStagingApi)
         {
@@ -67,6 +83,9 @@ namespace MyDefense.Battle.Runtime
         {
             ticket = null;
             var auth = AuthSession.Instance;
+#if UNITY_EDITOR
+            if (RuntimeEnvironmentConfig.IsEditorStaging && auth?.User?.isGuest != true) return false;
+#endif
             if (auth == null || !auth.IsAuthenticated || !AlphaBattleAccess.Allows(auth.ApiBaseUrl)
                 || !ValidIds(map, room, request) || string.IsNullOrWhiteSpace(auth.User.username)) return false;
             if (host && resume) return false;
@@ -136,6 +155,10 @@ namespace MyDefense.Battle.Runtime
 
         internal void PrepareRoom(BattlePlayerRoster roster, ref StartGameArgs args)
         {
+#if UNITY_EDITOR
+            if (RuntimeEnvironmentConfig.IsEditorStaging)
+                args.CustomPhotonAppSettings = AlphaBattleAccess.EditorStagingSettings(Fusion.Photon.Realtime.PhotonAppSettings.Global?.AppSettings);
+#endif
             roster.ReserveAlphaSlots(_match.hostPlayerId, _match.clientPlayerId);
             args.PlayerCount = 2;
             args.IsVisible = false;

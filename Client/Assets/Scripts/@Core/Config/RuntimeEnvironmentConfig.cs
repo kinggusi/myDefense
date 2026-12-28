@@ -11,6 +11,14 @@ public static class RuntimeEnvironmentConfig
 {
     public const string DefaultApiBaseUrl = "http://localhost:8080/api";
 
+#if UNITY_EDITOR
+    // The menu pins both values for this Editor session, including Play domain reloads.
+    public const string EditorApiKey = "MyDefense.Server.StagingApi";
+    public const string EditorPhotonKey = "MyDefense.Server.StagingPhoton";
+    private static string EditorApi => UnityEditor.SessionState.GetString(EditorApiKey, "");
+    public static bool IsEditorStaging => EditorApi.Length != 0;
+#endif
+
 #if UNITY_ANDROID && MYDEFENSE_ANDROID_STAGING && !UNITY_EDITOR
     // The staging builder sets the endpoint on the in-memory build copy only.
     // Android intent arguments must never redirect credentials to another host.
@@ -27,12 +35,21 @@ public static class RuntimeEnvironmentConfig
     }
 #else
     public static string EnvironmentName =>
+#if UNITY_EDITOR
+        IsEditorStaging ? "staging" :
+#endif
         ReadOverride("MYDEFENSE_ENV", "env") ?? "local";
 
-    public static string ApiBaseUrl => NormalizeBaseUrl(
-        ReadOverride("MYDEFENSE_API_BASE_URL", "apiBaseUrl") ?? DefaultApiBaseUrl);
+    public static string ApiBaseUrl =>
+#if UNITY_EDITOR
+        IsEditorStaging ? RequireStagingApi(EditorApi) :
+#endif
+        NormalizeBaseUrl(ReadOverride("MYDEFENSE_API_BASE_URL", "apiBaseUrl") ?? DefaultApiBaseUrl);
 
     public static bool HasApiBaseUrlOverride =>
+#if UNITY_EDITOR
+        IsEditorStaging ||
+#endif
         !string.IsNullOrWhiteSpace(ReadOverride("MYDEFENSE_API_BASE_URL", "apiBaseUrl"));
     public static string ResolveNetworkUrl(string serializedUrl) => HasApiBaseUrlOverride
         ? ApiBaseUrl : string.IsNullOrWhiteSpace(serializedUrl) ? DefaultApiBaseUrl : serializedUrl;
@@ -50,6 +67,9 @@ public static class RuntimeEnvironmentConfig
     }
 
     public static string PhotonFusionAppId =>
+#if UNITY_EDITOR
+        IsEditorStaging ? UnityEditor.SessionState.GetString(EditorPhotonKey, "") :
+#endif
         ReadOverride("MYDEFENSE_PHOTON_APP_ID", "photonAppId");
 
     public static string FusionSessionName =>
