@@ -10,6 +10,10 @@ on:
         description: 'Publish to the Firebase staging group (unchecked = build and verify only)'
         type: boolean
         default: false
+      clean:
+        description: 'Skip Unity import cache and use the original IL2CPP settings'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' || vars.ANDROID_STAGING_ENABLED == 'true')
     environment: android-staging
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     outputs:
       transfer: ${{ steps.transfer.outputs.artifact-id }}
@@ -87,12 +94,47 @@ jobs:
           path: .git/lfs/objects
           key: ${{ steps.lfs.outputs.key }}
 
+      - name: Check workspace disk and select Unity build mode
+        id: prepare
+        shell: bash
+        env:
+          IMPORT_HASH: >-
+            ${{ hashFiles('Client/ProjectSettings/ProjectVersion.txt', 'Client/ProjectSettings/*.asset',
+                         'Client/Packages/*.json', 'Client/Assets/Editor/*Importer*.cs',
+                         'Client/Assets/Editor/AuthNativePluginBuild.cs', 'Client/Assets/Photon/**/Editor/*.cs') }}
+        run: |
+          available=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 {print $4}') || available=
+          if [[ "$available" =~ ^[0-9]+$ ]] && (( available >= 70 * 1024 * 1024 )); then
+            echo 'enough_disk=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "${{ inputs.clean }}" != true ]]; then
+            echo 'flag=-myDefenseFastBuild' >> "$GITHUB_OUTPUT"
+            echo "key=android-import-linux-v1-$IMPORT_HASH" >> "$GITHUB_OUTPUT"
+            python3 -I deploy/android/import_cache.py paths >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Free runner disk space (keep host Android SDK for signing)
+        if: steps.prepare.outputs.enough_disk != 'true'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
         with:
           android: 'false'
           tool-cache: 'false'
           swap-storage: 'false'
+
+      - name: Restore Unity imports only
+        if: ${{ !inputs.clean }}
+        id: imports
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          path: ${{ steps.prepare.outputs.paths }}
+
+      - name: Discard partial or incompatible Unity imports
+        if: ${{ !inputs.clean }}
+        env:
+          EXACT_HIT: ${{ steps.imports.outcome == 'success' && steps.imports.outputs.cache-hit == 'true' }}
+        run: python3 -I deploy/android/import_cache.py restore
 
       - name: Build staging APK in Unity
         uses: game-ci/unity-builder@0f5bb589bc44895b88a5ce023182e4271420cf54 # v6.0.1
@@ -106,9 +148,28 @@ jobs:
           unityVersion: auto
           customImage: unityci/editor:ubuntu-6000.3.4f1-android-4.0.0
           buildMethod: AndroidStagingBuild.BuildCI
-          customParameters: -myDefenseApiBaseUrl ${{ env.API_URL }} -myDefenseVersionCode ${{ env.VERSION_CODE }}
+          customParameters: -myDefenseApiBaseUrl ${{ env.API_URL }} -myDefenseVersionCode ${{ env.VERSION_CODE }} ${{ steps.prepare.outputs.flag }}
           versioning: None
           runAsHostUser: true
+
+      - name: Check repository cache headroom before saving imports
+        if: ${{ !inputs.clean && steps.imports.outputs.cache-hit != 'true' }}
+        id: budget
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          timeout 15 gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" |
+            python3 -I deploy/android/import_cache.py budget >> "$GITHUB_OUTPUT"
+
+      - name: Save bounded Unity imports
+        if: steps.budget.outcome == 'success' && steps.budget.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          path: ${{ steps.prepare.outputs.paths }}
 
       - name: Encrypt intermediate APK for the isolated signer
         env:

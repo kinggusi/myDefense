@@ -23,6 +23,17 @@ public sealed class MobileCredentialStoreTests
         });
         Assert.AreEqual(CiUrl, options.url);
         Assert.AreEqual(version, options.versionCode);
+        Assert.IsFalse(options.fastBuild);
+    }
+
+    [Test] public void AndroidCiFastBuildIsOptInAndCannotBeDuplicated()
+    {
+        const string flag = "-myDefenseFastBuild";
+        var options = AndroidStagingBuild.ParseCiArguments(new[] {
+            UrlArg, CiUrl, VersionArg, "3", flag, "-quit"
+        });
+        Assert.IsTrue(options.fastBuild);
+        InvalidCi(UrlArg, CiUrl, VersionArg, "3", flag, flag);
     }
 
     [Test] public void AndroidCiRejectsMissingAndDuplicateArguments()

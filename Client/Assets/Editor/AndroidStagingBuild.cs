@@ -26,10 +26,10 @@ public sealed class AndroidStagingBuild : IProcessSceneWithReport
     public static void BuildCI()
     {
         var options = ParseCiArguments(Environment.GetCommandLineArgs());
-        BuildApk(options.url, options.versionCode);
+        BuildApk(options.url, options.versionCode, options.fastBuild);
     }
 
-    internal static (string url, int versionCode) ParseCiArguments(string[] args)
+    internal static (string url, int versionCode, bool fastBuild) ParseCiArguments(string[] args)
     {
         string Required(string name)
         {
@@ -49,7 +49,11 @@ public sealed class AndroidStagingBuild : IProcessSceneWithReport
         if (!int.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out int code)
             || code < 1 || code > 2100000000 || version != code.ToString(CultureInfo.InvariantCulture))
             throw new BuildFailedException("Expected -myDefenseVersionCode between 1 and 2100000000.");
-        return (RuntimeEnvironmentConfig.RequireStagingApi(url), code);
+        const string fastFlag = "-myDefenseFastBuild";
+        int index = Array.IndexOf(args, fastFlag);
+        if (index != Array.LastIndexOf(args, fastFlag))
+            throw new BuildFailedException($"Specify {fastFlag} at most once.");
+        return (RuntimeEnvironmentConfig.RequireStagingApi(url), code, index >= 0);
     }
 
     private static bool IsPublicIp(byte[] ip)
@@ -64,7 +68,7 @@ public sealed class AndroidStagingBuild : IProcessSceneWithReport
             || (a == 203 && b == 0 && c == 113));
     }
 
-    private static void BuildApk(string url, int? ciVersion)
+    private static void BuildApk(string url, int? ciVersion, bool fastBuild = false)
     {
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             throw new BuildFailedException("Switch the active build target to Android first.");
@@ -76,12 +80,15 @@ public sealed class AndroidStagingBuild : IProcessSceneWithReport
         var originalExport = EditorUserBuildSettings.exportAsGoogleAndroidProject;
         var originalVersion = PlayerSettings.Android.bundleVersionCode;
         var originalSigning = PlayerSettings.Android.useCustomKeystore;
+        var originalGeneration = PlayerSettings.GetIl2CppCodeGeneration(target);
         try
         {
             if (ciVersion.HasValue)
             {
                 PlayerSettings.Android.bundleVersionCode = ciVersion.Value;
                 PlayerSettings.Android.useCustomKeystore = false;
+                if (fastBuild)
+                    PlayerSettings.SetIl2CppCodeGeneration(target, Il2CppCodeGeneration.OptimizeSize);
             }
             PlayerSettings.SetApplicationIdentifier(target, Package);
             EditorUserBuildSettings.buildAppBundle = false;
@@ -106,6 +113,8 @@ public sealed class AndroidStagingBuild : IProcessSceneWithReport
             {
                 PlayerSettings.Android.useCustomKeystore = originalSigning;
                 PlayerSettings.Android.bundleVersionCode = originalVersion;
+                if (fastBuild)
+                    PlayerSettings.SetIl2CppCodeGeneration(target, originalGeneration);
             }
             EditorUserBuildSettings.exportAsGoogleAndroidProject = originalExport;
             EditorUserBuildSettings.buildAppBundle = originalBundle;

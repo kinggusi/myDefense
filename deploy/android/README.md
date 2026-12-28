@@ -13,7 +13,7 @@
 | STAGING_API_URL | 기존 Lightsail HTTPS 주소 끝에 `/api` 추가. 형식: `https://공인IPv4/api` |
 | ANDROID_COST_GUARD | 과금 중지 확인 **후에만** `confirmed` |
 
-이 값은 운영자 확인 표시일 뿐 GitHub 과금을 변경하지 않는다. 공개 저장소에서 일반 러너를 사용하고 Unity Library는 캐시하지 않는다. Git LFS는 별도 한도다. 최초/캐시 누락 시 Client만 약 289 MB를 받는다. LFS 캐시, CLI 캐시와 하루 보관하는 암호화 중간 파일도 사용량을 확인한다. 무료량 소진 시 유료 전환 대신 빌드 중단·다음 달 재개를 선택한다.
+이 값은 운영자 확인 표시일 뿐 GitHub 과금을 변경하지 않는다. 공개 저장소에서 표준 러너만 사용하고 캐시 유료 한도를 늘리지 않는다. Git LFS는 별도 한도다. 최초/캐시 누락 시 Client만 약 289 MB를 받는다. LFS·Unity·CLI 캐시와 하루 보관하는 암호화 중간 파일도 사용량을 확인한다. 무료량 소진 시 유료 전환 대신 빌드 중단·다음 달 재개를 선택한다.
 
 ## 2. Unity와 서명 (저장소 관리자와 기존 테스트 PC에서 1회)
 
@@ -83,5 +83,12 @@ bash setup-google.sh '프로젝트-ID' '1:숫자:android:앱식별자'
 4. 중단: 저장소 변수를 false로 바꾸고 이미 진행 중인 실행은 Actions에서 취소한다. 이전 버전을 재배포하지 않도록 버전 번호는 100 + 실행 번호이다. 같은 실행의 재시도는 버전이 같으므로 Firebase에 이미 올라갔으면 새 실행을 시작한다.
 
 GitHub에서 보는 성공은 Firebase가 배포 요청을 수락했다는 뜻이다. 기기에 자동 설치하지 않으며 AWS 배포 성공을 보장하지 않는다. 서버와 데이터 계약이 함께 바뀌면 두 배포를 모두 확인한 뒤 접속한다.
+
+## 5. 스테이징 빌드 시간과 캐시
+
+- 기본 실행은 Android CI에만 `-myDefenseFastBuild`를 전달해 IL2CPP의 **Faster (smaller) builds**를 사용한다. 런타임 성능 차이가 있을 수 있어 실제 전투를 비교한다. 게임 씬은 매번 다시 빌드한다. 러너의 남은 공간이 70 GiB 이상일 때만 디스크 정리를 생략한다.
+- 최초 성공 시 Unity의 `ArtifactDB`, `SourceAssetDB`, `Artifacts`, `ShaderCache`와 검사용 파일 수·크기 기록만 저장 대상으로 삼는다. 전체 Library, Bee, 서명 키, APK는 제외한다. Unity 버전·프로젝트 설정·패키지·임포터가 같으면 다음 빌드부터 같은 키를 재사용한다. 정확한 키가 아니거나 파일 수·크기가 다르면 이 캐시만 버리고 다시 임포트한다.
+- 새 캐시의 압축 전 크기가 2.5 GiB 이하이며 [저장소 캐시 사용량](https://docs.github.com/en/rest/actions/cache#get-github-actions-cache-usage-for-a-repository)과 합쳐 8 GiB 이하일 때만 저장을 시도한다. 조회 실패 시 저장하지 않는다. 집계 지연과 다른 작업을 감안한 여유분이며 과금 차단 설정을 대신하지 않는다.
+- 비교 또는 복구: **Run workflow → dev → clean 체크**로 Unity 캐시 읽기·저장과 빠른 IL2CPP 설정을 모두 끈다. LFS 캐시와 APK 검증은 유지한다. 테스트만 할 때는 `distribute`를 끈다. Actions 로그에서 `Unity imports restored`와 `Cold import`를 구분하고 캐시 저장·복원 포함 전체 시간을 비교한다. 특정 캐시 문제가 반복되면 관리자에게 해당 `android-import-linux-v1-` 키만 삭제하도록 요청한다.
 
 참고: [Git LFS 요금](https://docs.github.com/en/billing/concepts/product-billing/git-lfs) · [GitHub 환경](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [GameCI Personal 로그인](https://github.com/game-ci/cli/blob/v0.1.86/dist/platforms/ubuntu/steps/activate.sh) · [Google 인증](https://github.com/google-github-actions/auth) · [Firebase 권한](https://firebase.google.com/docs/projects/iam/permissions)
