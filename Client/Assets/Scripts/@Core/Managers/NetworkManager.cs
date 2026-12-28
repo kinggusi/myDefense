@@ -10,6 +10,9 @@ public class NetworkManager : MonoBehaviour
     public static NetworkManager Instance;
     public string BaseUrl = RuntimeEnvironmentConfig.DefaultApiBaseUrl;
     public static bool AllowLegacyLobby => (Application.isEditor || Debug.isDebugBuild)
+#if UNITY_EDITOR
+        && !RuntimeEnvironmentConfig.IsEditorStaging
+#endif
         && (Environment.GetEnvironmentVariable("MYDEFENSE_ENV") == "local" || Environment.GetEnvironmentVariable("MYDEFENSE_ENV") == "dev")
         && Environment.GetEnvironmentVariable("MYDEFENSE_LEGACY_LOBBY") == "1";
     void Awake()

@@ -4,6 +4,7 @@ using MyDefense.Battle.Runtime;
 using MyDefense.Lobby;
 using MyDefense.Shared.Contracts;
 using NUnit.Framework;
+using SessionState = UnityEditor.SessionState;
 using UnityEngine;
 using UnityEngine.UI;
 using static MyDefense.Lobby.AlphaLobbyContract;
@@ -13,6 +14,57 @@ public sealed class LobbyBattleFlowTests
     const string Session = "A0123456789abcdef0123456789abcdef";
     const string Id = "01234567-89ab-cdef-0123-456789abcdef";
     const string Map = "NEPTUNE";
+
+    [Test]
+    public void EditorStagingPinsGuestAndFusionForTheSessionOnly()
+    {
+        const string api = "https://staging.example.test/api";
+        const string alternate = "https://other.example.test/api";
+        var keys = new[] { RuntimeEnvironmentConfig.EditorApiKey, RuntimeEnvironmentConfig.EditorPhotonKey, DevelopmentLoginPolicy.SelectionKey };
+        var saved = keys.Select(key => SessionState.GetString(key, "")).ToArray();
+        string env = System.Environment.GetEnvironmentVariable("MYDEFENSE_ENV");
+        string legacy = System.Environment.GetEnvironmentVariable("MYDEFENSE_LEGACY_LOBBY");
+        try
+        {
+            EditorServerMenu.SelectLocal();
+            SessionState.SetString(DevelopmentLoginPolicy.SelectionKey, "jjangash");
+            System.Environment.SetEnvironmentVariable("MYDEFENSE_ENV", "local");
+            System.Environment.SetEnvironmentVariable("MYDEFENSE_LEGACY_LOBBY", "1");
+            var before = RuntimeEnvironmentConfig.ResolveNetworkUrl("http://localhost:8080/api");
+            Assert.False(RuntimeEnvironmentConfig.IsEditorStaging);
+            Assert.True(NetworkManager.AllowLegacyLobby);
+            Assert.False(AlphaBattleAccess.Allows(api));
+            string Settings(string url, string id) => "{\"apiBaseUrl\":\"" + url + "\",\"photonAppId\":\"" + id + "\"}";
+            EditorServerMenu.ApplyStaging(Settings(api + "/", Id));
+            Assert.Throws<System.ArgumentException>(() => EditorServerMenu.ApplyStaging(Settings("http://example.test/api", Id)));
+            Assert.Throws<System.ArgumentException>(() => EditorServerMenu.ApplyStaging(Settings(alternate, "invalid")));
+            Assert.Throws<System.ArgumentException>(() => EditorServerMenu.ApplyStaging(Settings(alternate, System.Guid.Empty.ToString())));
+            Assert.AreEqual("staging", RuntimeEnvironmentConfig.EnvironmentName);
+            Assert.AreEqual(api, RuntimeEnvironmentConfig.ResolveNetworkUrl(alternate));
+            Assert.False(NetworkManager.AllowLegacyLobby);
+            Assert.False(DevelopmentLoginPolicy.IsRequested);
+            Assert.True(AlphaBattleAccess.Allows(api));
+            Assert.False(AlphaBattleAccess.Allows(alternate));
+            Assert.False(AlphaBattleAccess.Allows(RuntimeEnvironmentConfig.DefaultApiBaseUrl));
+            var source = new Fusion.Photon.Realtime.FusionAppSettings { AppIdFusion = "original", FixedRegion = "kr" };
+            var copy = AlphaBattleAccess.EditorStagingSettings(source);
+            Assert.AreNotSame(source, copy);
+            Assert.AreEqual("original", source.AppIdFusion);
+            Assert.AreEqual(Id, copy.AppIdFusion);
+            Assert.AreEqual(source.FixedRegion, copy.FixedRegion);
+            EditorServerMenu.SelectLocal();
+            Assert.True(before == RuntimeEnvironmentConfig.ResolveNetworkUrl("http://localhost:8080/api"));
+            Assert.True(NetworkManager.AllowLegacyLobby);
+            Assert.AreEqual("jjangash", DevelopmentLoginPolicy.SelectedAccount);
+            Assert.False(AlphaBattleAccess.Allows(api));
+        }
+        finally
+        {
+            for (int i = 0; i < keys.Length; i++) SessionState.SetString(keys[i], saved[i]);
+            System.Environment.SetEnvironmentVariable("MYDEFENSE_ENV", env);
+            System.Environment.SetEnvironmentVariable("MYDEFENSE_LEGACY_LOBBY", legacy);
+        }
+    }
 
     [Test] public void AlphaBattleRequiresLocalDevelopmentOrPinnedStagingPlayer()
     {
