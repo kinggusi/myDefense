@@ -5,6 +5,7 @@ using UnityEngine;
 using MyDefense.Battle.Balance;
 using MyDefense.Battle.Runtime;
 using MyDefense.Shared.Contracts;
+using CanonicalResonanceTrack = MyDefense.Battle.Balance.Canonical.CanonicalResonanceTrack;
 
 namespace MyDefense.Battle
 {
@@ -79,6 +80,9 @@ namespace MyDefense.Battle
         private long[][] _showroomOwnedMythics;
 #endif
 
+        // Fusion assigns word offsets and instance RPC keys in compiled declaration order.
+        // Keep every networked property and instance RPC in this file, not in other
+        // partials whose compilation order can vary between Editor and player builds.
         [Networked] public int CurrentWave { get; private set; }
         [Networked] public int HighestClearedWave { get; private set; }
         [Networked] public NetworkString<_32> CurrentWaveId { get; private set; }
@@ -159,10 +163,10 @@ namespace MyDefense.Battle
         [Networked] private TickTimer Player2MythicChoiceTimer { get; set; }
         [Networked, Capacity(3)] private NetworkArray<long> Player1MythicChoiceCandidates => default;
         [Networked, Capacity(3)] private NetworkArray<long> Player2MythicChoiceCandidates => default;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        [Networked] private NetworkBool ForceNextInjector { get; set; }
-        [Networked] private PlayerRef ForceNextInjectorPlayer { get; set; }
-#endif
+        [Networked] public int Player1NormalResonanceLevel { get; private set; }
+        [Networked] public int Player1MythicResonanceLevel { get; private set; }
+        [Networked] public int Player2NormalResonanceLevel { get; private set; }
+        [Networked] public int Player2MythicResonanceLevel { get; private set; }
 
         public event Action<int, int, long> KidnapApplied;
         public event Action<int, int, string> InjectorApplied;
@@ -833,19 +837,13 @@ namespace MyDefense.Battle
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public void RequestTestInjectorKidnap()
         {
-            if (Alpha != null) return;
-            if (Object == null || !Object.IsValid
+            if (Alpha != null || !IsSpawnedForAccess || Object == null || !Object.IsValid || Runner == null
                 || !TryResolvePlayerSlot(Runner.LocalPlayer, out int playerSlot)
                 || IsMythicChoiceActive(playerSlot)) return;
             if (HasStateAuthority)
-            {
-                ForceNextInjector = true;
-                ForceNextInjectorPlayer = Runner.LocalPlayer;
-                ProcessKidnap(Runner.LocalPlayer);
-                return;
-            }
-            RPC_RequestTestInjector(Runner.LocalPlayer);
-            RPC_RequestKidnap();
+                ProcessKidnap(Runner.LocalPlayer, forceInjector: true);
+            else
+                RPC_RequestTestInjector(Runner, Object.Id);
         }
 #endif
 
@@ -1619,17 +1617,6 @@ namespace MyDefense.Battle
             }
         }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
-        private void RPC_RequestTestInjector(PlayerRef requestedPlayer, RpcInfo info = default)
-        {
-            if (Alpha != null) return;
-            if (!HasStateAuthority || requestedPlayer != info.Source) return;
-            ForceNextInjector = true;
-            ForceNextInjectorPlayer = requestedPlayer;
-        }
-#endif
-
         [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
         private void RPC_RequestKidnap(RpcInfo info = default)
         {
@@ -1637,7 +1624,12 @@ namespace MyDefense.Battle
             ProcessKidnap(info.Source.IsRealPlayer ? info.Source : Runner.LocalPlayer);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // A fixture applies to this one attempt only, even if validation rejects it.
+        private void ProcessKidnap(PlayerRef source, bool forceInjector = false)
+#else
         private void ProcessKidnap(PlayerRef source)
+#endif
         {
             // Host calls and Client RPC share this guard before any wallet, counter or board mutation.
             if (!HasStateAuthority || _executor == null || !AllowsKidnapInMatch(MatchState)) return;
@@ -1681,12 +1673,6 @@ namespace MyDefense.Battle
             }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            bool forceInjector = ForceNextInjector && ForceNextInjectorPlayer == source;
-            if (forceInjector)
-            {
-                ForceNextInjector = false;
-                ForceNextInjectorPlayer = PlayerRef.None;
-            }
             bool resolved = forceInjector
                 ? _executor.TryGetCanonicalTestInjectorResult(identity.PlayerSlot, useCount, slotIndex, out BattleKidnapPoolResolver.KidnapResult kidnapResult)
                 : _executor.TryGetCanonicalKidnapResult(identity.PlayerSlot, useCount, slotIndex, out kidnapResult);
@@ -1731,6 +1717,34 @@ namespace MyDefense.Battle
         private void RPC_InjectorApplied(int playerSlot, int slotIndex, NetworkString<_16> mutationType)
         {
             InjectorApplied?.Invoke(playerSlot, slotIndex, mutationType.ToString());
+        }
+
+        [Rpc(RpcSources.StateAuthority, RpcTargets.All, Channel = RpcChannel.Reliable)]
+        private void RPC_PresentationMerge(string session, ulong sequence, int player, int source, int target)
+        {
+            try { PresentationMergeAccepted?.Invoke(this, session, sequence, player, source, target); }
+            catch (Exception error) { Debug.LogException(error); }
+        }
+
+        [Rpc(RpcSources.StateAuthority, RpcTargets.All, Channel = RpcChannel.Reliable)]
+        private void RPC_PresentationSpawn(string session, ulong sequence, NetworkId objectId, ulong runtimeId, int spawnedAtTick)
+        {
+            try { PresentationSpawnAccepted?.Invoke(this, session, sequence, objectId, runtimeId, spawnedAtTick); }
+            catch (Exception error) { Debug.LogException(error); }
+        }
+
+        [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+        private void RPC_RequestResonanceUpgrade(int trackValue, RpcInfo info = default)
+        {
+            CanonicalResonanceTrack track = (CanonicalResonanceTrack)trackValue;
+            if (IsSupportedResonanceTrack(track) && TryResolvePlayerSlot(info.Source, out int playerSlot))
+                ApplyResonanceUpgrade(playerSlot, track);
+        }
+
+        [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+        private void RPC_ResonanceUpgraded(int playerSlot, int trackValue, int level, int remainingGold)
+        {
+            ResonanceUpgraded?.Invoke(playerSlot, (CanonicalResonanceTrack)trackValue, level, remainingGold);
         }
 
         public override void Despawned(NetworkRunner runner, bool hasState)

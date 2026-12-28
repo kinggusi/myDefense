@@ -13,6 +13,83 @@ namespace MyDefense.Battle.Tests
     public sealed class BattleRunnerLifecycleTests
     {
         [Test]
+        public void WaveAuthorityWeavesTheReleaseEntryOffsetsAndRpcKeys()
+        {
+            var type = typeof(BattleWaveStateAuthority);
+            // Counts alone do not detect a partial class moving ahead of the main file.
+            Assert.That(type.GetCustomAttribute<NetworkBehaviourWeavedAttribute>()?.WordCount, Is.EqualTo(1513));
+            void CheckOffset(string name, int expected)
+            {
+                var field = type.GetProperty(name)?.GetCustomAttribute<NetworkedWeavedAttribute>();
+                Assert.That(field?.WordOffset, Is.EqualTo(expected), name);
+            }
+            CheckOffset(nameof(BattleWaveStateAuthority.AuthoritativeMapId), 35);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player1Ref), 99);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player2Ref), 100);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player1UserId), 101);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player2UserId), 166);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player1NormalResonanceLevel), 1509);
+            CheckOffset(nameof(BattleWaveStateAuthority.Player2MythicResonanceLevel), 1512);
+
+            string[] commands =
+            {
+                "RPC_MythicMergeRejected", "RPC_RequestSale", "RPC_RequestMergeOrSwap", "RPC_RequestUseInjector",
+                "RPC_InjectorLocked", "RPC_MutationApplied", "RPC_RequestMythicChoice", "RPC_RequestMythicReroll",
+                "RPC_RequestMutation", "RPC_RequestMove", "RPC_BoardChanged", "RPC_BoardSwapped",
+                "RPC_RequestKidnap", "RPC_KidnapApplied", "RPC_InjectorApplied", "RPC_PresentationMerge",
+                "RPC_PresentationSpawn", "RPC_RequestResonanceUpgrade", "RPC_ResonanceUpgraded"
+            };
+            for (int i = 0; i < commands.Length; i++)
+            {
+                var invoker = type.GetMethod(commands[i] + "@Invoker", BindingFlags.Static | BindingFlags.NonPublic);
+                var rpc = invoker?.GetCustomAttribute<NetworkRpcWeavedInvokerAttribute>();
+                Assert.That(rpc?.Key, Is.EqualTo(i + 1), commands[i]);
+            }
+        }
+
+        [Test]
+        public void DevelopmentFixturesDoNotChangeReleaseWaveStateOrInstanceRpcKeys()
+        {
+            var type = typeof(BattleWaveStateAuthority);
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            var properties = type.GetProperties(instance).Where(p => p.IsDefined(typeof(NetworkedAttribute), false)).ToArray();
+            var commands = type.GetMethods(instance).Where(m => m.IsDefined(typeof(RpcAttribute), false)).ToArray();
+            // Baseline of the non-development Android player. Review both builds for protocol changes.
+            Assert.That(properties.Length, Is.EqualTo(76));
+            Assert.That(commands.Length, Is.EqualTo(19));
+            Assert.False(properties.Any(p => p.Name.StartsWith("ForceNextInjector", StringComparison.Ordinal)));
+            foreach (var name in new[] { "RPC_RequestTestInjector", "RPC_RequestDevelopmentMythicFixture" })
+            {
+                Assert.That(type.GetMethod(name, instance), Is.Null);
+                var fixture = type.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.That(fixture, Is.Not.Null);
+                Assert.That(fixture.GetParameters()[0].ParameterType, Is.EqualTo(typeof(NetworkRunner)));
+                Assert.That(fixture.GetParameters().Last().ParameterType, Is.EqualTo(typeof(RpcInfo)));
+            }
+        }
+
+        [TestCase(true, 0, 0, 1, true, true, "None")]
+        [TestCase(false, 1, 0, 1, true, true, "None")]
+        [TestCase(false, 3, 0, 3, true, true, "None")]
+        [TestCase(false, 1, 0, -1, true, true, "PlayerRefs")]
+        [TestCase(true, 0, 0, 0, true, true, "PlayerRefs")]
+        [TestCase(false, 0, 0, 1, true, true, "LocalSlot")]
+        [TestCase(true, 1, 0, 1, true, true, "LocalSlot")]
+        [TestCase(true, 0, 0, 1, true, false, "Connection")]
+        [TestCase(false, 1, 0, 1, false, true, "Connection")]
+        public void AlphaReadyRequiresBothReplicatedPlayersAndCorrectLocalSlot(
+            bool host, int local, int first, int second, bool firstConnected, bool secondConnected, string wait)
+        {
+            PlayerRef Player(int index) => index < 0 ? PlayerRef.None : PlayerRef.FromIndex(index);
+            PlayerConnectionState State(bool connected) => connected ? PlayerConnectionState.CONNECTED : PlayerConnectionState.DISCONNECTED;
+            var check = typeof(BattleRunnerLifecycle).Assembly.GetType("MyDefense.Battle.Runtime.AlphaBattleSession")
+                .GetMethod("PendingPlayers", BindingFlags.Static | BindingFlags.NonPublic);
+            var actual = check.Invoke(null, new object[]
+                { host, Player(local), Player(first), Player(second), State(firstConnected), State(secondConnected) });
+            Assert.That(actual.ToString(), Is.EqualTo(wait));
+        }
+
+        [Test]
         public void AlphaEntryRequiresServerRoomAndRequestFormatAndCanonicalPlanet()
         {
             var validate = typeof(BattleRunnerLifecycle).Assembly.GetType("MyDefense.Battle.Runtime.AlphaBattleTicket")

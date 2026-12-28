@@ -23,11 +23,5 @@ namespace MyDefense.Battle
             string session=Executor?.PresentationSessionId;if(string.IsNullOrWhiteSpace(session))return;
             try{RPC_PresentationSpawn(session,++_presentationSequence,monster.Id,runtimeId,Runner.Tick.Raw);}catch(Exception error){UnityEngine.Debug.LogException(error);}
         }
-        [Rpc(RpcSources.StateAuthority,RpcTargets.All,Channel=RpcChannel.Reliable)]
-        private void RPC_PresentationMerge(string session,ulong sequence,int player,int source,int target)
-        {try{PresentationMergeAccepted?.Invoke(this,session,sequence,player,source,target);}catch(Exception error){UnityEngine.Debug.LogException(error);}}
-        [Rpc(RpcSources.StateAuthority,RpcTargets.All,Channel=RpcChannel.Reliable)]
-        private void RPC_PresentationSpawn(string session,ulong sequence,NetworkId objectId,ulong runtimeId,int spawnedAtTick)
-        {try{PresentationSpawnAccepted?.Invoke(this,session,sequence,objectId,runtimeId,spawnedAtTick);}catch(Exception error){UnityEngine.Debug.LogException(error);}}
     }
 }
